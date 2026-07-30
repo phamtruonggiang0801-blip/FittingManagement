@@ -4,6 +4,122 @@
 
 ---
 
+## Session 2026-07-20E — IdwSourceWindow: gộp 1 bảng, UI English, fix search operator, grid đầy đủ
+
+### Bối cảnh (4 phản hồi user)
+1. Gộp 2 tab Local + Vault làm 1. 2. UI tiếng Anh. 3. Bug: gõ `*60531` không ra, phải gõ đủ
+`CAS-0060531.idw`. 4. Grid hiện đầy đủ thông tin bản vẽ (giống Fitting Table).
+
+### Đã làm
+- **Fix #3 (search operator):** `VaultDirectService.SearchFiles` đổi `SrchOper = 3` → **`1`**. Bằng chứng:
+  gõ đủ tên mới ra ⇒ 3 = "Is exactly", không phải Contains. Trên Vault này 1=Contains, 3=Is exactly.
+  Thử resolve động qua `GetSearchOperatorsByPropertyDefinitionId`/`SrchOperInfo` nhưng SDK KHÔNG có
+  (compile error) → chốt hằng số 1 + client-side wildcard regex vẫn lọc chính xác.
+- **#4 (grid đầy đủ):** `VaultFileHit` thêm PartNumber/Title/Description/Revision/Author.
+  `VaultDirectService.EnrichWithVaultProperties` — sau search, batch `PropertyService.GetProperties("FILE",
+  fileIds, propIds)` lấy các property này (resolve PropDefId theo DispName/SysName qua
+  `GetPropertyDefinitionsByEntityClassId("FILE")`), best-effort (lỗi → giữ Name/Ver/Size).
+- **#1+#2 (gộp + English):** viết lại `IdwSourceWindow.xaml(.cs)` — BỎ TabControl, còn 1 bảng duy nhất
+  (`ObservableCollection<IdwRow>`): toolbar = ô Search + [Search Vault] + [Add Local .idw...] + [Clear];
+  grid cột Source/File Name/Part Number/Title/Description/Rev/Author/Ver/Size (giống Fitting Table);
+  footer [Cancel]/[Import Selected]. Search Vault thêm dòng Source=Vault (giữ dòng Local); Add Local thêm
+  Source=Local. Import: Local dùng thẳng path, Vault tải về cache `%TEMP%\...\VaultCache` qua
+  `DownloadByMasterId`. Toàn bộ chữ UI tiếng Anh.
+- `dotnet build -c Debug` — Build succeeded, 0 Error (đã sửa 2 compile error do `SrchOperInfo`/
+  `GetSearchOperatorsByPropertyDefinitionId` không tồn tại trong SDK).
+
+### Bước tiếp theo (test trong AutoCAD, có Vault)
+1. Search `*60531` → verify RA `CAS-0060531.idw` (fix operator).
+2. Verify grid hiện Part Number/Title/Description/Author (nếu Vault có property); trống nếu không có.
+3. Add Local + Search Vault cùng lúc → 1 bảng, chọn hỗn hợp → Import chạy đúng.
+
+### Ghi chú API
+- SDK Vault (Vault Client 2023) KHÔNG có `PropertyService.GetSearchOperatorsByPropertyDefinitionId` /
+  type `SrchOperInfo` → không resolve operator động được, phải chốt hằng số. `PropertyService.GetProperties
+  (string classId, long[] entityIds, long[] propDefIds)` → `PropInst[]` (EntityId/PropDefId/Val) CÓ và
+  compile OK. `WS.File.Id` = version id dùng làm entityId cho class "FILE".
+- Search dùng token literal dài nhất (Contains, op=1) + regex client lọc wildcard → độc lập cách Vault
+  xử lý `*`.
+
+---
+
+## Session 2026-07-20D — Search Vault hỗ trợ wildcard (* và ?)
+
+### Bối cảnh
+User: cho search Vault theo wildcard, vd "CAS-0060531" search được bằng "*60531".
+
+### Đã làm
+- **`Services/FittingManagement/Vault/VaultDirectService.cs`** (`SearchFiles`):
+  - Phát hiện wildcard (`*`/`?`). Nếu có: dựng regex `^...$` (IgnoreCase) từ pattern (helper mới
+    `BuildWildcardRegex` — `Regex.Escape` rồi thay `\*`→`.*`, `\?`→`.`), và gửi lên Vault CHUỖI LITERAL
+    DÀI NHẤT (split pattern theo `*`/`?`, lấy token dài nhất) làm Contains → lấy tập ứng viên.
+  - Lọc lại CLIENT-SIDE: mỗi file khớp regex với tên-không-đuôi HOẶC tên đầy đủ mới nhận. Không wildcard
+    → giữ nguyên hành vi Contains cũ. Pattern toàn wildcard (không có literal) → trả rỗng.
+  - Lý do làm client-side: Vault Contains xử lý `*` không nhất quán giữa version → regex client đảm bảo
+    kết quả đúng, ổn định.
+- **`Views/FittingManagement/Library/IdwSourceWindow.xaml`**: cập nhật hint + tooltip ô search (nêu ví dụ
+  wildcard).
+- **`MCG_FittingManagement_Instruction.html`**: thêm box "Tìm theo wildcard" ở mục 3.3.
+- `dotnet build -c Debug` — Build succeeded, 0 Error (2 warning MSB3061 do AutoCAD khoá DLL cũ).
+
+### Bước tiếp theo (test trong AutoCAD, có Vault)
+1. Search `*60531` → verify ra `CAS-0060531.idw`.
+2. Search `CAS-006*`, `CAS-00?0531` → verify khớp đúng.
+3. Search không wildcard (vd `60531`) → vẫn ra như trước (contains).
+
+### Ghi chú API
+- Vault gửi lên token literal dài nhất (Contains), regex client lọc lại theo full pattern → tránh phụ
+  thuộc cách Vault xử lý `*`. maxResults cap áp dụng SAU khi lọc (break trong loop) nên số kết quả cuối
+  đúng ≤ max.
+
+---
+
+## Session 2026-07-20C — Add from Inventor: search & tải .idw trực tiếp từ Vault (2 tab)
+
+### Bối cảnh
+User muốn khi "Add from Inventor" có thể SEARCH tên bản vẽ trực tiếp trên Vault (kể cả file chưa get
+local), tải về rồi import. Chốt qua AskUserQuestion: UI = cửa sổ 2 tab (Local / Vault), triển khai luôn.
+
+### Đã làm
+- **`Models/FittingManagement/VaultFileHit.cs`** — MỚI: model thuần (MasterId, Name, VersionNumber,
+  FileSizeBytes, FileSizeDisplay) cho 1 kết quả search Vault.
+- **`Services/FittingManagement/Vault/IVaultDirectService.cs`** + **`VaultDirectService.cs`**:
+  - Thêm `List<VaultFileHit> SearchFiles(keyword, extFilter=".idw", maxResults=100)` — search theo tên
+    GẦN ĐÚNG (`SrchOper = 3` Contains, khác DownloadLatest dùng 1=Equals), lọc đuôi .idw, cache WS.File
+    theo MasterId trong session.
+  - Thêm `VaultRefreshResult DownloadByMasterId(masterId, localPath)` — tải theo MasterId (ưu tiên
+    WS.File đã cache từ SearchFiles; fallback `GetLatestFilesByMasterIds`).
+  - Refactor phần AcquireFiles của `DownloadLatest` ra helper dùng chung `AcquireWsFile(WS.File, path)`.
+- **`Views/FittingManagement/Library/IdwSourceWindow.xaml(.cs)`** — MỚI: cửa sổ 2 tab chọn nguồn .idw:
+  - Tab **Local Files**: Browse (OpenFileDialog multiselect) → ListBox + Clear.
+  - Tab **Search Vault**: ô search + Search (async, sign-in trên UI thread, SearchFiles chạy Task.Run) +
+    DataGrid kết quả (multi-select) + status. Import → tải các dòng chọn về cache
+    `%TEMP%\MCG_FittingManagement\VaultCache\` qua `DownloadByMasterId` (Task.Run) → trả `SelectedIdwPaths`.
+  - Dispose VaultDirectService khi đóng.
+- **`Views/FittingManagement/Library/FittingTableWindow.xaml.cs`** (`BtnAddFromInventor_Click`): thay
+  `OpenFileDialog` bằng `IdwSourceWindow`; lấy `SelectedIdwPaths` → `ImportIdwFilesAsync(paths, bomType,
+  pullFromVault:true, progress)` (không đổi logic import).
+- **`MCG_FittingManagement_Instruction.html`**: cập nhật mục 3.3 — mô tả cửa sổ 2 tab (Local / Search
+  Vault) + điều kiện Vault Client.
+- `dotnet build -c Debug` — Build succeeded, 0 Error (1 warning MSB3061 do AutoCAD khoá DLL cũ).
+
+### Bước tiếp theo (cần test trong AutoCAD, có Vault)
+1. Add from Inventor → tab Search Vault → gõ tên → Search → verify ra danh sách .idw đúng.
+2. Chọn vài dòng → Import → verify tải về cache + import vào catalog thành công.
+3. Máy chưa đăng nhập Vault → verify thông báo hướng dẫn (không crash).
+4. Tab Local vẫn hoạt động như cũ.
+
+### Ghi chú API
+- `DocumentService.FindFilesBySearchConditions` với `SrchOper=3` (Contains) cho search gần đúng;
+  `SrchOper=1` (Equals) cho exact (DownloadLatest cũ). Operator id theo schema text chuẩn của Vault —
+  nếu Vault cấu hình khác cần verify lại id qua `PropertyService.GetSearchOperatorsByPropertyDefinitionId`.
+- Model `VaultFileHit` KHÔNG mang WS.File (giữ Models thuần) — service cache WS.File theo MasterId để
+  download lại không cần search lần nữa.
+- Sign-in Vault (VDF Login dialog) phải trên UI/STA thread; SearchFiles/AcquireFiles gọi được trên
+  worker thread (Task.Run) — giống pattern download per-file trong ImportIdwFilesAsync.
+
+---
+
 ## Session 2026-07-20B — Cửa sổ tự lùi ra Background khi click vào CAD
 
 ### Bối cảnh

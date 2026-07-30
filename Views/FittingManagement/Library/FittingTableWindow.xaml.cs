@@ -639,14 +639,12 @@ namespace MCG_FittingManagement.Views.FittingManagement
             if (typeDlg.ShowDialog() != true) return;
             string bomType = typeDlg.BomType; // "EQUIPMENT" | "HULL"
 
-            var ofd = new OpenFileDialog
-            {
-                Title = "Select Inventor Drawing Files (.idw)",
-                Filter = "Inventor Drawing (*.idw)|*.idw",
-                Multiselect = true
-            };
-            if (ofd.ShowDialog() != true || ofd.FileNames.Length == 0) return;
+            // Cửa sổ 2 tab: chọn .idw từ Local HOẶC search trực tiếp trên Vault (tải về nếu chưa có local).
+            var sourceWin = new IdwSourceWindow { Owner = this };
+            if (sourceWin.ShowDialog() != true || sourceWin.SelectedIdwPaths.Length == 0) return;
+            string[] idwPaths = sourceWin.SelectedIdwPaths;
 
+            // File từ Vault đã là latest (vừa tải); file Local vẫn refresh-to-latest như trước.
             const bool pullFromVault = true;
             string originalTitle = this.Title;
             BtnAddFromInventor.IsEnabled = false;
@@ -655,7 +653,7 @@ namespace MCG_FittingManagement.Views.FittingManagement
 
             try
             {
-                ImportResult result = await _fittingService.ImportIdwFilesAsync(ofd.FileNames, bomType, pullFromVault, progress);
+                ImportResult result = await _fittingService.ImportIdwFilesAsync(idwPaths, bomType, pullFromVault, progress);
                 ShowImportResultDialog("Import IDW", result);
                 LoadCatalog();
             }

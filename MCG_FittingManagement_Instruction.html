@@ -214,10 +214,22 @@
       <ol class="steps">
         <li>Bảo đảm đã <b>Load Folder</b> (có Project đang mở). Nếu chưa, plugin báo “Load a folder first”.</li>
         <li>Bấm <span class="cmd">➕ Add from Inventor</span>.</li>
-        <li>Hộp thoại <b>Add from Inventor</b> hiện ra — chọn <b>Target BOM Type</b>: <b>Equipment</b> (mặc định) hoặc <b>Hull</b>, rồi bấm <b>Select .idw…</b>.</li>
-        <li>Chọn 1 hoặc nhiều file <code>.idw</code>. Plugin bóc tách hình học/thuộc tính, tách mỗi view thành block, ánh xạ layer, bơm attribute và ghi vào catalog của dự án đang mở.</li>
-        <li>Kết thúc hiện hộp thoại kết quả (số thành công/thất bại + trạng thái Vault). Bảng tự làm mới.</li>
+        <li>Hộp thoại chọn <b>Target BOM Type</b>: <b>Equipment</b> (mặc định) hoặc <b>Hull</b> → bấm <b>Select .idw…</b>.</li>
+        <li>Cửa sổ chọn nguồn (gộp Local + Vault trong <b>1 bảng</b>, giao diện tiếng Anh) hiện ra — xem bên dưới.</li>
+        <li>Plugin bóc tách hình học/thuộc tính, tách mỗi view thành block, ánh xạ layer, bơm attribute và ghi vào catalog của dự án đang mở. Kết thúc hiện hộp thoại kết quả (số thành công/thất bại + trạng thái Vault). Bảng tự làm mới.</li>
       </ol>
+
+      <h4>Cửa sổ chọn nguồn — 1 bảng gộp (Local + Vault)</h4>
+      <p>Chỉ 1 bảng duy nhất chứa cả file Local lẫn kết quả Vault; cột <b>Source</b> ghi rõ mỗi dòng là <code>Local</code> hay <code>Vault</code>. Bảng hiển thị đầy đủ thông tin bản vẽ (giống Grid trong Fitting Table): <b>Source · File Name · Part Number · Title · Description · Rev · Author · Ver · Size</b>.</p>
+      <table>
+        <tr><th>Thao tác</th><th>Chức năng</th></tr>
+        <tr><td><b>Add Local .idw…</b></td><td>Chọn file <code>.idw</code> có sẵn trên máy (chọn nhiều) — thêm vào bảng dưới dạng dòng <code>Local</code>.</td></tr>
+        <tr><td><b>Search Vault</b></td><td>Gõ từ khoá vào ô search rồi bấm <b>Search Vault</b> → tìm bản vẽ <b>trực tiếp trên Vault</b> (kể cả khi <b>chưa get local</b>) → kết quả thêm vào bảng dưới dạng dòng <code>Vault</code>.</td></tr>
+        <tr><td><b>Clear</b></td><td>Xoá toàn bộ dòng trong bảng.</td></tr>
+        <tr><td><b>Import Selected</b></td><td>Chọn 1 hoặc nhiều dòng (Ctrl/Shift) → dòng Local dùng thẳng file, dòng Vault tự tải về cache rồi import.</td></tr>
+      </table>
+      <div class="tip"><b>Tìm theo wildcard</b>Ô search hỗ trợ ký tự đại diện: <code>*</code> = nhiều ký tự bất kỳ, <code>?</code> = đúng 1 ký tự. Ví dụ <code>*60531</code> khớp <code>CAS-0060531</code>; <code>CAS-006*</code> khớp mọi bản vẽ bắt đầu bằng <code>CAS-006</code>; <code>CAS-00?0531</code> khớp <code>CAS-0060531</code>. Không có wildcard thì tìm theo kiểu chứa chuỗi (contains).</div>
+      <div class="note"><b>Search Vault — điều kiện</b>Máy cần đã cài <b>Autodesk Vault Client</b> và đăng nhập Vault Explorer ít nhất 1 lần (để plugin tự dò server/vault). Lần search đầu có thể hiện hộp đăng nhập Vault. File tải về được lưu tạm rồi import — bản vẽ đã tải luôn là <b>phiên bản mới nhất</b> trên Vault. Các cột Part Number/Title/Description/Rev/Author lấy từ property (iProperty/UDP) trên Vault — có thể trống nếu Vault không lưu property đó.</div>
 
       <h3 id="ft-cad">3.4 — Add from CAD</h3>
       <p>Thêm fitting vào catalog bằng cách chọn đối tượng trong bản vẽ:</p>

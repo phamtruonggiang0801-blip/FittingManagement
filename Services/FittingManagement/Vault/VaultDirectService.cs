@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using MCG_FittingManagement.Models.FittingManagement;
 using MCG_FittingManagement.Utilities;
@@ -33,6 +35,10 @@ namespace MCG_FittingManagement.Services.FittingManagement
 
         private VltConn.Connection _connection;
         private bool _disposed;
+
+        // Cache WS.File theo MasterId từ lần SearchFiles gần nhất — để DownloadByMasterId tải lại
+        // KHÔNG cần search lại (và tránh cho Model VaultFileHit phải mang type WS.File).
+        private readonly Dictionary<long, WS.File> _lastSearchByMasterId = new Dictionary<long, WS.File>();
 
         public bool IsSignedIn => _connection != null && _connection.IsConnected && !_disposed;
 
@@ -212,38 +218,194 @@ namespace MCG_FittingManagement.Services.FittingManagement
                     string.Equals(f.Name, fileName, StringComparison.OrdinalIgnoreCase))
                     ?? files[0];
 
-                FileLogger.Log(LOG_PREFIX,
-                    $"  Found: {match.Name} (MasterId={match.MasterId}, Ver={match.VerNum}, Size={match.FileSize}B). Đang download...");
-
-                // Build FileIteration + AcquireFilesSettings → FileManager.AcquireFiles
-                var fileIter = new VltEnt.FileIteration(_connection, match);
-
-                var acqSettings = new VltSettings.AcquireFilesSettings(_connection, false);
-                acqSettings.AddFileToAcquire(
-                    fileIter,
-                    VltSettings.AcquireFilesSettings.AcquisitionOption.Download,
-                    new VDFCurrency.FilePathAbsolute(localPath));
-
-                if (!acqSettings.IsValidConfiguration())
-                    return VaultRefreshResult.Failed(localPath, "AcquireFilesSettings.IsValidConfiguration=false.");
-
-                var results = _connection.FileManager.AcquireFiles(acqSettings);
-                if (results == null || results.IsCancelled)
-                    return VaultRefreshResult.Failed(localPath, "AcquireFiles bị cancel.");
-
-                if (!File.Exists(localPath))
-                    return VaultRefreshResult.Failed(localPath,
-                        $"AcquireFiles hoàn tất nhưng file không xuất hiện tại {localPath}.");
-
-                var info = new FileInfo(localPath);
-                FileLogger.Log(LOG_PREFIX, $"  ✓ Downloaded {info.Length} bytes → {localPath}.");
-                return VaultRefreshResult.Success(localPath, $"VDF:AcquireFiles(v{match.VerNum})");
+                return AcquireWsFile(match, localPath);
             }
             catch (Exception ex)
             {
                 FileLogger.LogException(LOG_PREFIX, $"DownloadLatest '{fileName}'", ex);
                 return VaultRefreshResult.Failed(localPath, $"{ex.GetType().Name}: {ex.Message}");
             }
+        }
+
+        public List<VaultFileHit> SearchFiles(string keyword, string extFilter = ".idw", int maxResults = 100)
+        {
+            var hits = new List<VaultFileHit>();
+            _lastSearchByMasterId.Clear();
+
+            if (!IsSignedIn)
+            {
+                FileLogger.Log(LOG_PREFIX, "  SearchFiles: chưa sign-in → trả rỗng.");
+                return hits;
+            }
+            keyword = keyword.Trim();
+            if (string.IsNullOrEmpty(keyword)) return hits;
+
+            try
+            {
+                // WILDCARD: hỗ trợ '*' (nhiều ký tự) và '?' (1 ký tự) — vd "*60531" khớp "CAS-0060531".
+                // Vault Contains xử lý '*' không nhất quán giữa version → cách chắc chắn:
+                //   (1) gửi lên Vault CHUỖI LITERAL DÀI NHẤT (bỏ ký tự wildcard) để lấy tập ứng viên,
+                //   (2) lọc lại CLIENT-SIDE bằng regex dựng từ pattern gốc.
+                bool hasWildcard = keyword.IndexOfAny(new[] { '*', '?' }) >= 0;
+                Regex wildcardRegex = null;
+                string vaultQuery = keyword;
+
+                if (hasWildcard)
+                {
+                    wildcardRegex = BuildWildcardRegex(keyword);
+                    // Token literal dài nhất giữa các '*'/'?' — dùng làm Contains gửi lên Vault.
+                    vaultQuery = keyword
+                        .Split(new[] { '*', '?' }, StringSplitOptions.RemoveEmptyEntries)
+                        .OrderByDescending(t => t.Length)
+                        .FirstOrDefault() ?? "";
+
+                    if (string.IsNullOrEmpty(vaultQuery))
+                    {
+                        FileLogger.Log(LOG_PREFIX, "  SearchFiles: pattern toàn wildcard, cần ≥1 ký tự literal → trả rỗng.");
+                        return hits;
+                    }
+                }
+
+                FileLogger.Log(LOG_PREFIX, $"  SearchFiles keyword='{keyword}', vaultQuery='{vaultQuery}', wildcard={hasWildcard}, ext='{extFilter}', max={maxResults}...");
+
+                var docSvc = _connection.WebServiceManager.DocumentService;
+                long fileNamePropId = ResolveFileNamePropDefId();
+                if (fileNamePropId == 0)
+                {
+                    FileLogger.Log(LOG_PREFIX, "  SearchFiles: không resolve được PropDefId ClientFileName.");
+                    return hits;
+                }
+
+                // SrchOper = 1 (Contains) cho search theo TÊN GẦN ĐÚNG. Bản cũ dùng 3 → hoá ra là
+                // "Is exactly" (phải gõ đủ tên mới ra). Trên Vault này: 1=Contains, 3=Is exactly.
+                // (SDK không expose API liệt kê operator để resolve động nên chốt theo hằng số.)
+                var cond = new WS.SrchCond
+                {
+                    PropDefId = fileNamePropId,
+                    PropTyp = WS.PropertySearchType.SingleProperty,
+                    SrchOper = 1,
+                    SrchTxt = vaultQuery,
+                    SrchRule = WS.SearchRuleType.Must
+                };
+
+                string bookmark = string.Empty;
+                WS.SrchStatus status;
+                var files = docSvc.FindFilesBySearchConditions(
+                    new[] { cond }, null, null,
+                    true,   // recurseFolders
+                    true,   // latestOnly
+                    ref bookmark, out status);
+
+                if (files == null || files.Length == 0)
+                {
+                    FileLogger.Log(LOG_PREFIX, "  SearchFiles: không có kết quả.");
+                    return hits;
+                }
+
+                // Lọc ext + wildcard → tập matched (giữ WS.File để cache + lấy property).
+                var matched = new List<WS.File>();
+                foreach (var f in files)
+                {
+                    string name = f.Name ?? "";
+
+                    if (!string.IsNullOrEmpty(extFilter) &&
+                        !name.EndsWith(extFilter, StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    if (wildcardRegex != null)
+                    {
+                        string baseName = Path.GetFileNameWithoutExtension(name);
+                        if (!wildcardRegex.IsMatch(baseName) && !wildcardRegex.IsMatch(name))
+                            continue;
+                    }
+
+                    if (!_lastSearchByMasterId.ContainsKey(f.MasterId))
+                        _lastSearchByMasterId[f.MasterId] = f;
+
+                    matched.Add(f);
+                    if (matched.Count >= maxResults) break;
+                }
+
+                foreach (var f in matched)
+                {
+                    hits.Add(new VaultFileHit
+                    {
+                        MasterId = f.MasterId,
+                        Name = f.Name,
+                        VersionNumber = f.VerNum,
+                        FileSizeBytes = f.FileSize
+                    });
+                }
+
+                // Lấy thêm property Vault (Part Number/Title/Description/Revision/Author) — best-effort.
+                EnrichWithVaultProperties(matched, hits);
+
+                FileLogger.Log(LOG_PREFIX, $"  SearchFiles: {hits.Count} kết quả (.idw) sau lọc.");
+                return hits;
+            }
+            catch (Exception ex)
+            {
+                FileLogger.LogException(LOG_PREFIX, $"SearchFiles '{keyword}'", ex);
+                return hits;
+            }
+        }
+
+        public VaultRefreshResult DownloadByMasterId(long masterId, string localPath)
+        {
+            if (!IsSignedIn) return VaultRefreshResult.SkippedNotLoggedIn();
+
+            try
+            {
+                // Ưu tiên WS.File đã cache từ SearchFiles (không cần gọi lại API).
+                if (!_lastSearchByMasterId.TryGetValue(masterId, out WS.File match) || match == null)
+                {
+                    // Fallback: lấy lại latest theo MasterId từ server.
+                    var docSvc = _connection.WebServiceManager.DocumentService;
+                    WS.File[] files = docSvc.GetLatestFilesByMasterIds(new[] { masterId });
+                    match = (files != null && files.Length > 0) ? files[0] : null;
+                }
+
+                if (match == null)
+                    return VaultRefreshResult.SkippedNotInVault(localPath);
+
+                return AcquireWsFile(match, localPath);
+            }
+            catch (Exception ex)
+            {
+                FileLogger.LogException(LOG_PREFIX, $"DownloadByMasterId {masterId}", ex);
+                return VaultRefreshResult.Failed(localPath, $"{ex.GetType().Name}: {ex.Message}");
+            }
+        }
+
+        /// <summary>Tải 1 WS.File cụ thể về <paramref name="localPath"/> qua FileManager.AcquireFiles —
+        /// dùng chung cho DownloadLatest (search theo tên) và DownloadByMasterId (theo MasterId).</summary>
+        private VaultRefreshResult AcquireWsFile(WS.File match, string localPath)
+        {
+            FileLogger.Log(LOG_PREFIX,
+                $"  Found: {match.Name} (MasterId={match.MasterId}, Ver={match.VerNum}, Size={match.FileSize}B). Đang download...");
+
+            var fileIter = new VltEnt.FileIteration(_connection, match);
+
+            var acqSettings = new VltSettings.AcquireFilesSettings(_connection, false);
+            acqSettings.AddFileToAcquire(
+                fileIter,
+                VltSettings.AcquireFilesSettings.AcquisitionOption.Download,
+                new VDFCurrency.FilePathAbsolute(localPath));
+
+            if (!acqSettings.IsValidConfiguration())
+                return VaultRefreshResult.Failed(localPath, "AcquireFilesSettings.IsValidConfiguration=false.");
+
+            var results = _connection.FileManager.AcquireFiles(acqSettings);
+            if (results == null || results.IsCancelled)
+                return VaultRefreshResult.Failed(localPath, "AcquireFiles bị cancel.");
+
+            if (!File.Exists(localPath))
+                return VaultRefreshResult.Failed(localPath,
+                    $"AcquireFiles hoàn tất nhưng file không xuất hiện tại {localPath}.");
+
+            var info = new FileInfo(localPath);
+            FileLogger.Log(LOG_PREFIX, $"  ✓ Downloaded {info.Length} bytes → {localPath}.");
+            return VaultRefreshResult.Success(localPath, $"VDF:AcquireFiles(v{match.VerNum})");
         }
 
         public void Dispose()
@@ -262,6 +424,19 @@ namespace MCG_FittingManagement.Services.FittingManagement
         }
 
         #region Helpers
+
+        /// <summary>
+        /// Dựng regex từ pattern wildcard: '*' = nhiều ký tự bất kỳ, '?' = 1 ký tự bất kỳ. Các ký tự
+        /// còn lại được escape (literal). Anchor ^...$ + IgnoreCase → khớp toàn bộ tên. Vd "*60531" →
+        /// "^.*60531$" (khớp "CAS-0060531").
+        /// </summary>
+        private static Regex BuildWildcardRegex(string pattern)
+        {
+            string escaped = Regex.Escape(pattern)
+                .Replace("\\*", ".*")
+                .Replace("\\?", ".");
+            return new Regex("^" + escaped + "$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        }
 
         private static string GetLocalName(XElement root, string localName)
         {
@@ -308,6 +483,92 @@ namespace MCG_FittingManagement.Services.FittingManagement
                 return 0;
             }
         }
+
+        // Các property muốn hiển thị trên grid (key nội bộ → danh sách tên có thể có trong Vault).
+        private static readonly KeyValuePair<string, string[]>[] ExtraPropSpecs =
+        {
+            new KeyValuePair<string, string[]>("PartNumber",  new[] { "Part Number", "PartNumber", "Part No", "PartNo" }),
+            new KeyValuePair<string, string[]>("Title",       new[] { "Title" }),
+            new KeyValuePair<string, string[]>("Description", new[] { "Description" }),
+            new KeyValuePair<string, string[]>("Revision",    new[] { "Revision", "Rev" }),
+            new KeyValuePair<string, string[]>("Author",      new[] { "Author", "Designer", "Engineer", "Created By" }),
+        };
+
+        private Dictionary<string, long> _cachedExtraPropDefIds;
+
+        /// <summary>Map key nội bộ → PropDefId trong Vault (match theo DispName hoặc SysName). Cache session.</summary>
+        private Dictionary<string, long> ResolveExtraPropDefIds()
+        {
+            if (_cachedExtraPropDefIds != null) return _cachedExtraPropDefIds;
+            var map = new Dictionary<string, long>();
+            try
+            {
+                var propSvc = _connection.WebServiceManager.PropertyService;
+                WS.PropDef[] defs = propSvc.GetPropertyDefinitionsByEntityClassId("FILE");
+                foreach (var spec in ExtraPropSpecs)
+                {
+                    var def = defs.FirstOrDefault(d =>
+                        spec.Value.Any(a =>
+                            string.Equals(d.DispName, a, StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(d.SysName, a, StringComparison.OrdinalIgnoreCase)));
+                    if (def != null) map[spec.Key] = def.Id;
+                }
+            }
+            catch (Exception ex)
+            {
+                FileLogger.LogException(LOG_PREFIX, "ResolveExtraPropDefIds", ex);
+            }
+            _cachedExtraPropDefIds = map;
+            return map;
+        }
+
+        /// <summary>Đọc property Vault (Part Number/Title/Description/Revision/Author) cho tập file vừa
+        /// search, gán vào <paramref name="hits"/> (song song 1-1 với <paramref name="files"/>). Best-effort:
+        /// lỗi/không có property → giữ nguyên hits cơ bản (Name/Version/Size).</summary>
+        private void EnrichWithVaultProperties(List<WS.File> files, List<VaultFileHit> hits)
+        {
+            try
+            {
+                if (files == null || files.Count == 0) return;
+                var specMap = ResolveExtraPropDefIds();
+                if (specMap.Count == 0) return;
+
+                var propSvc = _connection.WebServiceManager.PropertyService;
+                long[] fileIds = files.Select(f => f.Id).ToArray();
+                long[] propIds = specMap.Values.Distinct().ToArray();
+
+                WS.PropInst[] insts = propSvc.GetProperties("FILE", fileIds, propIds);
+                if (insts == null) return;
+
+                var byFile = new Dictionary<long, Dictionary<long, string>>();
+                foreach (var pi in insts)
+                {
+                    if (!byFile.TryGetValue(pi.EntityId, out var m))
+                    {
+                        m = new Dictionary<long, string>();
+                        byFile[pi.EntityId] = m;
+                    }
+                    m[pi.PropDefId] = pi.Val?.ToString() ?? "";
+                }
+
+                for (int i = 0; i < files.Count && i < hits.Count; i++)
+                {
+                    if (!byFile.TryGetValue(files[i].Id, out var vals)) continue;
+                    hits[i].PartNumber  = LookupProp(specMap, vals, "PartNumber");
+                    hits[i].Title       = LookupProp(specMap, vals, "Title");
+                    hits[i].Description = LookupProp(specMap, vals, "Description");
+                    hits[i].Revision    = LookupProp(specMap, vals, "Revision");
+                    hits[i].Author      = LookupProp(specMap, vals, "Author");
+                }
+            }
+            catch (Exception ex)
+            {
+                FileLogger.LogException(LOG_PREFIX, "EnrichWithVaultProperties", ex);
+            }
+        }
+
+        private static string LookupProp(Dictionary<string, long> specMap, Dictionary<long, string> vals, string key)
+            => (specMap.TryGetValue(key, out long id) && vals.TryGetValue(id, out string v)) ? v : "";
 
         #endregion
     }
