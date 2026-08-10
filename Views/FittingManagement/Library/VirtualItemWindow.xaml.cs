@@ -89,6 +89,9 @@ namespace MCG_FittingManagement.Views.FittingManagement
 
         private void SetBomTypeCombo(string bomType)
         {
+            // Reset trước: nếu không khớp (vd "(multiple)" khi multi-edit mixed) → để TRỐNG, tránh mặc
+            // định HULL bị áp cho tất cả khi lưu.
+            CboBomType.SelectedItem = null;
             if (string.IsNullOrEmpty(bomType)) return;
             foreach (ComboBoxItem item in CboBomType.Items)
             {
@@ -107,7 +110,8 @@ namespace MCG_FittingManagement.Views.FittingManagement
 
         private void BtnSave_Click(object sender, RoutedEventArgs e)
         {
-            if (string.IsNullOrWhiteSpace(TxtPartID.Text))
+            // Part ID chỉ BẮT BUỘC khi Add. Khi Edit cho phép giữ trống / giữ per-item.
+            if (!_isEditMode && string.IsNullOrWhiteSpace(TxtPartID.Text))
             {
                 MessageBox.Show("Part ID is required!", "Validation", MessageBoxButton.OK, MessageBoxImage.Warning);
                 TxtPartID.Focus(); return;
@@ -116,25 +120,31 @@ namespace MCG_FittingManagement.Views.FittingManagement
             if (_isEditMode)
             {
                 // Edit mode: áp dụng metadata mới cho TẤT CẢ items, không re-export block
+                bool multi = _editItems != null && _editItems.Count > 1;
                 IList<CatalogItem> itemsToSave = (_editItems != null && _editItems.Count > 0)
                     ? _editItems
                     : new List<CatalogItem> { _draftItem };
 
-                string newPartNumber = TxtPartID.Text.Trim();
-                string newTitle      = TxtTitle.Text.Trim();
-                string newDesc       = TxtDesc.Text.Trim();
-                string newMass       = TxtMass.Text.Trim();
-                string newUoM        = TxtUoM.Text.Trim();
-                string newBomType    = (CboBomType.SelectedItem is ComboBoxItem cbEdit) ? cbEdit.Content.ToString() : "HULL";
+                const string MULTI = "(multiple)";
+                string pPart  = TxtPartID.Text.Trim();
+                string pTitle = TxtTitle.Text.Trim();
+                string pDesc  = TxtDesc.Text.Trim();
+                string pMass  = TxtMass.Text.Trim();
+                string pUoM   = TxtUoM.Text.Trim();
+                bool bomChosen = CboBomType.SelectedItem is ComboBoxItem;
+                string pBom    = bomChosen ? ((ComboBoxItem)CboBomType.SelectedItem).Content.ToString() : null;
 
+                // Multi-edit: field còn "(multiple)" = đang KHÁC NHAU giữa các item → GIỮ NGUYÊN per-item
+                // (KHÔNG ghi đè, tránh làm các fitting gộp thành 1 do bị gán cùng PartNumber). Combo BOM Type
+                // không chọn (mixed) → không đổi BomType. Single-edit: áp thẳng mọi field.
                 foreach (var it in itemsToSave)
                 {
-                    it.PartNumber  = newPartNumber;
-                    it.Title       = newTitle;
-                    it.Description = newDesc;
-                    it.Mass        = newMass;
-                    it.UoM         = newUoM;
-                    it.BomType     = newBomType;
+                    if (!multi || pPart  != MULTI) it.PartNumber  = pPart;
+                    if (!multi || pTitle != MULTI) it.Title       = pTitle;
+                    if (!multi || pDesc  != MULTI) it.Description  = pDesc;
+                    if (!multi || pMass  != MULTI) it.Mass         = pMass;
+                    if (!multi || pUoM   != MULTI) it.UoM          = pUoM;
+                    if (bomChosen && pBom != MULTI) it.BomType     = pBom;
                 }
 
                 try

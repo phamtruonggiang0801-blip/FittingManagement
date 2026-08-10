@@ -64,6 +64,24 @@ namespace MCG_FittingManagement.Services.FittingManagement
             return Point3d.Origin;
         }
 
+        /// <summary>
+        /// Số bản thể THỰC của 1 BlockReference khi đếm BOM:
+        ///   - MInsert array (MInsertBlock): Columns × Rows.
+        ///   - Block thường: 1.
+        /// Lưu ý: array kiểu DYNAMIC BLOCK không tính được ở đây (phải đọc action/parameter state của
+        /// dynamic block — ngoài phạm vi); trường hợp đó vẫn đếm = 1.
+        /// </summary>
+        private static int GetInstanceCount(BlockReference blkRef)
+        {
+            if (blkRef is MInsertBlock mi)
+            {
+                int cols = Math.Max(1, (int)mi.Columns);
+                int rows = Math.Max(1, (int)mi.Rows);
+                return cols * rows;
+            }
+            return 1;
+        }
+
         private string GetAttributeValue(Transaction tr, BlockReference blk, string tag)
         {
             if (blk.AttributeCollection != null)

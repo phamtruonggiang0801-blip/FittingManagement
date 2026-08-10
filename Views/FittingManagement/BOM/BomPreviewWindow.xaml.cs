@@ -48,10 +48,9 @@ namespace MCG_FittingManagement.Views.FittingManagement
                 TxtModeLabel.Text = "Hull BOM Export";
                 BtnScanDrawing.Content = "Scan Hull from Drawing";
                 BtnAutoBalloon.Visibility = Visibility.Collapsed;
-                MenuItemSyncPosFromItemLib.Visibility = Visibility.Visible;
-                // Hull Pos được Sync TỪ Item Library xuống (chiều Item Lib → drawing đã có sẵn ở
-                // nút "Sync" bên Item Library) — nút Sync Pos to CAD (đẩy từ grid này ra) không còn
-                // ý nghĩa cho Hull vì grid không còn là nguồn Pos nữa.
+                // Hull: POS cố định từ Fitting Table và được TỰ ĐỘNG nạp khi Scan (OverlayHullPositions) —
+                // không cần nút "Sync Pos from Item Lib" thủ công nữa (ẩn). Nút Sync Pos to CAD cũng ẩn.
+                MenuItemSyncPosFromItemLib.Visibility = Visibility.Collapsed;
                 BtnSyncPosToCad.Visibility = Visibility.Collapsed;
             }
             else
@@ -76,8 +75,29 @@ namespace MCG_FittingManagement.Views.FittingManagement
             GridBomMatrix.ItemsSource = _bomDataTable.DefaultView;
         }
 
+        // Cột cố định của form Hull BOM (theo template Excel).
+        private static readonly HashSet<string> HullFixedColumns = new HashSet<string>
+        { "POS.", "Vault name", "Part ID", "X.Class", "Description" };
+
         private void GridBomMatrix_AutoGeneratingColumn(object sender, DataGridAutoGeneratingColumnEventArgs e)
         {
+            // ---- Form Hull BOM (POS. | Vault name | Part ID | X.Class | Description | Detail Qty...) ----
+            if (_mode == BomMode.Hull)
+            {
+                e.Column.IsReadOnly = true; // Pos sửa ở Item Library; grid Hull chỉ hiển thị.
+                if (e.PropertyName == "Description")
+                    e.Column.Width = new DataGridLength(1, DataGridLengthUnitType.Star);
+                else if (!HullFixedColumns.Contains(e.PropertyName))
+                {
+                    // Cột Detail (Qty) — canh giữa, nền xanh nhạt như cột Qty cũ.
+                    var st = new Style(typeof(DataGridCell));
+                    st.Setters.Add(new Setter(BackgroundProperty, new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(240, 248, 255))));
+                    st.Setters.Add(new Setter(ForegroundProperty, System.Windows.Media.Brushes.Black));
+                    e.Column.CellStyle = st;
+                }
+                return;
+            }
+
             if (e.PropertyName == "Vault Name" || e.PropertyName == "Type" || e.PropertyName == "Part ID" || e.PropertyName == "XClass" || e.PropertyName == "Description")
             {
                 e.Column.IsReadOnly = true;
@@ -160,6 +180,10 @@ namespace MCG_FittingManagement.Views.FittingManagement
             _bomDataTable.Clear();
             _bomDataTable.Columns.Clear();
 
+            // Hull dùng form riêng theo template Excel: POS. | Vault name | Part ID | X.Class | Description
+            // | (mỗi Detail = 1 cột Qty). Equipment giữ nguyên form ma trận cũ.
+            if (_mode == BomMode.Hull) { RebuildHullTable(data); return; }
+
             string[] headers = { "Vault Name", "Type", "Part ID", "XClass", "Description" };
             foreach (var h in headers) _bomDataTable.Columns.Add(h, typeof(string));
 
@@ -209,6 +233,58 @@ namespace MCG_FittingManagement.Views.FittingManagement
         }
 
         /// <summary>
+        /// Form Hull BOM theo template Excel (Template-Hull BOM.xlsx):
+        ///   POS. | Vault name (CAS) | Part ID | X.Class | Description | [mỗi Detail/A1 = 1 cột Qty].
+        /// 1 hàng = 1 fitting (group theo VaultName=CAS). POS = ProjectPosNum (đồng bộ từ Item Library).
+        /// </summary>
+        private void RebuildHullTable(List<BomHarvestRecord> data)
+        {
+            _bomDataTable.Columns.Add("POS.", typeof(string));
+            _bomDataTable.Columns.Add("Vault name", typeof(string));
+            _bomDataTable.Columns.Add("Part ID", typeof(string));
+            _bomDataTable.Columns.Add("X.Class", typeof(string));
+            _bomDataTable.Columns.Add("Description", typeof(string));
+
+            // Mỗi Detail (khung A1) = 1 cột Qty, tên cột = tên detail (VIEW_NAME/TITLE của A1 hoặc "Hull N").
+            var details = data.Select(r => r.PanelName).Distinct().OrderBy(p => p).ToList();
+            foreach (var d in details)
+                if (!_bomDataTable.Columns.Contains(d)) _bomDataTable.Columns.Add(d, typeof(int));
+
+            var groups = data
+                .GroupBy(r => new { r.VaultName, r.ParentPartId, r.IsAccessory })
+                .OrderBy(g => g.Key.IsAccessory ? g.Key.ParentPartId : g.Key.VaultName)
+                .ThenBy(g => g.Key.IsAccessory).ThenBy(g => g.Key.VaultName);
+
+            foreach (var g in groups)
+            {
+                var rep = g.First();
+                DataRow row = _bomDataTable.NewRow();
+
+                string pos = rep.ProjectPosNum;
+                string posDisplay = (!string.IsNullOrEmpty(pos) && int.TryParse(pos, out int p)) ? p.ToString("D3") : (pos ?? "");
+                row["POS."]       = posDisplay;
+                row["Vault name"] = g.Key.VaultName;                                   // CAS (File Name)
+                row["Part ID"]    = rep.PartId ?? "";                                  // Part ID (400xxx)
+                row["X.Class"]    = rep.XClass ?? "";
+                row["Description"] = rep.Description ?? "";
+
+                foreach (var d in details)
+                {
+                    int qty = g.Where(r => r.PanelName == d).Sum(r => r.Quantity);
+                    if (qty > 0) row[d] = qty;
+                }
+
+                // Gán Position cho record (Sync Pos to CAD ẩn ở Hull nhưng vẫn giữ đồng bộ dữ liệu).
+                foreach (var r in g) r.Position = posDisplay;
+
+                _bomDataTable.Rows.Add(row);
+            }
+
+            GridBomMatrix.ItemsSource = null;
+            GridBomMatrix.ItemsSource = _bomDataTable.DefaultView;
+        }
+
+        /// <summary>
         /// Hull mode — kéo lại ProjectPosNum mới nhất từ Item Library (project catalog) xuống
         /// bảng đã scan, không cần rescan lại toàn bộ bản vẽ. Dùng sau khi user Auto-Assign Pos /
         /// Edit Properties (Pos Num) bên Item Library.
@@ -235,8 +311,9 @@ namespace MCG_FittingManagement.Views.FittingManagement
         }
 
         /// <summary>
-        /// Hull mode: đọc lại ProjectPosNum mới nhất từ catalog của Project Folder đang active (đề
-        /// phòng user vừa Auto-Assign Pos/Edit Pos Num sau khi đã Scan, xem BtnSyncPosFromItemLib_Click).
+        /// Hull mode: TỰ ĐỘNG nạp ProjectPosNum (POS) từ Fitting Table (catalog) cho từng fitting đã scan,
+        /// khớp theo CAS (record.VaultName ↔ CAS trong BlockName của catalog item). POS cố định từ Fitting
+        /// Table nên chạy tự động mỗi lần Scan (không cần Sync thủ công).
         /// </summary>
         private void OverlayHullPositions(List<BomHarvestRecord> records)
         {
@@ -246,17 +323,24 @@ namespace MCG_FittingManagement.Views.FittingManagement
             try
             {
                 var projectItems = CatalogJsonStore.Read<CatalogItem>(ctx.CatalogFilePath);
-                var posLookup = projectItems
-                    .Where(p => !string.IsNullOrEmpty(p.PartNumber) && !string.IsNullOrEmpty(p.ProjectPosNum))
-                    .ToDictionary(p => p.PartNumber, p => p.ProjectPosNum, StringComparer.OrdinalIgnoreCase);
+
+                // Map CAS (trích từ BlockName) -> ProjectPosNum. 1 fitting = 1 CAS.
+                var posByCas = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var p in projectItems)
+                {
+                    if (string.IsNullOrEmpty(p.ProjectPosNum) || string.IsNullOrEmpty(p.BlockName)) continue;
+                    var m = System.Text.RegularExpressions.Regex.Match(p.BlockName, @"(?i)CAS-\d{7}");
+                    string cas = m.Success ? m.Value.ToUpper() : p.BlockName;
+                    if (!posByCas.ContainsKey(cas)) posByCas[cas] = p.ProjectPosNum;
+                }
 
                 foreach (var record in records)
                 {
-                    if (string.IsNullOrEmpty(record.PartId)) continue;
-                    if (posLookup.TryGetValue(record.PartId, out string pos))
+                    if (string.IsNullOrEmpty(record.VaultName)) continue;
+                    if (posByCas.TryGetValue(record.VaultName, out string pos))
                         record.ProjectPosNum = pos;
                 }
-                Debug.WriteLine($"{LOG_PREFIX} OverlayHullPositions: matched against {posLookup.Count} project items.");
+                Debug.WriteLine($"{LOG_PREFIX} OverlayHullPositions: matched CAS against {posByCas.Count} project items.");
             }
             catch (Exception ex)
             {
@@ -386,85 +470,209 @@ namespace MCG_FittingManagement.Views.FittingManagement
         private void BtnExportExcel_Click(object sender, RoutedEventArgs e)
         {
             if (_bomDataTable == null || _bomDataTable.Rows.Count == 0) return;
+            bool isHull = _mode == BomMode.Hull;
+
             SaveFileDialog sfd = new SaveFileDialog
             {
                 Filter = "Excel Workbook (*.xlsx)|*.xlsx",
-                FileName = (_mode == BomMode.Hull ? "Hull" : "Equipment") + "_BOM_" + DateTime.Now.ToString("yyyyMMdd_HHmm") + ".xlsx"
+                FileName = (isHull ? "Hull" : "Equipment") + "_BOM_" + DateTime.Now.ToString("yyyyMMdd_HHmm") + ".xlsx"
             };
-
             if (sfd.ShowDialog() != true) return;
+            string path = sfd.FileName;
 
-            try
+            // Snapshot dữ liệu ra kiểu thuần (thread nền KHÔNG được đụng WPF DataTable/UI).
+            var colNames = _bomDataTable.Columns.Cast<DataColumn>().Select(c => c.ColumnName).ToArray();
+            var matrix = new List<string[]>();
+            foreach (DataRow row in _bomDataTable.Rows)
             {
-                bool isHull = _mode == BomMode.Hull;
-
-                dynamic excelApp;
-                try { excelApp = System.Runtime.InteropServices.Marshal.GetActiveObject("Excel.Application"); }
-                catch { excelApp = Activator.CreateInstance(Type.GetTypeFromProgID("Excel.Application")); }
-
-                excelApp.Visible = false;
-                excelApp.DisplayAlerts = false;
-                dynamic workbook = excelApp.Workbooks.Add();
-
-                // Sheet 1 — BOM Matrix
-                dynamic wsMatrix = workbook.Sheets[1];
-                wsMatrix.Name = isHull ? "FittingInHull" : "FittingInEquipment";
-
-                for (int i = 0; i < _bomDataTable.Columns.Count; i++)
-                    wsMatrix.Cells[1, i + 1] = _bomDataTable.Columns[i].ColumnName;
-
-                for (int r = 0; r < _bomDataTable.Rows.Count; r++)
-                {
-                    for (int c = 0; c < _bomDataTable.Columns.Count; c++)
-                    {
-                        var val = _bomDataTable.Rows[r][c];
-                        if (val != System.DBNull.Value) wsMatrix.Cells[r + 2, c + 1] = val.ToString();
-                        if (_bomDataTable.Columns[c].ColumnName.EndsWith(" Pos"))
-                            wsMatrix.Cells[r + 2, c + 1].NumberFormat = "@";
-                    }
-                }
-                wsMatrix.Columns.AutoFit();
-
-                // Sheet 2 — Detail data
-                dynamic wsData = workbook.Sheets.Add(After: workbook.Sheets[1]);
-                wsData.Name = isHull ? "Data" : "Part BOM";
-                string[] headers = { isHull ? "Hull Name" : "Equipment Name", "Vault Name", "Part ID", "XClass", "Description", "Quantity", "UoM", "Position" };
-                for (int i = 0; i < headers.Length; i++) wsData.Cells[1, i + 1] = headers[i];
-
-                var sorted = _lastScanResults
-                    .OrderBy(r => r.PanelName)
-                    .ThenBy(r => r.IsAccessory ? r.ParentPartId : r.VaultName)
-                    .ThenBy(r => r.IsAccessory)
-                    .ToList();
-
-                for (int r = 0; r < sorted.Count; r++)
-                {
-                    var item = sorted[r];
-                    wsData.Cells[r + 2, 1] = item.PanelName;
-                    wsData.Cells[r + 2, 2] = item.VaultName;
-                    wsData.Cells[r + 2, 3] = item.PartId;
-                    wsData.Cells[r + 2, 4] = item.XClass;
-                    wsData.Cells[r + 2, 5] = item.Description;
-                    wsData.Cells[r + 2, 6] = item.Quantity;
-                    wsData.Cells[r + 2, 7] = item.UoM;
-                    wsData.Cells[r + 2, 8].NumberFormat = "@";
-                    wsData.Cells[r + 2, 8] = item.Position;
-                    if (item.IsAccessory) wsData.Cells[r + 2, 5].Font.Italic = true;
-                }
-                wsData.Columns.AutoFit();
-
-                workbook.SaveAs(sfd.FileName);
-                workbook.Close();
-                excelApp.Quit();
-
-                System.Runtime.InteropServices.Marshal.ReleaseComObject(wsData);
-                System.Runtime.InteropServices.Marshal.ReleaseComObject(wsMatrix);
-                System.Runtime.InteropServices.Marshal.ReleaseComObject(workbook);
-                System.Runtime.InteropServices.Marshal.ReleaseComObject(excelApp);
-
-                MessageBox.Show("BOM Exported successfully!", "Success", MessageBoxButton.OK, MessageBoxImage.Information);
+                var arr = new string[colNames.Length];
+                for (int i = 0; i < colNames.Length; i++) arr[i] = row[i] == DBNull.Value ? "" : row[i].ToString();
+                matrix.Add(arr);
             }
-            catch (Exception ex) { MessageBox.Show("Export Error: " + ex.Message); }
+
+            string[] dataHeaders = { isHull ? "Hull Name" : "Equipment Name", "Vault Name", "Part ID", "XClass", "Description", "Quantity", "UoM", "Position" };
+            var dataRows = _lastScanResults
+                .OrderBy(r => r.PanelName).ThenBy(r => r.IsAccessory ? r.ParentPartId : r.VaultName).ThenBy(r => r.IsAccessory)
+                .Select(r => new[] { r.PanelName, r.VaultName, r.PartId, r.XClass, r.Description, r.Quantity.ToString(), r.UoM, r.Position })
+                .ToList();
+
+            string matrixSheet = isHull ? "FittingInHull" : "FittingInEquipment";
+            string dataSheet   = isHull ? "Data" : "Part BOM";
+
+            // Chạy NGẦM trên STA thread — không treo UI; báo done khi ghi xong.
+            TxtStatus.Text = "Exporting to Excel (running in background)...";
+            BtnExportExcel.IsEnabled = false;
+
+            var th = new System.Threading.Thread(() =>
+            {
+                string err = null;
+                try { WriteExcelFile(path, colNames, matrix, dataHeaders, dataRows, matrixSheet, dataSheet); }
+                catch (Exception ex) { err = ex.Message; }
+
+                Dispatcher.Invoke(() =>
+                {
+                    BtnExportExcel.IsEnabled = true;
+                    if (err == null)
+                    {
+                        TxtStatus.Text = "Export done: " + path;
+                        MessageBox.Show("Export done!\n\n" + path, "Done", MessageBoxButton.OK, MessageBoxImage.Information);
+                    }
+                    else
+                    {
+                        TxtStatus.Text = "Export failed. See message.";
+                        MessageBox.Show("Export error: " + err, "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+                    }
+                });
+            });
+            th.SetApartmentState(System.Threading.ApartmentState.STA);
+            th.IsBackground = true;
+            th.Start();
+        }
+
+        /// <summary>
+        /// Ghi 2 sheet ra file .xlsx theo chuẩn OpenXML (SpreadsheetML) — GHI TRỰC TIẾP file zip, KHÔNG
+        /// dùng Excel COM. Loại bỏ hoàn toàn lỗi 0x80010114 (COM/RPC) và không cần cài Excel.
+        /// </summary>
+        private static void WriteExcelFile(string path, string[] colNames, List<string[]> matrix,
+                                           string[] dataHeaders, List<string[]> dataRows, string matrixSheet, string dataSheet)
+        {
+            var sheet1 = new List<string[]> { colNames };
+            sheet1.AddRange(matrix);
+            var sheet2 = new List<string[]> { dataHeaders };
+            sheet2.AddRange(dataRows);
+
+            var sheets = new List<KeyValuePair<string, List<string[]>>>
+            {
+                new KeyValuePair<string, List<string[]>>(SafeSheetName(matrixSheet), sheet1),
+                new KeyValuePair<string, List<string[]>>(SafeSheetName(dataSheet), sheet2),
+            };
+            WriteXlsx(path, sheets);
+        }
+
+        // =========================================================================================
+        // OpenXML .xlsx writer tối giản (inline strings) — không phụ thuộc Excel/COM.
+        // =========================================================================================
+        private static void WriteXlsx(string path, List<KeyValuePair<string, List<string[]>>> sheets)
+        {
+            if (File.Exists(path)) File.Delete(path);
+            using (var fs = new FileStream(path, FileMode.Create))
+            using (var zip = new System.IO.Compression.ZipArchive(fs, System.IO.Compression.ZipArchiveMode.Create))
+            {
+                AddZipEntry(zip, "[Content_Types].xml", ContentTypesXml(sheets.Count));
+                AddZipEntry(zip, "_rels/.rels", PackageRelsXml());
+                AddZipEntry(zip, "xl/workbook.xml", WorkbookXml(sheets));
+                AddZipEntry(zip, "xl/_rels/workbook.xml.rels", WorkbookRelsXml(sheets.Count));
+                for (int i = 0; i < sheets.Count; i++)
+                    AddZipEntry(zip, $"xl/worksheets/sheet{i + 1}.xml", SheetXml(sheets[i].Value));
+            }
+        }
+
+        private static void AddZipEntry(System.IO.Compression.ZipArchive zip, string entryName, string content)
+        {
+            var entry = zip.CreateEntry(entryName, System.IO.Compression.CompressionLevel.Optimal);
+            using (var s = entry.Open())
+            using (var w = new StreamWriter(s, new System.Text.UTF8Encoding(false)))
+                w.Write(content);
+        }
+
+        private static string ContentTypesXml(int sheetCount)
+        {
+            var sb = new System.Text.StringBuilder();
+            sb.Append("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>");
+            sb.Append("<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">");
+            sb.Append("<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>");
+            sb.Append("<Default Extension=\"xml\" ContentType=\"application/xml\"/>");
+            sb.Append("<Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/>");
+            for (int i = 1; i <= sheetCount; i++)
+                sb.Append("<Override PartName=\"/xl/worksheets/sheet").Append(i).Append(".xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>");
+            sb.Append("</Types>");
+            return sb.ToString();
+        }
+
+        private static string PackageRelsXml()
+            => "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
+             + "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">"
+             + "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"xl/workbook.xml\"/>"
+             + "</Relationships>";
+
+        private static string WorkbookXml(List<KeyValuePair<string, List<string[]>>> sheets)
+        {
+            var sb = new System.Text.StringBuilder();
+            sb.Append("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>");
+            sb.Append("<workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheets>");
+            for (int i = 0; i < sheets.Count; i++)
+                sb.Append("<sheet name=\"").Append(EscAttr(sheets[i].Key)).Append("\" sheetId=\"").Append(i + 1).Append("\" r:id=\"rId").Append(i + 1).Append("\"/>");
+            sb.Append("</sheets></workbook>");
+            return sb.ToString();
+        }
+
+        private static string WorkbookRelsXml(int sheetCount)
+        {
+            var sb = new System.Text.StringBuilder();
+            sb.Append("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>");
+            sb.Append("<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">");
+            for (int i = 1; i <= sheetCount; i++)
+                sb.Append("<Relationship Id=\"rId").Append(i).Append("\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet").Append(i).Append(".xml\"/>");
+            sb.Append("</Relationships>");
+            return sb.ToString();
+        }
+
+        private static string SheetXml(List<string[]> rows)
+        {
+            var sb = new System.Text.StringBuilder();
+            sb.Append("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>");
+            sb.Append("<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData>");
+            for (int r = 0; r < rows.Count; r++)
+            {
+                int rowNum = r + 1;
+                sb.Append("<row r=\"").Append(rowNum).Append("\">");
+                var cells = rows[r];
+                for (int c = 0; c < cells.Length; c++)
+                {
+                    string v = cells[c];
+                    if (string.IsNullOrEmpty(v)) continue;
+                    // Ghi TẤT CẢ dạng inlineStr (text) — giữ nguyên Part ID / POS leading-zero / CAS, tránh
+                    // Excel tự đổi kiểu.
+                    sb.Append("<c r=\"").Append(ColLetter(c)).Append(rowNum)
+                      .Append("\" t=\"inlineStr\"><is><t xml:space=\"preserve\">")
+                      .Append(EscText(Sanitize(v)))
+                      .Append("</t></is></c>");
+                }
+                sb.Append("</row>");
+            }
+            sb.Append("</sheetData></worksheet>");
+            return sb.ToString();
+        }
+
+        private static string ColLetter(int index0)
+        {
+            string s = "";
+            int n = index0 + 1;
+            while (n > 0) { int rem = (n - 1) % 26; s = (char)('A' + rem) + s; n = (n - 1) / 26; }
+            return s;
+        }
+
+        private static string EscText(string s)
+            => (s ?? "").Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;");
+
+        private static string EscAttr(string s)
+            => EscText(s).Replace("\"", "&quot;");
+
+        private static string Sanitize(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return "";
+            var sb = new System.Text.StringBuilder(s.Length);
+            foreach (char ch in s)
+                if (ch == '\t' || ch == '\n' || ch == '\r' || (ch >= 0x20 && ch != 0xFFFE && ch != 0xFFFF))
+                    sb.Append(ch);
+            return sb.ToString();
+        }
+
+        private static string SafeSheetName(string name)
+        {
+            if (string.IsNullOrWhiteSpace(name)) return "Sheet";
+            foreach (char bad in new[] { '\\', '/', '?', '*', '[', ']', ':' }) name = name.Replace(bad, '_');
+            return name.Length > 31 ? name.Substring(0, 31) : name;
         }
     }
 }

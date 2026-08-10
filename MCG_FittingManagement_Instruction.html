@@ -232,11 +232,13 @@
       <div class="note"><b>Search Vault — điều kiện</b>Máy cần đã cài <b>Autodesk Vault Client</b> và đăng nhập Vault Explorer ít nhất 1 lần (để plugin tự dò server/vault). Lần search đầu có thể hiện hộp đăng nhập Vault. File tải về được lưu tạm rồi import — bản vẽ đã tải luôn là <b>phiên bản mới nhất</b> trên Vault. Các cột Part Number/Title/Description/Rev/Author lấy từ property (iProperty/UDP) trên Vault — có thể trống nếu Vault không lưu property đó.</div>
 
       <h3 id="ft-cad">3.4 — Add from CAD</h3>
-      <p>Thêm fitting vào catalog bằng cách chọn đối tượng trong bản vẽ:</p>
+      <p>Thêm fitting vào catalog bằng cách chọn đối tượng trong bản vẽ. Hỗ trợ chọn <b>nhiều block cùng lúc</b>:</p>
       <ol class="steps">
         <li>Bấm <span class="cmd">➕ Add from CAD</span> — cửa sổ tạm ẩn để bạn thao tác trên bản vẽ.</li>
-        <li>Pick đối tượng/feature hình học theo hướng dẫn ở dòng lệnh.</li>
-        <li>Điền thông tin trong hộp thoại Virtual Item rồi lưu — fitting được thêm vào catalog.</li>
+        <li>Chọn 1 hoặc nhiều đối tượng (block / line / polyline…) theo hướng dẫn ở dòng lệnh.</li>
+        <li><b>Mỗi block = 1 mục riêng</b> (1 view/block). Part Number lấy từ số <code>CAS-xxxxxxx</code> trong tên block: các block <b>cùng số CAS</b> có cùng Part Number nên được cây Category <b>gom về cùng 1 fitting</b> (1 Sub Folder gồm nhiều view riêng), <b>không</b> bị nhập chung thành 1 mục.</li>
+        <li><b>Nếu ra đúng 1 mục</b> → mở hộp thoại nhập chi tiết (Virtual Item) rồi lưu.</li>
+        <li><b>Nếu ra ≥2 mục</b> → <b>thêm nhanh</b> thẳng vào catalog với thông tin trích tự động (Part Number, layer…); sau đó dùng chuột phải → <b>Edit Properties</b> để bổ sung Title/Description.</li>
       </ol>
 
       <h3 id="ft-menu">3.5 — Menu chuột phải (trên 1 dòng fitting)</h3>

@@ -27,6 +27,19 @@ namespace MCG_FittingManagement.Services.FittingManagement
 
         CatalogItem PickGeometricFeatureFromCad();
 
+        /// <summary>Pick nhiều đối tượng CAD → MỖI block = 1 CatalogItem riêng. BlockName = tên block (File
+        /// Name, chứa CAS); PartNumber = Part ID (attribute PART_NUMBER). Cây gom Sub Folder theo PartNumber.
+        /// Dùng cho Add from CAD khi chọn ≥2 block. List rỗng nếu hủy/không có đối tượng hợp lệ.</summary>
+        System.Collections.Generic.List<CatalogItem> PickFeaturesFromCad();
+
+        /// <summary>[TẠM — verify] Quét 1 bảng fitting cũ (AutoCAD Table entity hoặc window text-grid) →
+        /// trả JSON mô tả toàn bộ nội dung + kết cấu (rows/cols/cells + text theo toạ độ). null nếu hủy.</summary>
+        string ScanFittingTableToJson();
+
+        /// <summary>[TẠM — verify] Quét bảng fitting cũ (vẽ tay) → gắn attribute vào block trong bản vẽ
+        /// (match theo CAS). Trả về report (số hàng, số block/instance cập nhật, CAS không tìm thấy). null nếu hủy.</summary>
+        string AttachLegacyTableToBlocks();
+
         /// <summary>
         /// Chèn "Fitting Table" — bảng lưới N hàng (mỗi hàng 1 fitting, gom theo PartNumber từ
         /// <paramref name="projectItems"/>) x cột (Views/Pos./Vault Name/Part ID/X.Class/Description/

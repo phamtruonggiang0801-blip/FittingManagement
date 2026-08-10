@@ -601,15 +601,37 @@ namespace MCG_FittingManagement.Views.FittingManagement
             Autodesk.AutoCAD.ApplicationServices.Application.Idle -= OnAutoCadIdle;
             try
             {
-                var draftItem = _fittingService.PickGeometricFeatureFromCad();
-                if (draftItem != null)
+                // Pick nhiều đối tượng, gom block theo PartNumber (CAS): cùng số = 1 fitting (nhiều view),
+                // khác số = fitting riêng.
+                var items = _fittingService.PickFeaturesFromCad();
+                if (items == null || items.Count == 0) return;
+
+                if (items.Count == 1)
                 {
+                    // Add ĐƠN LẺ (1 fitting): giữ UX cũ — mở dialog nhập chi tiết ngay.
+                    var draftItem = items[0];
                     var virtualWin = new VirtualItemWindow(_masterService, draftItem) { Owner = this };
                     if (virtualWin.ShowDialog() == true)
                     {
                         _recentTracker?.Track(draftItem.BlockName);
                         LoadCatalog();
                     }
+                }
+                else
+                {
+                    // ≥2 fitting: THÊM NHANH thẳng vào catalog (giá trị trích tự động), sửa sau bằng
+                    // Edit Properties — tránh mở hàng loạt dialog.
+                    if (!_projectContext.HasActiveProject)
+                    {
+                        MessageBox.Show("Load a folder first.", "Notice", MessageBoxButton.OK, MessageBoxImage.Information);
+                        return;
+                    }
+                    _masterService.MergeIntoMaster(items);
+                    foreach (var it in items) _recentTracker?.Track(it.BlockName);
+                    LoadCatalog();
+                    MessageBox.Show(
+                        $"Added {items.Count} fitting(s).\nUse right-click → Edit Properties to fill in Title / Description, etc.",
+                        "Add from CAD", MessageBoxButton.OK, MessageBoxImage.Information);
                 }
             }
             catch (Exception ex)

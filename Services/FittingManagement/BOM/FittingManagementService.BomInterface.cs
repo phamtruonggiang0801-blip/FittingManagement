@@ -71,7 +71,11 @@ namespace MCG_FittingManagement.Services.FittingManagement
                             foreach (BlockReference innerBlk in allSpaceBlocks)
                             {
                                 if (innerBlk.ObjectId == a1Blk.ObjectId) continue;
-                                if (IsPointInsideExtents(innerBlk.Position, a1Ext))
+                                // Xét theo TÂM hình học của block (thống nhất với geometry dùng GetEntityCenter)
+                                // thay vì điểm chèn — tránh bỏ sót fitting có điểm chèn nằm ngoài khung dù
+                                // hình nằm trong. Không có bounds → fallback về điểm chèn.
+                                Point3d testPt = innerBlk.Bounds.HasValue ? GetEntityCenter(innerBlk) : innerBlk.Position;
+                                if (IsPointInsideExtents(testPt, a1Ext))
                                     ExtractFittingsFromBlock(tr, innerBlk, detailName, 1, masterCatalog, rawResults);
                             }
 
@@ -156,19 +160,35 @@ namespace MCG_FittingManagement.Services.FittingManagement
             // trong khung A1) và sửa lỗ hổng ngược: block gắn đúng BOM_TYPE nhưng tên không có "CAS-"
             // trước đây bị loại khỏi CẢ 2 BOM.
             string bomType = GetAttributeValue(tr, blkRef, "BOM_TYPE").ToUpper();
+            // Số bản thể thực của block này (MInsert array = Columns×Rows) — nhân vào multiplier.
+            int count = GetInstanceCount(blkRef);
+            int effMultiplier = multiplier * count;
             if (bomType == "DETAIL" || bomType == "HULL")
             {
                 string vaultName = CleanVaultName(blkName);
-                var mainCatItem = catalog.FirstOrDefault(c => c.PartNumber == vaultName || (c.BlockName != null && c.BlockName.Split(';').Contains(blkName, StringComparer.OrdinalIgnoreCase)));
+                // Match theo BlockName (= File Name/CAS) của đúng view đang xử lý (mỗi view = 1 CatalogItem).
+                var mainCatItem =
+                    catalog.FirstOrDefault(c => c.BlockName != null && c.BlockName.Split(';').Contains(blkName, StringComparer.OrdinalIgnoreCase));
 
-                // C: dùng catalog PartNumber làm nguồn truth; fallback về vaultName nếu chưa có trong catalog
-                string effectivePartId = mainCatItem?.PartNumber ?? vaultName;
+                // Đọc thuộc tính TRỰC TIẾP trên block (Import/Legacy attach đã gắn) làm NGUỒN CHÍNH —
+                // fallback catalog. Fix: block chưa vào catalog vẫn ra đúng Part ID / Name (XClass).
+                string attrPart  = GetAttributeValue(tr, blkRef, "PART_NUMBER");
+                string attrTitle = GetAttributeValue(tr, blkRef, "TITLE");
+                string attrDesc  = GetAttributeValue(tr, blkRef, "DESCRIPTION");
+                string attrPos   = GetAttributeValue(tr, blkRef, "POS_NUM");
+
+                string partId = !string.IsNullOrWhiteSpace(attrPart)  ? attrPart.Trim()  : (mainCatItem?.PartNumber ?? "");
+                string name   = !string.IsNullOrWhiteSpace(attrTitle) ? attrTitle.Trim() : (mainCatItem?.Title ?? "");   // XClass = Name = Title
+                string desc   = !string.IsNullOrWhiteSpace(attrDesc)  ? attrDesc.Trim()  : (mainCatItem?.Description ?? "");
+                // POS cố định TỪ FITTING TABLE (catalog ProjectPosNum) — fallback POS_NUM trên block.
+                string pos    = !string.IsNullOrWhiteSpace(mainCatItem?.ProjectPosNum) ? mainCatItem.ProjectPosNum.Trim() : (attrPos?.Trim() ?? "");
 
                 results.Add(new BomHarvestRecord {
-                    PanelName = detailName, VaultName = effectivePartId, ParentBlockName = blkName,
-                    Quantity = multiplier, UoM = "pcs", PartId = effectivePartId,
-                    Description = mainCatItem != null && !string.IsNullOrEmpty(mainCatItem.Description) ? mainCatItem.Description : "Hull Fitting",
-                    XClass = mainCatItem?.Title ?? "", ProjectPosNum = mainCatItem?.ProjectPosNum ?? "",
+                    // VaultName = CAS (File Name); PartId = Part ID (400xxx); XClass = Name/Title.
+                    PanelName = detailName, VaultName = vaultName, ParentBlockName = blkName,
+                    Quantity = effMultiplier, UoM = "pcs", PartId = partId,
+                    Description = !string.IsNullOrEmpty(desc) ? desc : "Hull Fitting",
+                    XClass = name, ProjectPosNum = pos,
                     IsAccessory = false, ParentPartId = "", IsPlanView = mainCatItem?.IsPlanView ?? false,
                     CountPlanViewOnly = mainCatItem?.CountPlanViewOnly ?? false,
                     InstanceHandles = new List<long> { blkRef.ObjectId.Handle.Value }
@@ -181,10 +201,10 @@ namespace MCG_FittingManagement.Services.FittingManagement
                         var accCatItem = catalog.FirstOrDefault(c => c.PartNumber == acc.PartId);
                         results.Add(new BomHarvestRecord {
                             PanelName = detailName, VaultName = acc.PartId, ParentBlockName = blkName,
-                            Quantity = acc.Quantity * multiplier, UoM = accCatItem?.UoM ?? "pcs", PartId = acc.PartId,
+                            Quantity = acc.Quantity * effMultiplier, UoM = accCatItem?.UoM ?? "pcs", PartId = acc.PartId,
                             Description = accCatItem != null && !string.IsNullOrEmpty(accCatItem.Description) ? accCatItem.Description : "Accessory",
                             XClass = accCatItem?.Title ?? "Accessory", ProjectPosNum = accCatItem?.ProjectPosNum ?? "",
-                            IsAccessory = true, ParentPartId = effectivePartId, IsPlanView = accCatItem?.IsPlanView ?? false,
+                            IsAccessory = true, ParentPartId = vaultName, IsPlanView = accCatItem?.IsPlanView ?? false,
                             CountPlanViewOnly = accCatItem?.CountPlanViewOnly ?? false,
                             InstanceHandles = new List<long> { blkRef.ObjectId.Handle.Value }
                         });
@@ -199,7 +219,8 @@ namespace MCG_FittingManagement.Services.FittingManagement
                 {
                     if (tr.GetObject(childId, OpenMode.ForRead) is BlockReference childBlk)
                     {
-                        ExtractFittingsFromBlock(tr, childBlk, detailName, multiplier * 1, catalog, results);
+                        // Con thừa hưởng số array của cha (effMultiplier = multiplier × count của block này).
+                        ExtractFittingsFromBlock(tr, childBlk, detailName, effMultiplier, catalog, results);
                     }
                 }
             }

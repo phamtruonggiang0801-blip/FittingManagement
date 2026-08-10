@@ -4,6 +4,384 @@
 
 ---
 
+## Session 2026-08-07I — Export .xlsx bằng OpenXML (bỏ hẳn Excel COM) — fix triệt để 0x80010114
+
+### Bối cảnh
+Sau khi nạp DLL mới, lỗi đổi thành "Export error:" (chữ THƯỜNG = code mới) nhưng 0x80010114 VẪN còn —
+ném ra TRONG lúc ghi Excel COM trên STA thread nền (không bơm message → RPC lỗi), không phải lúc cleanup.
+
+### Đã làm
+- **`BomPreviewWindow.xaml.cs`**: thay `WriteExcelFile` (Excel COM) bằng **writer OpenXML tối giản** ghi
+  thẳng file .xlsx (ZIP): `WriteXlsx` + helpers (`ContentTypesXml`/`PackageRelsXml`/`WorkbookXml`/
+  `WorkbookRelsXml`/`SheetXml`/`ColLetter`/`EscText`/`EscAttr`/`Sanitize`/`SafeSheetName`). Mọi ô ghi dạng
+  `inlineStr` (giữ nguyên Part ID / POS leading-zero / CAS). KHÔNG còn dùng Excel/COM → hết 0x80010114,
+  không cần cài Excel. Bỏ `SafeReleaseCom`.
+- **csproj**: thêm `<Reference Include="System.IO.Compression" />` (cho `ZipArchive`).
+- `dotnet build -c Release` — Build succeeded. Copy DLL Release mới (17:03) vào bundle Contents.
+
+### Bước tiếp theo (user)
+- ĐÓNG HẲN AutoCAD → mở lại → Export Hull BOM: hiện "Export done!", file .xlsx mở được bằng Excel/LibreOffice.
+
+### Ghi chú
+- Export vẫn chạy trên STA thread nền (giữ nguyên) nhưng giờ chỉ ghi file (không COM) nên an toàn tuyệt đối.
+- Nếu cần format đẹp hơn (2 hàng header Det.x, auto-width, in đậm header) có thể bổ sung styles.xml sau.
+
+---
+
+## Session 2026-08-07H — Chẩn đoán "lỗi export vẫn còn": DLL cũ trong bundle + harden COM
+
+### Gốc rễ (deploy, KHÔNG phải code)
+- AutoCAD auto-load plugin từ bundle: `C:\ProgramData\Autodesk\ApplicationPlugins\MCG_Plugin.bundle\
+  Contents\MCG_FittingManagement.dll` — file này ngày 16/07 (CŨ).
+- `dotnet build -c Debug` chỉ ghi ra `bin/Debug/MCG_FittingManagement_<timestamp>.dll` (Costura, tên có
+  timestamp) → KHÔNG bao giờ cập nhật DLL trong bundle → AutoCAD luôn nạp code cũ. "Export Error:" (E hoa)
+  = thông báo code cũ; source hiện tại KHÔNG còn chuỗi này (đã grep xác nhận).
+
+### Đã làm
+- Harden `WriteExcelFile`: sau `SaveAs` set `saved=true`; Close/Quit/Release bọc try/catch trong finally
+  → lỗi COM lúc dọn dẹp (0x80010114) KHÔNG bị coi là export fail.
+- `dotnet build -c Release` → `bin/Release/MCG_FittingManagement.dll` (tên CỐ ĐỊNH) + tự copy sang
+  `C:\CustomTools\Autocad\`.
+- Copy DLL Release MỚI (Aug 7 16:55) vào bundle Contents đè file 16/07. MCG_CheckList.dll + bundle
+  PackageContents.xml giữ nguyên (an toàn). Bundle giờ trỏ đúng DLL mới.
+
+### QUAN TRỌNG — quy trình nạp code mới cho AutoCAD
+- Debug build KHÔNG deploy vào bundle. Muốn AutoCAD chạy code mới: **build -c Release** (ra DLL tên cố
+  định) → copy `bin/Release/MCG_FittingManagement.dll` vào bundle Contents (hoặc chạy
+  Install_AutoLoadCadAddin.bat) → **RESTART AutoCAD** (đóng hẳn + mở lại).
+- Ghi đè file DLL khi AutoCAD đang chạy KHÔNG đổi code đang chạy (assembly đã nạp vào RAM lúc startup).
+
+### Bước tiếp theo (user)
+- ĐÓNG HẲN AutoCAD → mở lại → test Export Hull BOM: phải hiện "Export done!", KHÔNG còn 0x80010114.
+
+---
+
+## Session 2026-08-07G — Hull BOM: 5 fix (POS auto, XClass, export nền, lỗi COM, Part ID)
+
+### Đã làm
+- **#5 Part ID sai + #2 XClass rỗng** (`BomInterface.ExtractFittingsFromBlock`): đọc thuộc tính TRỰC TIẾP
+  từ block (`PART_NUMBER`/`TITLE`/`DESCRIPTION`/`POS_NUM`) làm nguồn CHÍNH, fallback catalog. Trước đây chỉ
+  đọc catalog → block gắn qua Legacy attach (chưa vào catalog) bị PartId rơi về CAS + XClass rỗng. Nay
+  PartId = PART_NUMBER (Part ID 400xxx), XClass = TITLE (= Name), không còn CAS ở cột Part ID.
+- **#1 POS cố định từ Fitting Table, tự động**: `OverlayHullPositions` đổi match theo CAS
+  (record.VaultName ↔ CAS trong BlockName catalog) → nạp ProjectPosNum tự động khi Scan. Ẩn nút
+  "Sync Pos from Item Lib" (ApplyMode Hull) vì không cần thủ công nữa.
+- **#4 Lỗi export 0x80010114** (dù vẫn ra file): `BtnExportExcel` LUÔN tạo Excel instance MỚI
+  (`Activator.CreateInstance`) thay vì `GetActiveObject` (reuse Excel người dùng → xung đột lúc Quit/
+  Release). Cleanup an toàn qua `SafeReleaseCom` (FinalReleaseComObject + try/catch), `Close(false)`.
+- **#3 Export chạy nền + báo done**: snapshot dữ liệu ra kiểu thuần → ghi Excel trên STA thread nền
+  (không treo UI) → `Dispatcher.Invoke` báo "Export done!" khi xong (tách helper `WriteExcelFile`).
+- `dotnet build -c Debug` — Build succeeded, 0 Error.
+
+### Ghi chú
+- Hull BOM giờ đọc dữ liệu từ ATTRIBUTE block (đúng với workflow Legacy attach: gắn vào block, không vào
+  catalog). POS vẫn ưu tiên Fitting Table (catalog) nếu fitting có trong đó.
+- Nút/menu "Sync Pos from Item Lib" ẩn ở cả 2 mode (handler còn nhưng không hiển thị).
+
+---
+
+## Session 2026-08-07F — Form grid Hull BOM theo template Excel
+
+### Bối cảnh
+User đưa `Template-Hull BOM.xlsx` để làm lại form grid Hull BOM. Đọc template (giải nén xlsx):
+cột A..E = POS. | Vault name (CAS) | Part ID (400xxx) | X.Class | Description; cột F..L = Det.1..Det.6
+(mỗi Detail/A1 = 1 cột Qty). POS. đứng ĐẦU, 1 cột duy nhất; KHÔNG có cột Type/Hierarchy, không có cột Pos
+riêng từng detail.
+
+### Đã làm
+- **`BomInterface.cs`** (`ExtractFittingsFromBlock`): đổi `VaultName = effectivePartId` → `VaultName =
+  vaultName` (CAS). Nay record Hull: VaultName = CAS (File Name), PartId = Part ID (PartNumber) — đúng
+  thuật ngữ + khớp template. (Equipment giữ nguyên.)
+- **`BomPreviewWindow.xaml.cs`**:
+  - `RebuildBomTable`: nếu `_mode == Hull` → gọi `RebuildHullTable` (form mới), Equipment giữ ma trận cũ.
+  - `RebuildHullTable` (mới): cột POS. | Vault name | Part ID | X.Class | Description | [mỗi Detail = 1 cột
+    Qty]; 1 hàng = 1 fitting (group theo VaultName=CAS); POS = ProjectPosNum (sync từ Item Library).
+  - `GridBomMatrix_AutoGeneratingColumn`: nhánh Hull — mọi cột read-only, Description = *, cột Detail (Qty)
+    nền xanh nhạt.
+- `dotnet build -c Debug` — Build succeeded, 0 Error.
+
+### Ghi chú
+- Export Excel (Sheet1) tự dùng cột mới của _bomDataTable (1 hàng header). Template gốc có 2 hàng header
+  (Det.x nằm trên) — nếu cần khớp y hệt 2 hàng header khi export thì làm thêm sau.
+- OverlayHullPositions/FilterByProjectCatalog match theo PartId (Part ID) — không ảnh hưởng bởi đổi VaultName.
+
+---
+
+## Session 2026-08-07E — Fix Edit Properties: multi-edit gộp fitting (#3) + dialog che nút (#4)
+
+### Đã làm
+- **Bug #3 (multi-edit gộp thành 1)** — `VirtualItemWindow.BtnSave_Click`: trước đây gán MỌI item
+  `PartNumber = TxtPartID.Text`; khi các fitting khác PartNumber, ô hiện "(multiple)" → lưu xong tất cả
+  thành PartNumber="(multiple)" → cây gom theo PartNumber → gộp 1. Fix: multi-edit chỉ ghi field có giá
+  trị KHÁC sentinel "(multiple)" (field còn "(multiple)" = giữ nguyên per-item). BomType chỉ đổi khi combo
+  CÓ chọn. `SetBomTypeCombo` reset selection về null khi giá trị không khớp (mixed) — tránh mặc định HULL
+  bị ép cho tất cả. Part ID chỉ bắt buộc khi Add (edit cho phép trống).
+- **Bug #4 (dialog che 2 nút Cancel/Save)** — `VirtualItemWindow.xaml`: Window `Height="520"` cố định +
+  row `*` spacer → hàng nút (Row 3) bị đẩy khỏi vùng nhìn. Fix: `SizeToContent="Height"` + MinHeight=360,
+  bỏ row spacer `*`, nút chuyển sang Row 2 → cửa sổ tự vừa nội dung, luôn thấy nút.
+- `dotnet build -c Debug` — Build succeeded, 0 Error.
+
+### #2 — GIỮ NGUYÊN (user chốt)
+- CategorySortOrder (kéo-thả) là thứ tự HIỂN THỊ, TÁCH RIÊNG khỏi ProjectPosNum (Pos Num) — không ảnh
+  hưởng Pos (lý do: Equipment 1 PartNumber có thể nhiều Pos khác nhau). User chọn GIỮ TÁCH RIÊNG; gán Pos
+  vẫn dùng nút Auto-Assign Pos. Không đổi code.
+
+---
+
+## Session 2026-08-07D — Rà soát thuật ngữ PartNumber(=Part ID) vs BlockName(=CAS/File Name)
+
+### Chốt thuật ngữ
+- PartNumber = **Part ID** (vd 400318604) — attribute PART_NUMBER.
+- CAS-xxxxxxx trong tên block = **File Name = BlockName** (KHÔNG phải PartNumber).
+
+### Đã sửa
+- **`PickFeaturesFromCad`** (Add from CAD): PartNumber = attribute PART_NUMBER (Part ID), bỏ lấy CAS làm
+  PartNumber. BlockName = tên block. Cập nhật comment/summary + interface.
+- **`PickGeometricFeatureFromCad`** (method cũ, hiện KHÔNG được gọi): bỏ dòng `PartNumber = CAS`.
+
+### Đã đúng sẵn (không đổi)
+- Inventor import (`JsonImport.cs`): `PartNumber = metadata.PartNumber` = iProperty "Part Number" = Part ID. ✓
+- Legacy Table attach (`TableScan.cs`): PartNumber = Part ID (400xxx). ✓
+- CatalogTreeBuilder: gom Sub Folder theo PartNumber. ✓
+
+### Đã xử lý tiếp (user chốt qua AskUserQuestion)
+- **Gỡ BOM fallback** `?? c.PartNumber == vaultName` ở cả `BomStructure.cs` + `BomInterface.cs` — nay CHỈ
+  match theo BlockName (File Name/CAS). Đúng thuật ngữ; không đổi hành vi thực (fallback vốn dead).
+- **CatalogTreeBuilder**: gom Sub Folder theo PartNumber; item PartNumber RỖNG → fallback gom theo
+  BlockName (File Name) để vẫn hiện trong cây (không biến mất). Label cột dùng groupKey (Part ID hoặc
+  Block Name).
+
+- `dotnet build -c Debug` — Build succeeded, 0 Error.
+
+---
+
+## Session 2026-08-07C — Add from CAD: đọc attribute có sẵn của block vào properties
+
+### Bối cảnh
+User: "Add from CAD" chưa đưa attribute của block vào properties grid (item mới bị trống Description/
+Title/Pos... dù block đã có attribute).
+
+### Đã làm
+- **`Services/FittingManagement/Library/FittingManagementService.VirtualItem.cs`** (`PickFeaturesFromCad`):
+  với mỗi block, ĐỌC AttributeReference có sẵn trên instance (helper mới `ReadBlockAttributes`), map 10 tag
+  chuẩn → field CatalogItem (DESCRIPTION→Description, MATERIAL→Material, MASS→Mass, REVISION→Revision,
+  DESIGNER→Designer, TITLE→Title, BOM_TYPE→BomType, UOM→UoM, POS_NUM→ProjectPosNum; PART_NUMBER fallback
+  cho PartNumber khi tên block không có CAS). Tag KHÁC 10 tag chuẩn → `ExtraProperties` (hiện trên
+  preview/grid). PartNumber vẫn ưu tiên CAS trong tên (khoá match tool). BomType/UoM/Mass giữ giá trị
+  block nếu có, else mặc định HULL/pcs/0.
+- `dotnet build -c Debug` — Build succeeded, 0 Error.
+
+### Bước tiếp theo (test)
+- Add from CAD 1 block đã có attribute → verify dialog/preview hiện đủ Description/Title/Pos/Material...
+- Add ≥2 block → verify grid + preview hiện đúng thuộc tính đọc từ block; ExtraProperties (tag lạ) hiện cột động.
+
+---
+
+## Session 2026-08-07B — Legacy table attach: dùng full attribute set giống Inventor import
+
+### Bối cảnh
+User: attribute block từ Legacy Table phải GIỐNG attribute block import from Inventor (đủ bộ chuẩn, không
+chỉ 5 tag).
+
+### Đã làm
+- **`Services/FittingManagement/TableImport/FittingManagementService.TableScan.cs`**
+  (`AttachLegacyTableToBlocks`): viết lại phần WRITE — thay vì tự upsert 5 tag, nay build `CatalogItem` cho
+  mỗi hàng (PART_NUMBER=Part ID, TITLE=XClass, DESCRIPTION, POS_NUM=Pos, BOM_TYPE, UoM="pcs", Mass="0",
+  còn lại rỗng), resolve BlockName THẬT từ BlockTable (CAS→tên block, bỏ layout/anonymous), rồi gọi
+  **`SyncPropertiesFromCatalogToDrawing(items)`** — chính pipeline "Sync to Drawing" của tool
+  (`EmbedCatalogProperties` + `SyncAttributeReferences`) → block nhận ĐỦ 10 attribute chuẩn giống fitting
+  Inventor. Bỏ 2 helper tự-upsert (`UpsertAttrDefs`/`UpsertAttrRefs`). Report theo `PushUpdateResult`
+  (matched/written/CAS no-block/NotFoundInDrawing/errors).
+- Lợi ích phụ: `SyncAttributeReferences` quét MỌI BTR (kể cả instance nested) → không còn giới hạn
+  top-level Model Space như bản trước.
+- `dotnet build -c Debug` — Build succeeded, 0 Error.
+
+### Bước tiếp theo
+- User test lại nút "Scan Table → Set Block Attributes": verify block giờ có đủ bộ attribute chuẩn
+  (PART_NUMBER/DESCRIPTION/MATERIAL/MASS/REVISION/DESIGNER/TITLE/BOM_TYPE/UOM/POS_NUM) giống block Inventor.
+- Nếu OK → PHA 3: gỡ toàn bộ tính năng tạm (GroupBox LEGACY + 2 handler + 2 interface method + folder
+  TableImport) khỏi Block Utilities.
+
+### Ghi chú
+- `SyncPropertiesFromCatalogToDrawing` match theo `item.BlockName` (split ';') → phải set BlockName = tên
+  block thật trong drawing (resolve từ CAS). CatalogItem field trống → BuildCatalogPropDict ghi ""/"0"/"pcs"
+  đúng như block Inventor có nhưng chưa nhập giá trị.
+
+---
+
+## Session 2026-08-07 — [Pha 2] Import bảng fitting cũ → gắn attribute vào block
+
+### Bối cảnh
+Phân tích `FittingTableScan.json` (bảng "Mech Installation.dwg"): bảng VẼ TAY (tableCount=0, 749 MText
+theo lưới), 3 khối cạnh nhau, mỗi khối header layer `Mechanical-AM_5` (y=66070) + tiêu đề (y=67320):
+khối 1,3 = "FITTING IN PANEL", khối 2 = "FITTING IN HULL". Cột (theo X): Views·Vault Name(CAS)·Part ID
+(400xxx)·XClass·Description·Pos Num. Data text nằm ĐÚNG X của header.
+
+Quyết định (AskUserQuestion): (1) CHỈ ghi attribute vào block, không đụng catalog. (2) Part ID(400xxx) →
+PART_NUMBER; Vault Name/CAS chỉ là khoá match. (3) PANEL→BOM_TYPE=EQUIPMENT, HULL→HULL.
+
+### Đã làm (Pha 2)
+- **`Services/FittingManagement/TableImport/FittingManagementService.TableScan.cs`**: thêm
+  `AttachLegacyTableToBlocks()` — window-select bảng → parse (gom header→khối theo cụm X, data→cột theo X
+  gần nhất, hàng theo Y) → build `casToTags` (PART_NUMBER=Part ID, TITLE=XClass, DESCRIPTION, POS_NUM,
+  BOM_TYPE theo tiêu đề) → duyệt Model Space top-level BlockReference, match CAS trong tên block → upsert
+  AttributeDefinition (BTR) + AttributeReference (instance) CHỈ các tag có dữ liệu (không đè tag khác).
+  Trả report (số hàng, block/instance cập nhật, CAS không tìm thấy). Helper: `BuildTableBlocks`,
+  `UpsertAttrDefs`, `UpsertAttrRefs`, class `TextCell`/`TableBlockDef`.
+- **`IFittingManagementService.cs`**: khai báo `AttachLegacyTableToBlocks()`.
+- **`BlockUtilitiesView.xaml(.cs)`**: nút chính "Scan Table → Set Block Attributes" (gọi attach + hiện
+  report), giữ nút phụ "Scan Table → JSON (debug)".
+- `dotnet build -c Debug` — Build succeeded, 0 Error.
+
+### Giả định / giới hạn (cần verify khi test)
+- Match block bằng CAS trong `GetEffectiveName` → block phải có CAS-xxxxxxx trong tên.
+- CHỈ duyệt block TOP-LEVEL trong Model Space (đúng như Hull BOM: fitting block đặt trực tiếp trong model
+  space, positioned trong khung A1). Nếu fitting block bị NEST trong block khác → hiện chưa với tới (cần
+  mở rộng đệ quy nếu test cho thấy thiếu).
+- Part ID(400xxx) ghi vào PART_NUMBER (theo yêu cầu) — khác convention tool (CAS) nhưng không đụng catalog.
+
+### Bước tiếp theo
+- User test: bấm "Scan Table → Set Block Attributes", window cả bảng → xem report (matched/not found) →
+  kiểm tra attribute trên vài block (POS_NUM/PART_NUMBER/TITLE/DESCRIPTION/BOM_TYPE).
+- Nếu OK → **PHA 3**: gỡ toàn bộ tính năng tạm (GroupBox LEGACY + 2 handler + 2 interface method + file
+  TableScan.cs/folder TableImport) khỏi Block Utilities cho tool sạch.
+
+---
+
+## Session 2026-07-20I — [Pha 1] Button "Scan Table → JSON" (verify bảng fitting cũ)
+
+### Bối cảnh
+User có nhiều bảng fitting từ dự án cũ (chưa theo form tool mới). Muốn: (1) tạo button quét bảng → JSON;
+(2) gửi JSON để tôi đọc cấu trúc thật → lên phương án gắn thuộc tính fitting vào block; (3) gỡ button
+sau khi xong. → Đây là task nhiều pha; đã làm PHA 1 (recon).
+
+### Đã làm (Pha 1)
+- **`Views/FittingManagement/BlockUtilitiesView.xaml`**: thêm GroupBox TẠM "LEGACY FITTING TABLE (verify)"
+  + nút "Scan Table → JSON".
+- **`Views/FittingManagement/BlockUtilitiesView.xaml.cs`**: `BtnScanTableJson_Click` — gọi service, hiện
+  SaveFileDialog lưu .json, hỏi mở thư mục.
+- **`Services/FittingManagement/IFittingManagementService.cs`**: khai báo `string ScanFittingTableToJson()`.
+- **`Services/FittingManagement/TableImport/FittingManagementService.TableScan.cs`** — MỚI (partial, để
+  gỡ sạch sau): `ScanFittingTableToJson()` — `ed.GetSelection`, duyệt entity:
+  - `Table` entity → đọc `NumRows/NumColumns` + `Cells[r,c].TextString` → JSON {rows,cols,position,cells[]}.
+  - `MText`/`DBText` → dump {text, x, y, layer, height} (cho bảng vẽ tay lưới line+text).
+  - Kèm `entityTypeCounts` để biết bảng gồm loại gì. Serialize Newtonsoft indented.
+- `dotnet build -c Debug` — Build succeeded, 0 Error (Table API compile OK).
+
+### Bước tiếp theo (CHỜ USER)
+- User chạy nút "Scan Table → JSON" trên 1 bảng đại diện → gửi lại file JSON.
+- Từ JSON đó tôi sẽ: (PHA 2) thiết kế mapping cột→thuộc tính + logic gắn attribute vào block, cập nhật
+  chính nút này để "quét bảng → gắn thuộc tính". (PHA 3) gỡ toàn bộ (GroupBox + handler + interface +
+  file TableScan/TableImport) khỏi Block Utilities.
+
+### Ghi chú API
+- `Autodesk.AutoCAD.DatabaseServices.Table`: `NumRows`/`NumColumns` (int), `Cells[r,c].TextString`,
+  `Position` — đều compile OK trên AutoCAD.NET 23.1.
+
+---
+
+## Session 2026-07-20H — Add from CAD: mỗi block = 1 item riêng (không ghép view)
+
+### Bối cảnh
+User chỉnh lại session trước: 2 block cùng CAS (2 view) KHÔNG gộp thành 1 CatalogItem
+(`BlockName="v1;v2"`). Phải giữ 2 block/2 view RIÊNG; chúng chỉ chung PartNumber để cây Category tự gom
+về 1 fitting (1 Sub Folder nhiều view).
+
+### Đã làm
+- **`FittingManagementService.VirtualItem.cs`** (`PickFeaturesFromCad`): bỏ gom theo CAS + ghép `;`.
+  Nay MỖI block name = 1 CatalogItem riêng (`BlockName` = tên đơn), `PartNumber` = CAS trích từ tên
+  (rỗng nếu không có). Dedup theo tên block (nhiều insert cùng tên → 1 item). Các block cùng CAS chia sẻ
+  PartNumber → cây gom về cùng 1 fitting. Geometry-only vẫn 1 Linear item.
+- Cập nhật comment method + interface `IFittingManagementService.PickFeaturesFromCad`.
+- **HTML** mục 3.4: mô tả "mỗi block = 1 mục riêng; cùng CAS gom về 1 fitting trong cây, không nhập chung".
+- `dotnet build -c Debug` — Build succeeded, 0 Error.
+
+### Hệ quả UI
+- 2 block cùng CAS → nay là 2 item → đi nhánh "≥2 → thêm nhanh" (trước đây gộp 1 item → mở dialog).
+  Cả 2 hiện dưới CÙNG 1 Sub Folder (cùng PartNumber).
+- 1 block → 1 item → vẫn mở dialog.
+
+### Bước tiếp theo (test AutoCAD)
+1. Chọn 2 block cùng CAS → 2 view riêng, cùng 1 Sub Folder (1 fitting), thêm nhanh.
+2. Chọn 2 block khác CAS → 2 fitting riêng (2 Sub Folder).
+3. Chọn 1 block → mở dialog như cũ.
+
+---
+
+## Session 2026-07-20G — Add from CAD chọn ≥2 block: gom theo PartNumber + thêm nhanh
+
+### Bối cảnh
+User chốt (qua trao đổi): (1) Max→Sum: GIỮ Max, không đổi. (2) Add from CAD ≥2 block: gom theo
+PartNumber (CAS), thêm nhanh sửa sau; add đơn lẻ vẫn mở dialog; BomType mặc định HULL.
+
+### Đã làm
+- **Mục 1:** KHÔNG đổi (giữ MAX ở `ResolveMultiViewQuantity`).
+- **`Services/.../Library/FittingManagementService.VirtualItem.cs`**: thêm `List<CatalogItem>
+  PickFeaturesFromCad()` — pick nhiều đối tượng, GOM BLOCK theo key = số CAS (`CAS-\d{7}`) nếu có, else
+  tên block: cùng CAS → 1 CatalogItem (các view ghép `BlockName="v1;v2"`, PartNumber=CAS), khác → item
+  riêng; giữ thứ tự chọn. Không có block, chỉ geometry → 1 item Linear (hành vi cũ). Thêm helper
+  `ResolveTriggerColor` + `BuildLinearItem`. Giữ nguyên `PickGeometricFeatureFromCad` cũ (không phá).
+- **`Services/.../IFittingManagementService.cs`**: khai báo `PickFeaturesFromCad()`.
+- **`Views/.../Library/FittingTableWindow.xaml.cs`** (`OnAutoCadIdle`): gọi `PickFeaturesFromCad()`;
+  nếu 1 item → mở `VirtualItemWindow` như cũ; nếu ≥2 → `MergeIntoMaster(items)` thêm nhanh + track recent
+  + LoadCatalog + thông báo "Added N fitting(s)... dùng Edit Properties". Guard active project.
+- `dotnet build -c Debug` — Build succeeded, 0 Error.
+
+### Bước tiếp theo (test AutoCAD)
+1. Chọn 2 block KHÁC CAS → thêm nhanh 2 fitting riêng, có thông báo, không mở dialog.
+2. Chọn 2 block CÙNG CAS (2 view) → gom thành 1 fitting → mở dialog đơn (vì chỉ 1 item).
+3. Chọn 1 block → vẫn mở VirtualItemWindow như cũ.
+4. Chọn geometry (line/polyline) không block → 1 Linear item, mở dialog.
+
+### Ghi chú
+- `value tuple` trong Dictionary để gom nhóm block (PartNumber/Names/Rep); `List.Contains(x, comparer)`
+  cần `using System.Linq`.
+
+---
+
+## Session 2026-07-20F — Review + fix logic count fitting (Equipment & Hull)
+
+### Bối cảnh
+User yêu cầu review logic đếm fitting của Equipment BOM & Hull BOM. Sau review, user chốt sửa: lỗi
+lookup catalog (🔴) + nhân số lượng theo array + Hull xét khung A1 bằng tâm.
+
+### Đã làm
+- **🔴 Fix lookup catalog (Equipment [BomStructure.cs] + Hull [BomInterface.cs]):** đổi
+  `c.PartNumber == vaultName || c.BlockName.Contains(blkName)` → **ưu tiên khớp BlockName trước, fallback
+  PartNumber** (`FirstOrDefault(BlockName match) ?? FirstOrDefault(PartNumber match)`). Trước đây mọi view
+  của cùng 1 PartNumber resolve về CÙNG catalog item đầu → `IsPlanView` sai → tính năng "Count Plan View
+  Only" của Hull suy biến thành MAX (hỏng ngầm). Nay mỗi view resolve đúng item của nó.
+- **🟠 Nhân số lượng theo array (MInsert):** helper mới `GetInstanceCount(BlockReference)` trong
+  [BomHelpers.cs] = `Columns×Rows` nếu là `MInsertBlock` (ép `(int)` vì Columns/Rows kiểu short), ngược
+  lại = 1. (Dynamic-block array KHÔNG tính được — ngoài phạm vi, vẫn = 1.)
+  - Equipment: `ExtractStructureItemsRecursive` thêm param `int multiplier = 1`; Quantity fitting =
+    `GetInstanceCount(blkRef) * multiplier`; accessory + linear item nhân theo; đệ quy truyền
+    `multiplier * GetInstanceCount(blkRef)`; call site truyền `GetInstanceCount(panelRef)` (panel là
+    MInsert cũng nhân).
+  - Hull: `ExtractFittingsFromBlock` tính `effMultiplier = multiplier * GetInstanceCount(blkRef)`;
+    Quantity + accessory dùng effMultiplier; đệ quy con truyền effMultiplier.
+- **🟠 Hull xét khung A1 bằng TÂM:** [BomInterface.cs] đổi `IsPointInsideExtents(innerBlk.Position, a1Ext)`
+  → dùng `GetEntityCenter(innerBlk)` (fallback Position nếu không có Bounds) — thống nhất với geometry,
+  tránh bỏ sót fitting có điểm chèn ngoài khung.
+- `dotnet build -c Debug` — Build succeeded, 0 Error (đã sửa 1 lỗi ambiguity `Math.Max(short,int)`).
+
+### Còn tồn (đã nêu trong review, CHƯA sửa — chờ user quyết)
+- Quy tắc MAX giữa các view (giả định các view cùng tập vật lý) — thiết kế cũ, giữ nguyên.
+- Equipment vẫn đệ quy vào block đã đếm (composite) — cần xác nhận ý đồ.
+- Đọc `BOM_TYPE` từ attribute của block lồng/constant có thể rỗng → cần kiểm chứng cấu trúc block thực tế.
+- Dynamic-block array chưa nhân số lượng (chỉ MInsert).
+
+### Bước tiếp theo (test trong AutoCAD)
+1. Fitting có nhiều view + đánh dấu Plan View + bật CountPlanViewOnly → verify Hull chỉ đếm Plan View.
+2. Fitting vẽ bằng MInsert array NxM → verify Qty = N×M ở cả Equipment & Hull.
+3. Fitting có điểm chèn ngoài khung A1 nhưng hình trong khung → verify vẫn được đếm.
+
+### Ghi chú API
+- `MInsertBlock.Columns`/`.Rows` kiểu `short` → phải ép `(int)` khi dùng `Math.Max(1, ...)` tránh
+  CS0121 ambiguity.
+
+---
+
 ## Session 2026-07-20E — IdwSourceWindow: gộp 1 bảng, UI English, fix search operator, grid đầy đủ
 
 ### Bối cảnh (4 phản hồi user)

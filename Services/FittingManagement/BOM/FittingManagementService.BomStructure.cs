@@ -48,7 +48,8 @@ namespace MCG_FittingManagement.Services.FittingManagement
                             ed.WriteMessage($"\n>>> PROCESSING PANEL: {panelName}");
 
                             BlockTableRecord btr = tr.GetObject(panelRef.BlockTableRecord, OpenMode.ForRead) as BlockTableRecord;
-                            ExtractStructureItemsRecursive(tr, btr, panelRef.ScaleFactors.X, panelName, masterCatalog, rawRecords);
+                            // Panel được chọn có thể là MInsert array → nhân số lượng cho toàn bộ fitting con.
+                            ExtractStructureItemsRecursive(tr, btr, panelRef.ScaleFactors.X, panelName, masterCatalog, rawRecords, GetInstanceCount(panelRef));
                         }
                         tr.Commit();
                     }
@@ -65,7 +66,7 @@ namespace MCG_FittingManagement.Services.FittingManagement
             }
         }
 
-        private void ExtractStructureItemsRecursive(Transaction tr, BlockTableRecord btr, double currentScale, string panelName, List<CatalogItem> catalog, List<BomHarvestRecord> results)
+        private void ExtractStructureItemsRecursive(Transaction tr, BlockTableRecord btr, double currentScale, string panelName, List<CatalogItem> catalog, List<BomHarvestRecord> results, int multiplier = 1)
         {
             var geoRules = catalog.Where(c => c.EntityType != "Block" && !string.IsNullOrEmpty(c.TriggerLayer)).ToList();
 
@@ -89,14 +90,21 @@ namespace MCG_FittingManagement.Services.FittingManagement
                     if (bomType == "EQUIPMENT" || bomType == "PANEL")
                     {
                         string vaultName = CleanVaultName(blkName);
-                        var mainCatItem = catalog.FirstOrDefault(c => c.PartNumber == vaultName || (c.BlockName != null && c.BlockName.Split(';').Contains(blkName, StringComparer.OrdinalIgnoreCase)));
+                        // Match theo BlockName (= File Name/CAS). KHÔNG fallback PartNumber vì PartNumber =
+                        // Part ID (khác CAS) — so PartNumber với CAS là sai thuật ngữ (đã gỡ).
+                        var mainCatItem =
+                            catalog.FirstOrDefault(c => c.BlockName != null && c.BlockName.Split(';').Contains(blkName, StringComparer.OrdinalIgnoreCase));
 
                         // C: dùng catalog PartNumber làm nguồn truth; fallback về vaultName nếu chưa có trong catalog
                         string effectivePartId = mainCatItem?.PartNumber ?? vaultName;
 
+                        // Nhân số lượng theo array thực (MInsert = Columns×Rows) × multiplier kế thừa từ
+                        // container/panel array bên ngoài; block thường = 1.
+                        int instanceCount = GetInstanceCount(blkRef) * multiplier;
+
                         results.Add(new BomHarvestRecord {
                             PanelName = panelName, VaultName = effectivePartId, ParentBlockName = blkName,
-                            Quantity = 1, UoM = mainCatItem?.UoM ?? "pcs", PartId = effectivePartId,
+                            Quantity = instanceCount, UoM = mainCatItem?.UoM ?? "pcs", PartId = effectivePartId,
                             Description = mainCatItem != null && !string.IsNullOrEmpty(mainCatItem.Description) ? mainCatItem.Description : "Harvested from CAD",
                             XClass = mainCatItem?.Title ?? "", ProjectPosNum = mainCatItem?.ProjectPosNum ?? "",
                             IsAccessory = false, ParentPartId = "",
@@ -110,7 +118,7 @@ namespace MCG_FittingManagement.Services.FittingManagement
                                 var accCatItem = catalog.FirstOrDefault(c => c.PartNumber == acc.PartId);
                                 results.Add(new BomHarvestRecord {
                                     PanelName = panelName, VaultName = acc.PartId, ParentBlockName = blkName,
-                                    Quantity = acc.Quantity, UoM = accCatItem?.UoM ?? "pcs", PartId = acc.PartId,
+                                    Quantity = acc.Quantity * instanceCount, UoM = accCatItem?.UoM ?? "pcs", PartId = acc.PartId,
                                     Description = accCatItem != null && !string.IsNullOrEmpty(accCatItem.Description) ? accCatItem.Description : "Accessory",
                                     XClass = accCatItem?.Title ?? "Accessory", ProjectPosNum = accCatItem?.ProjectPosNum ?? "",
                                     IsAccessory = true, ParentPartId = effectivePartId,
@@ -124,7 +132,8 @@ namespace MCG_FittingManagement.Services.FittingManagement
                     {
                         double nextScale = Math.Abs(blkRef.ScaleFactors.X) * currentScale;
                         BlockTableRecord nestedBtr = tr.GetObject(blkRef.BlockTableRecord, OpenMode.ForRead) as BlockTableRecord;
-                        ExtractStructureItemsRecursive(tr, nestedBtr, nextScale, panelName, catalog, results);
+                        // Con thừa hưởng array của block hiện tại: multiplier × count(blkRef).
+                        ExtractStructureItemsRecursive(tr, nestedBtr, nextScale, panelName, catalog, results, multiplier * GetInstanceCount(blkRef));
                     }
                 }
                 else if (geoRules.Count > 0 && (ent is Polyline || ent is Line || ent is Arc || ent is Circle))
@@ -146,7 +155,7 @@ namespace MCG_FittingManagement.Services.FittingManagement
 
                             results.Add(new BomHarvestRecord {
                                 PanelName = panelName, VaultName = rule.PartNumber, ParentBlockName = "Linear Item",
-                                Quantity = (int)Math.Ceiling(qty), UoM = rule.UoM, PartId = rule.PartNumber,
+                                Quantity = (int)Math.Ceiling(qty) * multiplier, UoM = rule.UoM, PartId = rule.PartNumber,
                                 Description = !string.IsNullOrEmpty(rule.Description) ? rule.Description : "Virtual Item",
                                 XClass = rule.Title ?? "", ProjectPosNum = rule.ProjectPosNum ?? "",
                                 IsAccessory = false, ParentPartId = "",

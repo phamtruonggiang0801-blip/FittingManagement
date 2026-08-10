@@ -50,6 +50,7 @@
     <Reference Include="System.Management" />
     <Reference Include="WindowsBase" />
     <Reference Include="System.Xaml" />
+    <Reference Include="System.IO.Compression" />
   </ItemGroup>
 
   <!--

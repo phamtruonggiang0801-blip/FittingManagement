@@ -82,13 +82,16 @@ namespace MCG_FittingManagement.Views.FittingManagement
                 // Sort theo CategorySortOrder (thứ tự HIỂN THỊ do user tự kéo-thả — KHÔNG PHẢI
                 // ProjectPosNum, vì 1 PartNumber có thể có nhiều ProjectPosNum khác nhau ở Equipment).
                 // Chưa từng sắp xếp (null) → xếp CUỐI, tie-break alphabet theo PartNumber.
-                var catGroups = bg.Where(x => !string.IsNullOrWhiteSpace(x.PartNumber))
-                                  .GroupBy(x => x.PartNumber, StringComparer.OrdinalIgnoreCase)
+                // Gom Sub Folder theo PartNumber (Part ID). Item CHƯA có Part ID (PartNumber rỗng, vd
+                // block Add-from-CAD chưa nhập) → fallback gom theo BlockName (File Name) để vẫn hiện trong
+                // cây, không bị biến mất.
+                var catGroups = bg.Where(x => !string.IsNullOrWhiteSpace(x.PartNumber) || !string.IsNullOrWhiteSpace(x.BlockName))
+                                  .GroupBy(x => !string.IsNullOrWhiteSpace(x.PartNumber) ? x.PartNumber : x.BlockName, StringComparer.OrdinalIgnoreCase)
                                   .OrderBy(g => g.First().CategorySortOrder ?? int.MaxValue)
                                   .ThenBy(g => g.Key, StringComparer.OrdinalIgnoreCase);
                 foreach (var cg in catGroups)
                 {
-                    string partNumber = cg.Key;
+                    string groupKey = cg.Key;   // Part ID nếu có; else Block Name (File Name)
                     string title = cg.First().Title;
                     int? sortOrder = cg.First().CategorySortOrder;
                     string orderLabel = sortOrder.HasValue ? sortOrder.Value.ToString("D3") : "—";
@@ -96,7 +99,7 @@ namespace MCG_FittingManagement.Views.FittingManagement
 
                     bomNode.Children.Add(new CategoryNode
                     {
-                        CategoryName = $"{orderLabel}-{displayTitle} ({partNumber})",
+                        CategoryName = $"{orderLabel}-{displayTitle} ({groupKey})",
                         // Sub Folder = ĐÚNG 1 fitting; bên trong là các VIEW của fitting đó, không phải
                         // "fitting(s)" khác nhau — wording phải phản ánh đúng ý nghĩa này.
                         CountLabel = $"({cg.Count()} view(s))",

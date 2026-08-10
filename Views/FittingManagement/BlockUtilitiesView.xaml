@@ -34,6 +34,15 @@
                 </StackPanel>
             </GroupBox>
 
+            <!-- ===== TẠM THỜI (verify) — sẽ gỡ sau khi hoàn tất import bảng cũ ===== -->
+            <GroupBox Header="LEGACY FITTING TABLE (verify)">
+                <StackPanel>
+                    <TextBlock Text="Import a legacy (hand-drawn) fitting table: window-select the whole table (header + rows), then the tool matches each row to a block in the drawing by CAS number and writes its attributes (Part ID→PART_NUMBER, XClass→TITLE, Description, Pos Num, BOM_TYPE). Temporary tool." Style="{StaticResource HelperTextStyle}"/>
+                    <Button x:Name="BtnAttachLegacyTable" Content="Scan Table → Set Block Attributes" Style="{StaticResource PrimaryButtonStyle}" Click="BtnAttachLegacyTable_Click"/>
+                    <Button x:Name="BtnScanTableJson" Content="Scan Table → JSON (debug)" Click="BtnScanTableJson_Click" Margin="0,6,0,0"/>
+                </StackPanel>
+            </GroupBox>
+
         </StackPanel>
     </ScrollViewer>
 </UserControl>
