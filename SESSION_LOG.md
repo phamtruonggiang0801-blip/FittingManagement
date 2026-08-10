@@ -4,6 +4,94 @@
 
 ---
 
+## Session 2026-08-10L — Chặn đếm trùng: block chứa hình chiếu chèn nhiều lần chỉ đếm 1 lần
+
+### Quy tắc (user chốt)
+"Nếu hình chiếu cùng nằm trong 1 Block, mà Block đó xuất hiện nhiều lần, thì chỉ đếm là 1 lần."
+
+### Đã làm
+- **`Services/.../FittingManagementService.BomInterface.cs`** (`ExtractFittingsFromBlock`): thêm tham số
+  `HashSet<long> visitedHandles`. Vào đầu hàm, nếu handle của `blkRef` đã có trong set → `return` ngay
+  (bỏ CẢ việc đếm lẫn đệ quy xuống con — lần chạm đầu đã duyệt hết cây bên dưới).
+  Nội dung bên trong 1 block definition luôn mang CÙNG handle dù definition được chèn bao nhiêu lần,
+  nên chặn theo handle là đủ để thoả quy tắc trên.
+- `HarvestInterfaceBom`: `visitedHandles` được tạo MỚI cho TỪNG khung A1 — cùng 1 fitting nằm trong 2
+  khung khác nhau vẫn được đếm cho cả 2 khung.
+- `dotnet build -c Release` — Build succeeded, 0 Error. DLL 16:37 đã copy sang `C:\CustomTools\Autocad`.
+
+### Trạng thái deploy — CHƯA XONG
+- Copy vào bundle Contents THẤT BẠI: "Device or resource busy" — `acad.exe` (PID 187160) đang chạy và
+  giữ assembly. Phải ĐÓNG HẲN AutoCAD rồi copy `bin/Release/MCG_FittingManagement.dll` vào
+  `C:\ProgramData\Autodesk\ApplicationPlugins\MCG_Plugin.bundle\Contents\`.
+- Bundle hiện đang giữ DLL 16:30 (có fix POS./X.Class + Det. N, CHƯA có chặn đếm trùng).
+
+---
+
+## Session 2026-08-10K — Header Detail đúng "Det. N" + deploy DLL vào bundle
+
+### Đã làm
+- **`Services/.../FittingManagementService.BomInterface.cs`** (`HarvestInterfaceBom`): bỏ đọc
+  `VIEW_NAME`/`TITLE` trên khung A1 (đó là tag của FITTING, không phải của khung → luôn rỗng → header rơi
+  về `"Hull N"` đánh theo thứ tự selection set). Nay: gom khung A1 hợp lệ → sort theo vị trí → đánh số →
+  header luôn dạng `"Det. <số>"`.
+- 3 helper mới cùng file:
+  - `SortFramesTopToBottomLeftToRight` — sort trên→dưới, cùng hàng thì trái→phải; dung sai gom hàng =
+    40% chiều cao khung trung bình (không dùng `SpatialSortByBoundingBox` vì dung sai cứng 10 đơn vị quá
+    chặt với khung A1).
+  - `ResolveDetailNumbers` — ưu tiên số THẬT đọc từ attribute của khung, còn lại cấp số tự động theo thứ
+    tự không gian và tránh trùng số đã đọc được.
+  - `ReadDetailNumberFromAttributes` — lấy cụm chữ số đầu tiên của attribute đầu tiên có tag chứa "DET"
+    (DETAIL_NO / DET_NO / DETAIL...).
+- **`Views/.../BomPreviewWindow.xaml.cs`** (`RebuildHullTable`): sort cột Detail theo SỐ
+  (`ExtractLeadingNumber`) thay vì theo chuỗi — tránh Det. 1, Det. 10, Det. 11, Det. 2.
+- `dotnet build -c Release` — Build succeeded, 0 Error.
+- **Deploy**: copy `bin/Release/MCG_FittingManagement.dll` (16:30) vào bundle Contents. Bản 15:52 (build từ
+  source đầy đủ 14 commit) được giữ lại làm `MCG_FittingManagement.dll.bak-1552-fullfeature`.
+
+### Ghi chú
+- Cơ chế gán fitting vào Detail vốn ĐÃ có: fitting nào có tâm bounding box nằm trong `GeometricExtents`
+  của khung A1 thì thuộc Detail đó. Chỉ phần đặt tên/đánh số khung là sai.
+- Vẫn CHƯA khôi phục: chặn đếm trùng theo handle (`visitedHandles`), cache kết quả scan, sửa Qty bằng
+  tay, sheet `_ScanLog`, instrumentation `COUNT/SKIP-DUP/MULTIVIEW` — xem session 2026-08-10J.
+
+---
+
+## Session 2026-08-10J — Fix cột POS. / X.Class rỗng trên grid Hull BOM (binding WPF)
+
+### Bối cảnh quan trọng — thư mục dự án đã bị clone lại, MẤT 14 commit
+- 16:07 ngày 2026-08-10: thư mục `MCG_FittingManagement` bị xoá vào Recycle Bin (còn nguyên tại
+  `C:\$Recycle.Bin\S-1-5-21-...-21536\$RTWJKL4`, ~125 MB, `.git` đầy đủ).
+- 16:11: clone lại từ GitHub. `origin/main` mới chỉ tới `d116147` (08:47) → **14 commit làm trong ngày
+  KHÔNG có trong working tree hiện tại**: `e4239f9` (fix POS./X.Class + đặt tên Det. N + chặn đếm trùng),
+  `f5ee85a` (tách `XlsxWriter`), `dbf4d61` (cache kết quả scan theo bản vẽ), `3bff882`/`e823736`/`572fa96`
+  (sửa Qty bằng tay), `046872a`/`25cbf14` (audit trail + sheet `_ScanLog`), `a89b0ae`/`ee931a3`/`301ebcd`.
+- User chọn: **chỉ vá lỗi POS./X.Class** vào clone hiện tại, không khôi phục 13 commit còn lại.
+
+### Đã làm
+- **`Views/FittingManagement/BOM/BomPreviewWindow.xaml.cs`** (`GridBomMatrix_AutoGeneratingColumn`):
+  cột nào có dấu `.` trong tên → thay `Binding` bằng indexer `[tên cột]`, đồng thời set
+  `SortMemberPath` = tên cột thật để sort không hỏng.
+- `dotnet build -c Release` — Build succeeded, 0 Error (4 warning CS0618 có sẵn ở `TableScan.cs`).
+  Build target tự copy DLL sang `C:\CustomTools\Autocad` (**ghi đè** bản 15:52 ở đó).
+
+### Nguyên nhân gốc (không phải lỗi dữ liệu)
+WPF coi `.` trong binding path là dấu phân cách property: cột DataTable tên `"X.Class"` bị hiểu thành
+property `X` → sub-property `Class` (không tồn tại trên `DataRowView`) nên ô LUÔN rỗng; `"POS."` (chấm
+cuối) hỏng tương tự. Dữ liệu scan vẫn đúng — file `Hull_BOM_20260810_1155.xlsx` export ra có đủ POS và
+X.Class vì Export đọc thẳng `_bomDataTable`, không qua binding.
+
+### Trạng thái deploy
+- Bundle `C:\ProgramData\Autodesk\ApplicationPlugins\MCG_Plugin.bundle\Contents\MCG_FittingManagement.dll`
+  vẫn là bản **15:52** (build từ source ĐẦY ĐỦ 14 commit) — đây mới là DLL AutoCAD nạp lúc khởi động.
+- **CHƯA** copy DLL mới (16:25, build từ clone thiếu commit) vào bundle — làm vậy sẽ mất các tính năng
+  cache scan / sửa Qty tay / `_ScanLog` / đặt tên Det. N / chặn đếm trùng.
+
+### Bước tiếp theo
+- Quyết định: hoặc khôi phục thư mục từ Recycle Bin rồi push lên GitHub, hoặc chấp nhận mất 13 commit
+  và deploy DLL mới vào bundle.
+
+---
+
 ## Session 2026-08-07I — Export .xlsx bằng OpenXML (bỏ hẳn Excel COM) — fix triệt để 0x80010114
 
 ### Bối cảnh

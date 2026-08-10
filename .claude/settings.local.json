@@ -94,7 +94,21 @@
       "Bash(cd \"c:/Users/truonph/Desktop/MCG/AutoCAD/MCG_FittingManagement\" && dotnet build -c Release 2>&1 | grep -iE \"error CS|Build succeeded|Build FAILED\" | head; echo \"=== DLL Release ===\"; ls -la bin/Release/MCG_FittingManagement.dll 2>/dev/null; ls -la \"/c/CustomTools/Autocad/MCG_FittingManagement.dll\" 2>/dev/null)",
       "Bash(cp -f \"c:/Users/truonph/Desktop/MCG/AutoCAD/MCG_FittingManagement/bin/Release/MCG_FittingManagement.dll\" \"/c/ProgramData/Autodesk/ApplicationPlugins/MCG_Plugin.bundle/Contents/MCG_FittingManagement.dll\")",
       "Read(//c/ProgramData/Autodesk/ApplicationPlugins/MCG_Plugin.bundle/Contents/**)",
-      "Read(//c/ProgramData/Autodesk/ApplicationPlugins/MCG_Plugin.bundle/**)"
+      "Read(//c/ProgramData/Autodesk/ApplicationPlugins/MCG_Plugin.bundle/**)",
+      "Bash(python -c ' *)",
+      "Bash(cd \"c:/Users/truonph/Desktop/MCG/AutoCAD/MCG_FittingManagement\" && ls -la --time-style=full-iso .git/HEAD .git/index CLAUDE.md SESSION_LOG.md Services/FittingManagement/BOM/*.cs | head -20; echo \"=== dir mtime ===\"; stat -c '%n %y' . .git)",
+      "Bash(perl -e ' *)",
+      "Bash(timeout 240 find . -name \"FittingManagementService.BomInterface.cs\" -not -path \"*/AppData/*\")",
+      "Bash(perl -ne 'if\\(/\"type\":\"user\"/ && /\"text\":\"\\([^\"]{0,400}\\)/\\){ $t=$1; $t=~s/\\\\\\\\n/ | /g; if\\(/\"timestamp\":\"\\([^\"]+\\)\"/\\){$ts=$1}else{$ts=\"?\"} print \"$ts  $t\\\\n\" }' 2418f698-94d5-4e38-93b7-0f260e9a796d.jsonl)",
+      "Bash(perl -ne 'if\\(/\"type\":\"user\"/ && /\"text\":\"\\([^\"]{0,300}\\)/\\){ $t=$1; $t=~s/\\\\\\\\n/ | /g; if\\(/\"timestamp\":\"\\([^\"]+\\)\"/\\){$ts=$1}else{$ts=\"?\"} print \"$ts  $t\\\\n\" }' d8742b83-bda0-4415-86f3-6ff5ae77a9cd.jsonl)",
+      "Bash(git ls-remote *)",
+      "Bash(R='/c/$Recycle.Bin/S-1-5-21-3364472450-260638304-3675286989-21536/$RTWJKL4'; ls -la \"$R\" | head -25; echo \"=== git log ===\"; git -C \"$R\" log -12 --date=iso --pretty='%h %ad %s' 2>&1 | head -15)",
+      "Read(//c/\\\\$Recycle.Bin/S-1-5-21-3364472450-260638304-3675286989-21536/\\\\$RTWJKL4/**)",
+      "Bash(git -C '/c/$Recycle.Bin/S-1-5-21-3364472450-260638304-3675286989-21536/$RTWJKL4' log --date=iso '--pretty=%h %ad %s' d116147..301ebcd)",
+      "Bash(git -C '/c/$Recycle.Bin/S-1-5-21-3364472450-260638304-3675286989-21536/$RTWJKL4' show --stat e4239f9)",
+      "Bash(git -C '/c/$Recycle.Bin/S-1-5-21-3364472450-260638304-3675286989-21536/$RTWJKL4' show e4239f9 -- Views/FittingManagement/BOM/BomPreviewWindow.xaml.cs)",
+      "Bash(git -C '/c/$Recycle.Bin/S-1-5-21-3364472450-260638304-3675286989-21536/$RTWJKL4' show e4239f9:Services/FittingManagement/BOM/FittingManagementService.BomInterface.cs)",
+      "Bash(tasklist //FI \"IMAGENAME eq acad.exe\")"
     ],
     "additionalDirectories": [
       "C:\\Users\\TRANTH\\AppData\\Local\\Temp\\probe4",

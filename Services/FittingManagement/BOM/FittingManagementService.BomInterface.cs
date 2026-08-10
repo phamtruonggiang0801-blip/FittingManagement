@@ -54,7 +54,10 @@ namespace MCG_FittingManagement.Services.FittingManagement
                             else if (ent is Polyline || ent is Line || ent is Circle || ent is Arc) allSpaceGeometries.Add(ent);
                         }
 
-                        int a1Counter = 1;
+                        // Gom khung A1 hợp lệ TRƯỚC rồi mới đánh số: số Detail phải suy ra từ VỊ TRÍ trên
+                        // bản vẽ, không phải thứ tự selection set (thứ tự pick/quét — scan lại lần khác
+                        // có thể ra số khác cho cùng một khung).
+                        var a1Frames = new List<BlockReference>();
                         foreach (SelectedObject selObj in selRes.Value)
                         {
                             BlockReference a1Blk = tr.GetObject(selObj.ObjectId, OpenMode.ForRead) as BlockReference;
@@ -63,10 +66,27 @@ namespace MCG_FittingManagement.Services.FittingManagement
                             string a1Name = FittingBlockUtility.GetEffectiveName(tr, a1Blk);
                             if (!a1Name.Equals("A1", StringComparison.OrdinalIgnoreCase)) continue;
 
+                            a1Frames.Add(a1Blk);
+                        }
+
+                        a1Frames = SortFramesTopToBottomLeftToRight(a1Frames);
+                        List<int> detailNumbers = ResolveDetailNumbers(tr, a1Frames);
+                        Debug.WriteLine($"{LOG_PREFIX} HarvestInterfaceBom: {a1Frames.Count} khung A1 hợp lệ, số Detail = [{string.Join(", ", detailNumbers)}].");
+
+                        for (int i = 0; i < a1Frames.Count; i++)
+                        {
+                            BlockReference a1Blk = a1Frames[i];
+
                             Extents3d a1Ext = a1Blk.GeometricExtents;
-                            string detailName = GetAttributeValue(tr, a1Blk, "VIEW_NAME");
-                            if (string.IsNullOrEmpty(detailName)) detailName = GetAttributeValue(tr, a1Blk, "TITLE");
-                            if (string.IsNullOrEmpty(detailName)) detailName = $"Hull {a1Counter}";
+                            // Header luôn thống nhất dạng "Det. <số>" theo Template-Hull BOM.xlsx.
+                            // KHÔNG đọc VIEW_NAME/TITLE của khung nữa — đó là tag của fitting, không phải
+                            // của khung A1, nên luôn rỗng và làm header rơi về "Hull N".
+                            string detailName = $"Det. {detailNumbers[i]}";
+
+                            // Mỗi entity chỉ được đếm 1 lần trong 1 khung, dù đệ quy chạm tới nó qua bao
+                            // nhiêu nhánh. Reset theo TỪNG khung — cùng 1 fitting nằm trong 2 khung khác
+                            // nhau vẫn phải được đếm cho cả 2.
+                            var visitedHandles = new HashSet<long>();
 
                             foreach (BlockReference innerBlk in allSpaceBlocks)
                             {
@@ -76,11 +96,10 @@ namespace MCG_FittingManagement.Services.FittingManagement
                                 // hình nằm trong. Không có bounds → fallback về điểm chèn.
                                 Point3d testPt = innerBlk.Bounds.HasValue ? GetEntityCenter(innerBlk) : innerBlk.Position;
                                 if (IsPointInsideExtents(testPt, a1Ext))
-                                    ExtractFittingsFromBlock(tr, innerBlk, detailName, 1, masterCatalog, rawResults);
+                                    ExtractFittingsFromBlock(tr, innerBlk, detailName, 1, masterCatalog, rawResults, visitedHandles);
                             }
 
                             ExtractGeometricItems(tr, allSpaceGeometries, a1Ext, detailName, masterCatalog, rawResults);
-                            a1Counter++;
                         }
                         tr.Commit();
                     }
@@ -94,6 +113,101 @@ namespace MCG_FittingManagement.Services.FittingManagement
                 Debug.WriteLine($"{LOG_PREFIX} LỖI HarvestInterfaceBom: {ex.Message}");
                 throw;
             }
+        }
+
+        /// <summary>
+        /// Sắp xếp khung A1 theo VỊ TRÍ đọc bản vẽ: trên→dưới, trong mỗi hàng thì trái→phải.
+        /// KHÔNG dùng <c>FittingBlockUtility.SpatialSortByBoundingBox</c> vì hàm đó gom hàng bằng dung sai
+        /// CỨNG 10 đơn vị — hợp cho fitting nhỏ nhưng quá chặt với khung A1: hai khung cùng hàng lệch nhau
+        /// vài chục đơn vị sẽ bị tách thành 2 hàng và bị đánh số theo chênh lệch Y vụn vặt. Ở đây dung sai
+        /// tỉ lệ theo chiều cao khung nên bám đúng bố cục thực tế.
+        /// </summary>
+        private static List<BlockReference> SortFramesTopToBottomLeftToRight(List<BlockReference> frames)
+        {
+            if (frames == null || frames.Count <= 1) return frames ?? new List<BlockReference>();
+
+            var items = frames.Select(f =>
+            {
+                Extents3d e = f.Bounds.Value;
+                return new
+                {
+                    Frame   = f,
+                    CenterX = (e.MinPoint.X + e.MaxPoint.X) / 2.0,
+                    CenterY = (e.MinPoint.Y + e.MaxPoint.Y) / 2.0,
+                    Height  = e.MaxPoint.Y - e.MinPoint.Y
+                };
+            })
+            .OrderByDescending(i => i.CenterY)   // Y giảm dần = từ trên xuống
+            .ToList();
+
+            double tolerance = items.Average(i => i.Height) * 0.4;
+            if (tolerance <= 0) tolerance = 1.0;
+
+            // items đã sort theo Y giảm dần nên mỗi "hàng" là 1 đoạn LIỀN NHAU trong list.
+            var sorted = new List<BlockReference>(items.Count);
+            int idx = 0;
+            while (idx < items.Count)
+            {
+                double rowY = items[idx].CenterY;
+                int end = idx;
+                while (end < items.Count && Math.Abs(items[end].CenterY - rowY) <= tolerance) end++;
+
+                sorted.AddRange(items.GetRange(idx, end - idx).OrderBy(i => i.CenterX).Select(i => i.Frame));
+                idx = end;
+            }
+            return sorted;
+        }
+
+        /// <summary>
+        /// Số Detail cho từng khung A1 (cùng thứ tự với <paramref name="frames"/> đã sort theo vị trí).
+        /// Ưu tiên đọc số THẬT từ attribute của khung (tag có chứa "DET" — vd DETAIL_NO, DET_NO, DETAIL);
+        /// khung nào không có thì cấp số tự động theo thứ tự không gian, và luôn TRÁNH trùng với số đã đọc
+        /// được từ attribute (nếu khung A đã là Det. 3 thì số tự động sẽ bỏ qua 3).
+        /// </summary>
+        private List<int> ResolveDetailNumbers(Transaction tr, List<BlockReference> frames)
+        {
+            var fromAttribute = new int?[frames.Count];
+            var used = new HashSet<int>();
+
+            for (int i = 0; i < frames.Count; i++)
+            {
+                int? n = ReadDetailNumberFromAttributes(tr, frames[i]);
+                // Trùng số giữa 2 khung → chỉ khung đầu giữ, khung sau rơi về đánh số tự động.
+                if (n.HasValue && used.Add(n.Value)) fromAttribute[i] = n;
+            }
+
+            var result = new List<int>(frames.Count);
+            int next = 1;
+            for (int i = 0; i < frames.Count; i++)
+            {
+                if (fromAttribute[i].HasValue) { result.Add(fromAttribute[i].Value); continue; }
+                while (used.Contains(next)) next++;
+                used.Add(next);
+                result.Add(next);
+            }
+            return result;
+        }
+
+        /// <summary>Tìm số Detail trong attribute của khung A1 — lấy cụm chữ số đầu tiên của attribute
+        /// đầu tiên có tag chứa "DET". Trả null nếu khung không có attribute nào như vậy.</summary>
+        private int? ReadDetailNumberFromAttributes(Transaction tr, BlockReference frame)
+        {
+            if (frame.AttributeCollection == null) return null;
+
+            foreach (ObjectId attId in frame.AttributeCollection)
+            {
+                var att = tr.GetObject(attId, OpenMode.ForRead) as AttributeReference;
+                if (att?.Tag == null) continue;
+                if (att.Tag.IndexOf("DET", StringComparison.OrdinalIgnoreCase) < 0) continue;
+
+                var m = System.Text.RegularExpressions.Regex.Match(att.TextString ?? "", @"\d+");
+                if (m.Success && int.TryParse(m.Value, out int n) && n > 0)
+                {
+                    Debug.WriteLine($"{LOG_PREFIX} Detail number đọc từ attribute '{att.Tag}' = '{att.TextString}' → {n}.");
+                    return n;
+                }
+            }
+            return null;
         }
 
         /// <summary>
@@ -149,9 +263,19 @@ namespace MCG_FittingManagement.Services.FittingManagement
             return result;
         }
 
-        private void ExtractFittingsFromBlock(Transaction tr, BlockReference blkRef, string detailName, int multiplier, List<CatalogItem> catalog, List<BomHarvestRecord> results)
+        private void ExtractFittingsFromBlock(Transaction tr, BlockReference blkRef, string detailName, int multiplier, List<CatalogItem> catalog, List<BomHarvestRecord> results, HashSet<long> visitedHandles)
         {
             string blkName = FittingBlockUtility.GetEffectiveName(tr, blkRef);
+
+            // Quy tắc đếm (user chốt): "hình chiếu cùng nằm trong 1 Block, mà Block đó xuất hiện nhiều
+            // lần thì chỉ đếm 1 lần". Nội dung bên trong 1 block definition luôn mang CÙNG handle dù
+            // definition được chèn bao nhiêu lần, nên chỉ cần chặn theo handle.
+            // Đã chạm entity này trong khung hiện tại rồi → bỏ qua CẢ việc đếm lẫn đệ quy xuống con.
+            // Bỏ qua luôn nhánh con là đúng và cần thiết: lần chạm đầu đã duyệt hết cây bên dưới, đi lại
+            // chỉ tốn thời gian. Đây chính là chỗ chặn container dùng chung (vd 'Deck 6 - Det.1 - Common'
+            // được chèn vào 2 nơi) làm nội dung bên trong bị đếm 2 lần.
+            if (!visitedHandles.Add(blkRef.ObjectId.Handle.Value)) return;
+
             if (blkName.Equals("A1", StringComparison.OrdinalIgnoreCase) || blkName.Equals("CAS_HEAD", StringComparison.OrdinalIgnoreCase)) return;
 
             // Opt-in: chỉ đếm khi BOM_TYPE khớp ĐÚNG DETAIL/HULL — không còn dựa vào tên block chứa
@@ -220,7 +344,7 @@ namespace MCG_FittingManagement.Services.FittingManagement
                     if (tr.GetObject(childId, OpenMode.ForRead) is BlockReference childBlk)
                     {
                         // Con thừa hưởng số array của cha (effMultiplier = multiplier × count của block này).
-                        ExtractFittingsFromBlock(tr, childBlk, detailName, effMultiplier, catalog, results);
+                        ExtractFittingsFromBlock(tr, childBlk, detailName, effMultiplier, catalog, results, visitedHandles);
                     }
                 }
             }

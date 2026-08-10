@@ -81,6 +81,19 @@ namespace MCG_FittingManagement.Views.FittingManagement
 
         private void GridBomMatrix_AutoGeneratingColumn(object sender, DataGridAutoGeneratingColumnEventArgs e)
         {
+            // Binding path của WPF dùng '.' làm dấu phân cách property: cột DataTable tên "X.Class" bị
+            // hiểu thành property "X" → sub-property "Class" (không tồn tại trên DataRowView) nên ô LUÔN
+            // rỗng dù DataTable có dữ liệu; "POS." (chấm cuối) cũng hỏng tương tự. Đổi sang binding kiểu
+            // indexer "[tên cột]" — trong ngoặc vuông, '.' được coi là ký tự thường của khóa indexer.
+            // Áp dụng cho MỌI cột có dấu chấm: cột cố định Hull (POS./X.Class) lẫn cột Detail/Qty sinh
+            // động theo tên khung A1 (VIEW_NAME có thể chứa dấu chấm).
+            if (e.PropertyName.Contains(".") && e.Column is DataGridBoundColumn boundColumn)
+            {
+                boundColumn.Binding = new System.Windows.Data.Binding("[" + e.PropertyName + "]");
+                // SortMemberPath mặc định lấy theo binding path ("[X.Class]") → sort sẽ hỏng. Trả về tên cột thật.
+                e.Column.SortMemberPath = e.PropertyName;
+            }
+
             // ---- Form Hull BOM (POS. | Vault name | Part ID | X.Class | Description | Detail Qty...) ----
             if (_mode == BomMode.Hull)
             {
@@ -245,8 +258,12 @@ namespace MCG_FittingManagement.Views.FittingManagement
             _bomDataTable.Columns.Add("X.Class", typeof(string));
             _bomDataTable.Columns.Add("Description", typeof(string));
 
-            // Mỗi Detail (khung A1) = 1 cột Qty, tên cột = tên detail (VIEW_NAME/TITLE của A1 hoặc "Hull N").
-            var details = data.Select(r => r.PanelName).Distinct().OrderBy(p => p).ToList();
+            // Mỗi Detail (khung A1) = 1 cột Qty, tên cột = "Det. <số>" (xem HarvestInterfaceBom).
+            // Sort theo SỐ chứ không theo chuỗi: OrderBy(p => p) sẽ cho Det. 1, Det. 10, Det. 11, Det. 2...
+            var details = data.Select(r => r.PanelName).Distinct()
+                .OrderBy(p => ExtractLeadingNumber(p))
+                .ThenBy(p => p, StringComparer.OrdinalIgnoreCase)
+                .ToList();
             foreach (var d in details)
                 if (!_bomDataTable.Columns.Contains(d)) _bomDataTable.Columns.Add(d, typeof(int));
 
@@ -282,6 +299,14 @@ namespace MCG_FittingManagement.Views.FittingManagement
 
             GridBomMatrix.ItemsSource = null;
             GridBomMatrix.ItemsSource = _bomDataTable.DefaultView;
+        }
+
+        /// <summary>Cụm chữ số đầu tiên trong tên detail ("Det. 12" → 12) để sort cột theo số.
+        /// Tên không chứa chữ số nào → đẩy xuống cuối.</summary>
+        private static int ExtractLeadingNumber(string name)
+        {
+            var m = System.Text.RegularExpressions.Regex.Match(name ?? "", @"\d+");
+            return m.Success && int.TryParse(m.Value, out int n) ? n : int.MaxValue;
         }
 
         /// <summary>
