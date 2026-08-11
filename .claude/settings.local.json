@@ -124,7 +124,8 @@
       "Bash(echo \"Da dong bo sang ban C:\\\\\\\\CustomTools\\\\\\\\Autocad\")",
       "Bash(echo.)",
       "Bash(cmd //c Install_AutoLoadCadAddin.bat)",
-      "Bash(cmd //c \"echo. | .\\\\\\\\Install_AutoLoadCadAddin.bat\")"
+      "Bash(cmd //c \"echo. | .\\\\\\\\Install_AutoLoadCadAddin.bat\")",
+      "Bash(perl -i -pe 's|^using MCG_FittingManagement\\\\.Utilities\\\\.FittingManagement;|using MCG_FittingManagement.Utilities;\\\\nusing MCG_FittingManagement.Utilities.FittingManagement;|' Views/FittingManagement/Library/FittingTableWindow.xaml.cs)"
     ],
     "additionalDirectories": [
       "C:\\Users\\TRANTH\\AppData\\Local\\Temp\\probe4",

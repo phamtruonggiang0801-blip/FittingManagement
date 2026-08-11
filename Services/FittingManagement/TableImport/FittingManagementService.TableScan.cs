@@ -117,8 +117,9 @@ namespace MCG_FittingManagement.Services.FittingManagement
         /// <summary>Đọc 1 AutoCAD Table entity → object {rows, cols, position, cells[]}.</summary>
         private object ReadTableEntity(Table tbl)
         {
-            int rows = tbl.NumRows;
-            int cols = tbl.NumColumns;
+            // Dùng Rows.Count / Columns.Count — NumRows/NumColumns đã obsolete từ AutoCAD 2010 API.
+            int rows = tbl.Rows.Count;
+            int cols = tbl.Columns.Count;
             var cells = new List<object>();
 
             for (int r = 0; r < rows; r++)

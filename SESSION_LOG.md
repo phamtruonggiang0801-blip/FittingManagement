@@ -4,6 +4,84 @@
 
 ---
 
+## Session 2026-08-11X — Add from CAD tự tra Vault theo mã CAS trong tên block
+
+### Yêu cầu
+Add from CAD: lấy mã `CAS-xxxxxxx` từ TÊN BLOCK → tra thông tin trên Vault → điền sẵn vào fitting,
+thay vì bắt user gõ tay. Không tìm thấy mới cần nhập tay.
+
+### Đã làm
+- **`Services/.../Vault/FittingManagementService.VaultLookup.cs`** (mới): `EnrichItemsFromVault(items)`
+  - Rút mã CAS từ `BlockName` bằng regex `CAS-\d{7}`; **gom CAS phân biệt** — nhiều view (fv/sv/tv) cùng
+    1 CAS chỉ gọi Vault MỘT lần (trước đây mỗi view 1 lượt search là thừa).
+  - `TrySignIn`: `AutoDetectConnection` → `EnsureSignedIn`. Chưa cấu hình Vault / user huỷ đăng nhập →
+    trả 0, KHÔNG chặn Add from CAD.
+  - `FindBestHit`: `SearchFiles(cas, ".idw", 20)` khớp GẦN ĐÚNG nên có thể ra nhiều file cùng chứa mã CAS
+    (vd `CAS-0057372_old.idw`) → ưu tiên tên **trùng khít** `CAS-xxxxxxx.idw`, rồi tới tên bắt đầu bằng
+    mã CAS, cuối cùng mới lấy kết quả đầu.
+  - `ApplyHit` + `FillIfEmpty`: điền PartNumber / Title / Description / Revision / Designer(Author)
+    **CHỈ khi field đang trống** — block Inventor/legacy đã mang attribute thì dữ liệu trên block mới là
+    nguồn đúng, không để Vault ghi đè. Item được điền thì set `Source = "Vault"`.
+  - Mọi lỗi Vault đều nuốt + ghi log; tra Vault chỉ là tiện ích.
+  - Log: `VAULT LOOKUP: tra N mã CAS trong X ms — thấy A, không thấy B` + `điền được cho k/n fitting`.
+- **`IFittingManagementService`**: thêm `EnrichItemsFromVault`.
+- **`FittingTableWindow.OnAutoCadIdle`**: gọi ngay sau `PickFeaturesFromCad`, bọc wait cursor + try/catch.
+  Nhánh add hàng loạt báo thêm `Filled N fitting(s) from Vault (...)`. Nhánh add đơn lẻ mở
+  `VirtualItemWindow` với dữ liệu đã điền sẵn.
+- `dotnet build -c Release` — 0 Error, 0 Warning.
+
+### Lưu ý
+- Attribute vẫn được ghi xuống block như cũ: nhánh đơn lẻ qua `VirtualItemWindow` →
+  `EmbedBimAttributesInDrawing`; nhánh hàng loạt đã gọi `EmbedBimAttributesInDrawing` từ session trước.
+- Lần đầu trong phiên có thể bật dialog đăng nhập Vault (hành vi sẵn có của `EnsureSignedIn`).
+- CHƯA test thực tế (không có Vault ở môi trường này) — cần user thử pick 1 block CAS chưa có attribute.
+
+---
+
+## Session 2026-08-11W — Load Folder dùng hộp thoại kiểu Explorer (có Search + gõ đường dẫn)
+
+### Vấn đề
+`PromptSelectProjectFolder` dùng `System.Windows.Forms.FolderBrowserDialog` — chỉ có cây thư mục, KHÔNG
+tìm kiếm được, KHÔNG gõ/dán được đường dẫn. Project Folder nằm sâu thì rất chậm.
+
+### Đã làm
+- **`Utilities/FolderPickerDialog.cs`** (mới): bọc `IFileOpenDialog` của Windows với cờ `FOS_PICKFOLDERS`
+  + `FOS_FORCEFILESYSTEM` → hộp thoại kiểu Explorer: có ô **Search**, **thanh địa chỉ** gõ/dán đường dẫn,
+  Quick access. **KHÔNG thêm NuGet** — dùng COM interop có sẵn của Windows.
+  - Khai báo ĐỦ và ĐÚNG THỨ TỰ toàn bộ method của `IModalWindow` → `IFileDialog` → `IFileOpenDialog`
+    (24 + 2 slot) vì COM gọi theo vị trí vtable; thiếu/đảo 1 method là gọi nhầm hàm → crash AutoCAD.
+    Method không dùng vẫn phải giữ chỗ.
+  - User bấm Cancel → HRESULT `0x800704C7` (ERROR_CANCELLED) → trả null, KHÔNG ném exception.
+  - Không truyền owner → tự lấy `Process.MainWindowHandle` (AutoCAD), tránh hộp thoại hiện sau lưng
+    AutoCAD làm user tưởng treo.
+  - Mọi lỗi COM → tự rơi về `FolderBrowserDialog` cũ, không chặn công việc của user.
+- **`FittingTableWindow.PromptSelectProjectFolder`**: gọi `FolderPickerDialog.Pick(...)`, mở sẵn ở Project
+  Folder đang active để đổi qua lại giữa các project cho nhanh. Dùng chung cho cả Load Folder lẫn bước hỏi
+  folder khi Import IDW (`TemplateView`).
+- `dotnet build -c Release` — 0 Error, 0 Warning.
+
+### CHƯA kiểm chứng
+Chưa chạy thử trong AutoCAD (không có môi trường). Rủi ro chính của COM interop là sai vtable → crash;
+đã đối chiếu thứ tự method với định nghĩa gốc trong `shobjidl_core.h` và các GUID
+(CLSID_FileOpenDialog / IID_IFileOpenDialog / IID_IShellItem). User cần bấm thử Load Folder 1 lần.
+
+---
+
+## Session 2026-08-11V — Dọn 2 warning CS0618 (API Table đã obsolete)
+
+### Đã làm
+- `FittingManagementService.TableScan.cs:120-121` — thay `tbl.NumRows` / `tbl.NumColumns` (obsolete từ
+  AutoCAD 2010 API) bằng `tbl.Rows.Count` / `tbl.Columns.Count`. Chỉ đọc số hàng/cột nên thay 1-1,
+  không đổi hành vi.
+- `dotnet build -c Release` — **0 Error, 0 Warning** (trước đó 2 warning ở đúng 2 dòng này).
+
+### Chưa xong
+DLL mới CHƯA đồng bộ vào `MCG_FittingManagement.bundle\Contents` vì AutoCAD đang mở (PID 190120 giữ file).
+Bundle hiện giữ bản 11:15 — chỉ khác đúng 2 dòng trên nên KHÔNG ảnh hưởng chức năng. Đóng AutoCAD rồi
+copy `bin\Release\MCG_FittingManagement.dll` sang, hoặc chạy `Install_AutoLoadCadAddin.bat`.
+
+---
+
 ## Session 2026-08-11U — Tách bundle riêng MCG_FittingManagement.bundle
 
 ### Bối cảnh

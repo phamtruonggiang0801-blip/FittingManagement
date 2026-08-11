@@ -572,18 +572,18 @@ namespace MCG_FittingManagement.Views.FittingManagement
             LoadCatalog();
         }
 
-        /// <summary>Hiện FolderBrowserDialog chọn Project Folder — dùng chung cho Load Folder ở đây và
-        /// bước hỏi folder lần đầu khi Import IDW (xem <see cref="TemplateView"/>). Trả về null nếu user hủy.</summary>
+        /// <summary>
+        /// Hiện hộp thoại chọn Project Folder — dùng chung cho Load Folder ở đây và bước hỏi folder lần
+        /// đầu khi Import IDW (xem <see cref="TemplateView"/>). Trả về null nếu user hủy.
+        /// Dùng <see cref="FolderPickerDialog"/> (kiểu Explorer: có ô Search + thanh địa chỉ gõ/dán đường
+        /// dẫn) thay cho FolderBrowserDialog cây thư mục cũ. Mở sẵn ở Project Folder đang active để đổi
+        /// qua lại giữa các project cho nhanh.
+        /// </summary>
         public static string PromptSelectProjectFolder()
         {
-            using (var dlg = new System.Windows.Forms.FolderBrowserDialog
-            {
-                Description = "Select Project Folder (chứa FittingCatalog.json + block .dwg của project này)",
-                ShowNewFolderButton = true
-            })
-            {
-                return dlg.ShowDialog() == System.Windows.Forms.DialogResult.OK ? dlg.SelectedPath : null;
-            }
+            return FolderPickerDialog.Pick(
+                "Select Project Folder (contains FittingCatalog.json + the project's .dwg blocks)",
+                ActiveProjectContext.Instance.ProjectFolderPath);
         }
 
         // =========================================================
@@ -630,6 +630,18 @@ namespace MCG_FittingManagement.Views.FittingManagement
                 // khác số = fitting riêng.
                 var items = _fittingService.PickFeaturesFromCad();
                 if (items == null || items.Count == 0) return;
+
+                // Tra Vault theo mã CAS trong tên block để điền sẵn Part Number / Title / Description...
+                // Chỉ điền field trống nên block đã có attribute không bị ghi đè. Vault hỏng/không thấy
+                // thì trả 0 và user nhập tay như cũ — KHÔNG chặn luồng Add from CAD.
+                int enriched = 0;
+                try
+                {
+                    WaitCursor.Set(true);
+                    enriched = _fittingService.EnrichItemsFromVault(items);
+                }
+                catch (Exception vex) { Debug.WriteLine($"{LOG_PREFIX} Tra Vault lỗi (bỏ qua): {vex.Message}"); }
+                finally { WaitCursor.Set(false); }
 
                 if (items.Count == 1)
                 {
@@ -685,6 +697,7 @@ namespace MCG_FittingManagement.Views.FittingManagement
                     LoadCatalog();
 
                     string note = $"Added {items.Count} fitting(s).";
+                    if (enriched > 0) note += $"\nFilled {enriched} fitting(s) from Vault (Part Number / Title / Description).";
                     if (exportable.Count > 0) note += $"\nExported {exportable.Count - exportFailed}/{exportable.Count} block(s) to the Project Folder.";
                     if (exportFailed > 0) note += $"\n⚠ {exportFailed} block(s) could not be exported to .dwg — reselect them and click \"Push Update\".";
                     note += "\n\nUse right-click → Edit Properties to fill in Title / Description, etc.";

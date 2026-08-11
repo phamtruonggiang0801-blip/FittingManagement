@@ -32,6 +32,15 @@ namespace MCG_FittingManagement.Services.FittingManagement
         /// Dùng cho Add from CAD khi chọn ≥2 block. List rỗng nếu hủy/không có đối tượng hợp lệ.</summary>
         System.Collections.Generic.List<CatalogItem> PickFeaturesFromCad();
 
+        /// <summary>
+        /// Tra Vault theo mã CAS trong BlockName để điền sẵn Part Number / Title / Description /
+        /// Revision / Designer cho fitting vừa pick từ CAD — user khỏi nhập tay.
+        /// CHỈ điền field đang trống (block đã có attribute thì dữ liệu trên block mới đúng).
+        /// Vault không kết nối được hoặc không tìm thấy CAS → trả 0, user nhập tay như cũ.
+        /// Trả về số item được điền thêm ít nhất 1 field.
+        /// </summary>
+        int EnrichItemsFromVault(System.Collections.Generic.IList<CatalogItem> items);
+
         /// <summary>[TẠM — verify] Quét 1 bảng fitting cũ (AutoCAD Table entity hoặc window text-grid) →
         /// trả JSON mô tả toàn bộ nội dung + kết cấu (rows/cols/cells + text theo toạ độ). null nếu hủy.</summary>
         string ScanFittingTableToJson();
