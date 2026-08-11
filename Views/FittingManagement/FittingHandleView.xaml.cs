@@ -1,6 +1,7 @@
 using System;
 using System.Windows;
 using System.Windows.Controls;
+using MCG_FittingManagement.Models.FittingManagement;
 using MCG_FittingManagement.Services.FittingManagement;
 
 namespace MCG_FittingManagement.Views.FittingManagement

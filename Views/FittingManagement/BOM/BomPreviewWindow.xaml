@@ -93,12 +93,16 @@
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
 
                 <TextBlock x:Name="TxtModeLabel" Grid.Column="0" FontSize="14" FontWeight="Bold"
                            Foreground="#FF005E9E" VerticalAlignment="Center"/>
 
-                <Button x:Name="BtnScanDrawing" Grid.Column="1" Width="240"
+                <Button x:Name="BtnClearScans" Grid.Column="1" Content="Clear All" Width="100" Margin="0,0,8,0"
+                        Click="BtnClearScans_Click"
+                        ToolTip="Remove the scanned data of every drawing and start a new BOM."/>
+                <Button x:Name="BtnScanDrawing" Grid.Column="2" Width="240"
                         Style="{StaticResource PrimaryButtonStyle}" Click="BtnScanDrawing_Click"/>
             </Grid>
         </Border>

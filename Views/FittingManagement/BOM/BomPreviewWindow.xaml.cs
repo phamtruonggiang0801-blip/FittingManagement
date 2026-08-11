@@ -21,8 +21,6 @@ using Visibility = System.Windows.Visibility;
 
 namespace MCG_FittingManagement.Views.FittingManagement
 {
-    public enum BomMode { Equipment, Hull }
-
     public partial class BomPreviewWindow : Window
     {
         private const string LOG_PREFIX = "[BomPreviewWindow]";
@@ -39,6 +37,54 @@ namespace MCG_FittingManagement.Views.FittingManagement
             _mode = mode;
             ApplyMode();
             InitializeEmptyGrid();
+            RestoreFromCache();
+        }
+
+        /// <summary>Bản vẽ đang hoạt động, null nếu không có bản vẽ nào mở.</summary>
+        private static Autodesk.AutoCAD.ApplicationServices.Document ActiveDoc =>
+            Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument;
+
+        /// <summary>
+        /// Dựng lại bảng từ dữ liệu đã cộng dồn của TẤT CẢ bản vẽ đã scan trong phiên này. Cache nằm
+        /// NGOÀI vòng đời cửa sổ nên đóng/mở lại cửa sổ không mất kết quả scan.
+        /// </summary>
+        /// <returns>True nếu có dữ liệu và đã dựng lại bảng.</returns>
+        private bool RestoreFromCache()
+        {
+            try
+            {
+                var merged = BomScanCache.GetMerged(_mode);
+                if (merged.Count == 0) return false;
+
+                RebuildBomTable(merged);
+                // Cache không biết bản vẽ có bị sửa sau lúc scan hay không — nói rõ đây là số cũ.
+                int groups = merged.Select(r => r.PanelName).Distinct().Count();
+                TxtStatus.Text = $"Restored {groups} group(s) from previous scans — Scan more frames to add them in.";
+                Debug.WriteLine($"{LOG_PREFIX} Restored {merged.Count} records from cache.");
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"{LOG_PREFIX} RestoreFromCache error: {ex.Message}");
+                return false;
+            }
+        }
+
+        /// <summary>Xoá toàn bộ dữ liệu đã cộng dồn để bắt đầu một BOM mới.</summary>
+        private void BtnClearScans_Click(object sender, RoutedEventArgs e)
+        {
+            int drawings = BomScanCache.CountDrawings(_mode);
+            if (drawings == 0) { TxtStatus.Text = "Nothing to clear."; return; }
+
+            var answer = MessageBox.Show(
+                $"Clear scanned data of {drawings} drawing(s)?\n\nThe table will be emptied and you will have to scan again.",
+                "Clear All Scans", MessageBoxButton.YesNo, MessageBoxImage.Question);
+            if (answer != MessageBoxResult.Yes) return;
+
+            BomScanCache.ClearAll(_mode);
+            _lastScanResults = null;
+            InitializeEmptyGrid();
+            TxtStatus.Text = "Cleared. Ready to scan.";
         }
 
         private void ApplyMode()
@@ -173,11 +219,24 @@ namespace MCG_FittingManagement.Views.FittingManagement
                     return;
                 }
 
-                int containerCount = rawData.Select(r => r.PanelName).Distinct().Count();
-                RebuildBomTable(rawData);
+                // CỘNG DỒN vào kết quả các lần scan trước (mỗi lần user chỉ chọn một số khung A1) — scan
+                // khung B không được xoá kết quả khung A. Detail nào vừa scan lại thì lấy số mới.
+                int newDetailCount = rawData.Select(r => r.PanelName).Distinct().Count();
+                int replacedDetails;
+                BomScanCache.MergeScan(ActiveDoc, _mode, rawData, out replacedDetails);
 
+                // Bảng hiển thị BOM CHUNG của mọi khung/bản vẽ đã scan trong phiên.
+                var merged = BomScanCache.GetMerged(_mode);
+                RebuildBomTable(merged);
+
+                int containerCount = merged.Select(r => r.PanelName).Distinct().Count();
                 string excludedNote = excludedCount > 0 ? $"  ({excludedCount} excluded — not in Fitting Table)" : "";
-                TxtStatus.Text = $"Scan complete. Found {containerCount} group(s).{excludedNote}";
+                // Nêu rõ số Detail bị ghi đè: nếu khung vừa scan trùng số Detail với khung cũ thì cột cũ bị
+                // thay chứ không cộng thêm — user phải thấy để kiểm tra lại số Detail.
+                string replacedNote = replacedDetails > 0 ? $"  ({replacedDetails} refreshed)" : "";
+                TxtStatus.Text = containerCount > newDetailCount
+                    ? $"Scan complete. Added {newDetailCount} — table now shows {containerCount} group(s).{replacedNote}{excludedNote}"
+                    : $"Scan complete. Found {containerCount} group(s).{replacedNote}{excludedNote}";
             }
             catch (Exception ex) { MessageBox.Show(ex.Message, "System Error", MessageBoxButton.OK, MessageBoxImage.Error); }
             finally { this.Visibility = Visibility.Visible; }

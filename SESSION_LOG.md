@@ -4,6 +4,143 @@
 
 ---
 
+## Session 2026-08-11AO — BOM cộng dồn theo TỪNG LẦN SCAN (khung A1), không phải theo file .dwg
+
+### Làm rõ yêu cầu
+"Khung bản vẽ" = **khung A1 user chọn lúc Scan** (`HarvestInterfaceBom` gọi `ed.GetSelection` với filter
+block `A1`), KHÔNG phải file .dwg. AN gộp theo file nên scan khung B trong CÙNG bản vẽ vẫn đè mất khung A.
+
+### Đã làm
+- **`BomScanCache`**:
+  - Thêm `MergeScan(doc, mode, newRecords, out int replacedDetails)` — gộp ở mức **PanelName (tên Detail)**:
+    Detail có trong lần scan này → THAY bằng số mới; Detail chỉ có ở lần trước → GIỮ NGUYÊN.
+  - `replacedDetails` trả về số Detail bị ghi đè, để cửa sổ hiện lên status (tránh âm thầm đè khi 2 khung
+    bị đánh trùng số Detail).
+  - **Xoá** `Save()` và `Get()` — không còn nơi dùng sau khi chuyển sang MergeScan/GetMerged.
+- **`BomPreviewWindow`**:
+  - Scan xong: `MergeScan(...)` → `RebuildBomTable(GetMerged(_mode))`.
+    Status: `Scan complete. Added N — table now shows M group(s). (K refreshed)`.
+  - `RestoreFromCache` đổi status sang đếm group: `Restored M group(s) from previous scans — Scan more frames to add them in.`
+
+### Trạng thái
+- Build: **succeeded, 0 error** (9 warning MSB3061 — AutoCAD đang khoá DLL cũ).
+- **Chưa deploy** vào bundle: AutoCAD vẫn đang mở.
+
+### Bước tiếp theo
+- Đóng AutoCAD → chạy `Install_AutoLoadCadAddin.bat` → test: Scan chọn khung A → Scan chọn khung B →
+  bảng phải có cột của cả A và B.
+
+### Ghi chú / giới hạn (chưa xử lý, cần user xác nhận)
+- Nếu 2 khung khác nhau cùng ra số Detail giống nhau (đặc biệt khi rơi vào nhánh fallback "tự đánh số theo
+  vị trí" — số đánh theo THỨ TỰ TRONG SELECTION nên scan từng khung một sẽ đều ra `Det. 1`), khung sau sẽ
+  ĐÈ khung trước. Hiện chỉ cảnh báo qua `(K refreshed)` trên status.
+  → Nếu bản vẽ không có nguồn số Detail (attribute / tên block / text), nên scan MỘT LẦN chọn hết các khung.
+
+---
+
+## Session 2026-08-11AN — BOM cộng dồn nhiều bản vẽ vào 1 bảng
+
+### Yêu cầu user (làm rõ lại sau AM)
+Scan bản vẽ A → ra BOM của A. Scan tiếp bản vẽ B → bảng phải hiện BOM **của cả A và B**, không phải
+thay A bằng B (AM hiểu sai thành "mỗi bản vẽ 1 bảng riêng").
+
+### Đã làm
+- **`BomScanCache`**: thêm
+  - `GetMerged(mode)` — gộp record của MỌI bản vẽ đã scan ở mode đó, sort theo `ScannedAt` để cột Detail
+    của bản vẽ scan trước đứng trước.
+  - `CountDrawings(mode)`, `ClearAll(mode)`.
+  - Vẫn lưu theo khóa `tên bản vẽ|mode` ⇒ scan LẠI cùng bản vẽ chỉ THAY phần của nó, không nhân đôi.
+- **`BomPreviewWindow`**:
+  - Scan xong: `Save(...)` phần của bản vẽ hiện tại → `RebuildBomTable(GetMerged(_mode))`.
+    Status: `Scan complete. N drawings combined — M group(s).`
+  - `RestoreFromCache()` dựng lại từ `GetMerged` (mở lại cửa sổ thấy đủ mọi bản vẽ đã scan).
+  - **Gỡ** hook `DocumentActivated` của session AM — bảng giờ là BOM chung nên không đổi theo bản vẽ active.
+  - Thêm nút **Clear All** (bên trái nút Scan) + `BtnClearScans_Click`: hỏi xác nhận → `ClearAll(mode)`,
+    dọn bảng, `_lastScanResults = null`.
+- **XAML**: thêm cột thứ 3 cho header grid để chứa nút Clear All.
+
+### Trạng thái
+- Build: **succeeded, 0 error** (8 warning MSB3061 — AutoCAD đang khoá DLL cũ).
+- **Chưa deploy** vào bundle: AutoCAD vẫn đang mở.
+
+### Ghi chú / giới hạn
+- Nếu 2 bản vẽ cùng có Detail trùng số (vd cả hai đều ra `Det. 5`), `RebuildHullTable` gom chung 1 cột và
+  **CỘNG** số lượng. Đúng khi đó thật sự là cùng 1 Detail; nếu là 2 Detail khác nhau trùng số thì sai —
+  chưa xử lý, cần user xác nhận quy ước đánh số Detail có duy nhất toàn dự án không.
+- Bản vẽ chưa save mà đóng đi thì phần đóng góp của nó biến mất khỏi bảng (xem AM: chỉ giữ bản vẽ đã save).
+
+---
+
+## Session 2026-08-11AM — Cache BOM: giữ song song nhiều bản vẽ + bám theo bản vẽ active
+
+### Vấn đề user báo
+Scan bản vẽ A → đóng cửa sổ → mở lại, scan bản vẽ B → kết quả của A mất.
+
+### Nguyên nhân
+1. `DocumentToBeDestroyed` xoá snapshot ngay khi đóng bản vẽ ⇒ đóng A để làm B là mất A.
+2. Cửa sổ chỉ đọc cache LÚC KHỞI TẠO. Để cửa sổ mở rồi chuyển sang bản vẽ khác thì bảng vẫn hiện số của
+   bản vẽ cũ (user tưởng dữ liệu bị lẫn/mất).
+
+### Đã làm
+- **`Services/FittingManagement/BOM/BomScanCache.cs`**:
+  - `OnDocumentToBeDestroyed` chỉ `Clear` khi bản vẽ CHƯA SAVE (`!Path.IsPathRooted(doc.Name)` — tên kiểu
+    `Drawing1.dwg` có thể bị bản vẽ mới tái sử dụng → dính nhầm dữ liệu). Bản vẽ đã save thì GIỮ snapshot
+    tới khi thoát AutoCAD.
+  - `TrimIfNeeded()` + `MAX_DRAWINGS = 20`: bỏ snapshot của bản vẽ có lần scan cũ nhất khi vượt trần
+    (chặn phình RAM nếu scan hàng loạt bản vẽ trong 1 phiên).
+- **`Views/FittingManagement/BOM/BomPreviewWindow.xaml.cs`**:
+  - `RestoreFromCache()` trả `bool`.
+  - Hook `DocumentManager.DocumentActivated` → `OnDocumentActivated`: nạp lại bảng theo snapshot của bản
+    vẽ vừa active; chưa scan lần nào thì dọn bảng + `_lastScanResults = null` và hiện
+    `No scan yet for <tên file> — press Scan.` (không để Export nhả số của bản vẽ khác).
+  - Unhook trong `Closed`.
+
+### Trạng thái
+- Build: **succeeded, 0 error** (6 warning MSB3061 — AutoCAD đang khoá DLL cũ trong `bin\Debug`).
+- **Chưa deploy** vào bundle: AutoCAD vẫn đang mở.
+
+### Bước tiếp theo
+- Đóng AutoCAD → chạy `Install_AutoLoadCadAddin.bat` → test: scan A, chuyển sang B scan, quay lại A phải
+  thấy lại bảng của A kèm `Restored from scan at ...`.
+
+---
+
+## Session 2026-08-11AL — Giữ kết quả Scan BOM tới khi đóng bản vẽ / AutoCAD
+
+### Đã làm
+- **`Models/FittingManagement/BomMode.cs`** (mới): chuyển `enum BomMode { Equipment, Hull }` từ
+  `Views/FittingManagement/BOM/BomPreviewWindow.xaml.cs` sang Models, để tầng Services dùng được mà
+  không phải using ngược lên Views (đúng kiến trúc §6).
+- **`Services/FittingManagement/BOM/BomScanCache.cs`** (mới): cache RAM `static`, key = `tên bản vẽ|mode`.
+  - `BomScanSnapshot { Records, ScannedAt }`
+  - `Save(doc, mode, snapshot)` / `Get(doc, mode)` / `Clear(doc)`
+  - Static ctor hook `Application.DocumentManager.DocumentToBeDestroyed` → tự dọn snapshot khi bản vẽ đóng.
+  - Cache nằm ngoài vòng đời cửa sổ ⇒ đóng/mở lại `BomPreviewWindow` KHÔNG phải scan lại; thoát AutoCAD
+    thì mất hết (đúng yêu cầu chỉ giữ trong phiên).
+- **`Views/FittingManagement/BOM/BomPreviewWindow.xaml.cs`**:
+  - Thêm `ActiveDoc` + `RestoreFromCache()`, gọi trong constructor sau `InitializeEmptyGrid()`.
+  - Khôi phục xong hiện `Restored from scan at HH:mm — press Scan to refresh.` (cache không biết bản vẽ
+    có bị sửa sau lúc scan hay không nên phải nêu mốc thời gian, tránh user nhầm số cũ là số mới).
+  - Sau khi Scan thành công: `BomScanCache.Save(...)`.
+- **`Views/FittingManagement/FittingHandleView.xaml.cs`**: thêm `using MCG_FittingManagement.Models.FittingManagement;`
+  do `BomMode` đã đổi namespace.
+
+### Trạng thái
+- Build `dotnet build -c Debug`: **succeeded, 0 error** (5 warning MSB3061 chỉ là không xoá được DLL cũ
+  vì AutoCAD đang mở — vô hại).
+- **Chưa deploy** vào `MCG_FittingManagement.bundle`: AutoCAD đang chạy, khoá DLL. Cần đóng AutoCAD rồi
+  chạy `Install_AutoLoadCadAddin.bat`. Bundle hiện vẫn là bản cũ, còn nhiều thay đổi chưa được nạp.
+
+### Bước tiếp theo
+- User đóng AutoCAD → deploy → test: Scan Hull BOM, đóng cửa sổ, mở lại phải thấy bảng cũ + dòng
+  "Restored from scan at ...".
+
+### Ghi chú API
+- `Document.Name` dùng làm khóa cache: bản vẽ chưa save (`Drawing1.dwg`) có thể trùng tên giữa các phiên,
+  nhưng `DocumentToBeDestroyed` đã dọn trước khi tên bị tái sử dụng nên không lẫn dữ liệu.
+
+---
+
 ## Session 2026-08-11AK — Cây Category: thay kéo-thả bằng nút ▲/▼ (giống Vault)
 
 ### Đã làm
