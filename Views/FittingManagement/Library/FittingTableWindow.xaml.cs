@@ -717,7 +717,8 @@ namespace MCG_FittingManagement.Views.FittingManagement
         // =========================================================
         // Add from Inventor — import fitting từ file .idw vào Project Folder đang mở. Trước đây nằm ở
         // tab Palette; nay gộp vào cửa sổ cạnh "Add from CAD". KHÔNG tự hỏi/tạo Project Folder — yêu
-        // cầu Load Folder trước (khác behavior cũ ở tab). Chọn Equipment/Hull qua ImportBomTypeDialog.
+        // cầu Load Folder trước (khác behavior cũ ở tab). KHÔNG hỏi BOM Type nữa — mặc định HULL, user
+        // đổi sau bằng right-click → Edit Properties trên grid.
         // =========================================================
         private async void BtnAddFromInventor_Click(object sender, RoutedEventArgs e)
         {
@@ -727,14 +728,15 @@ namespace MCG_FittingManagement.Views.FittingManagement
                 return;
             }
 
-            var typeDlg = new ImportBomTypeDialog { Owner = this };
-            if (typeDlg.ShowDialog() != true) return;
-            string bomType = typeDlg.BomType; // "EQUIPMENT" | "HULL"
-
             // Cửa sổ 2 tab: chọn .idw từ Local HOẶC search trực tiếp trên Vault (tải về nếu chưa có local).
             var sourceWin = new IdwSourceWindow { Owner = this };
             if (sourceWin.ShowDialog() != true || sourceWin.SelectedIdwPaths.Length == 0) return;
             string[] idwPaths = sourceWin.SelectedIdwPaths;
+
+            // KHÔNG hỏi BOM Type khi import (yêu cầu user) — mặc định HULL, đổi sau bằng
+            // right-click → Edit Properties trên grid. Để mặc định HULL thay vì rỗng vì fitting rỗng
+            // BOM_TYPE sẽ bị Hull BOM bỏ qua khi scan, dễ tưởng là quét sót.
+            const string bomType = "HULL";
 
             // File từ Vault đã là latest (vừa tải); file Local vẫn refresh-to-latest như trước.
             const bool pullFromVault = true;

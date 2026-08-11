@@ -4,6 +4,72 @@
 
 ---
 
+## Session 2026-08-11AE — User xác nhận 4 tính năng chưa kiểm chứng đều CHẠY ĐƯỢC
+
+### Đóng rủi ro
+User test thực tế và xác nhận DONE cả 4:
+1. **Hộp thoại Load Folder kiểu Explorer** — COM interop `IFileOpenDialog` khai báo đúng vtable, KHÔNG
+   crash AutoCAD. Đây là rủi ro lớn nhất trong loạt vừa rồi (sai thứ tự method là crash chứ không ném lỗi).
+2. **Add from CAD tra Vault theo mã CAS** — điền được thông tin, khỏi nhập tay.
+3. **Ưu tiên `.ipt/.iam` khi tra Vault** — lấy đúng Part Number của model thay vì của bản vẽ.
+4. **Fix treo do sign-in sai thread** — chuyển sign-in về PHASE 0 (UI thread) đã hết treo.
+
+### Trạng thái deploy
+Bundle đang giữ DLL **11:34**; build mới nhất là **14:20** (gồm: mặc định BOM Type = HULL, gỡ code chết
+SetBomTypeForBlocks/ImportedBlockNames, sửa comment). AutoCAD đang mở nên chưa copy được.
+→ Đóng AutoCAD rồi copy `bin\Release\MCG_FittingManagement.dll` sang bundle, hoặc chạy
+`Install_AutoLoadCadAddin.bat`.
+
+### Việc còn treo
+`ImportBomTypeDialog.xaml(.cs)` không còn chỗ nào dùng — chờ user quyết xoá hay giữ.
+
+---
+
+## Session 2026-08-11AD — Bỏ hẳn hỏi BOM Type khi import, mặc định HULL
+
+### Yêu cầu
+Không hỏi BOM Type ở bất kỳ đâu trong luồng Add from Inventor. Mặc định **HULL**; user tự đổi bằng
+right-click → Edit Properties trên grid.
+
+### Đã làm
+- `BtnAddFromInventor_Click`: `bomType = "HULL"`; gỡ toàn bộ khối hỏi + áp dụng phân loại sau import.
+  Chọn HULL thay vì để rỗng vì fitting có BOM_TYPE rỗng sẽ bị Hull BOM **bỏ qua khi scan**, rất dễ tưởng
+  là tool quét sót.
+- **Gỡ code chết vừa thêm ở session AC** (không còn ai gọi):
+  - `IMasterLibraryService.SetBomTypeForBlocks` + implementation trong `MasterLibrary`.
+  - `ImportResult.ImportedBlockNames` + chỗ ghi vào nó trong `JsonImport.CreateBlocksFromExtracted`.
+- Sửa comment đầu `BtnAddFromInventor_Click` (còn mô tả hành vi hỏi BOM Type đã bỏ).
+- `dotnet build -c Release` — 0 Error, 0 Warning.
+
+### Còn lại
+`Views/FittingManagement/Library/ImportBomTypeDialog.xaml(.cs)` nay KHÔNG còn chỗ nào dùng. Chưa xoá file
+— chờ user quyết, vì xoá file View khó hoàn tác hơn sửa code.
+
+---
+
+## Session 2026-08-11AC — Add from Inventor: chọn fitting TRƯỚC, phân loại Hull/Equipment SAU
+
+### Kiểm tra trước khi đổi
+`bomType` chỉ được dùng ở 2 chỗ trong `JsonImport.cs`: điền `CatalogItem.BomType` (dòng 263) và attribute
+`BOM_TYPE` (dòng 453). KHÔNG ảnh hưởng cách dựng block → đảo thứ tự là an toàn.
+
+### Đã làm
+- **`ImportResult.ImportedBlockNames`** (mới): `CreateBlocksFromExtracted` ghi lại tên block vừa tạo từ
+  `publishQueue` — cần biết ĐÚNG những item nào để gán loại về sau.
+- **`SetBomTypeForBlocks(blockNames, bomType)`** (mới, `MasterLibrary` + interface): gán BOM Type cho các
+  item trong catalog, rồi `SyncPropertiesFromCatalogToDrawing` để ghi tiếp xuống **attribute BOM_TYPE của
+  block trong bản vẽ**. Chỉ sửa catalog là chưa đủ — Hull BOM đọc BOM_TYPE trên BLOCK, không đọc catalog,
+  nên bỏ bước sync là fitting vẫn không được đếm.
+  Sync lỗi → log, KHÔNG rollback (catalog đã đúng).
+- **`BtnAddFromInventor_Click`**: bỏ `ImportBomTypeDialog` ở đầu; import với `bomType = ""`; sau khi import
+  xong và CÓ block được tạo mới hỏi phân loại rồi áp dụng.
+  - Tắt wait cursor trước khi mở dialog (không thì con trỏ kẹt ở trạng thái bận).
+  - User huỷ dialog → item vẫn nằm trong catalog với BOM Type rỗng, kèm cảnh báo rõ:
+    "sẽ KHÔNG xuất hiện trong Hull BOM cho tới khi đặt BOM Type qua Edit Properties".
+- `dotnet build -c Release` — 0 Error, 0 Warning.
+
+---
+
 ## Session 2026-08-11AB — Fix TREO AutoCAD khi resolve Part Number (sign-in sai thread)
 
 ### Nguyên nhân TREO — vi phạm ràng buộc thiết kế đã ghi sẵn trong code

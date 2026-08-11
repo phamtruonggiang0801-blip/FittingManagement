@@ -125,7 +125,8 @@
       "Bash(echo.)",
       "Bash(cmd //c Install_AutoLoadCadAddin.bat)",
       "Bash(cmd //c \"echo. | .\\\\\\\\Install_AutoLoadCadAddin.bat\")",
-      "Bash(perl -i -pe 's|^using MCG_FittingManagement\\\\.Utilities\\\\.FittingManagement;|using MCG_FittingManagement.Utilities;\\\\nusing MCG_FittingManagement.Utilities.FittingManagement;|' Views/FittingManagement/Library/FittingTableWindow.xaml.cs)"
+      "Bash(perl -i -pe 's|^using MCG_FittingManagement\\\\.Utilities\\\\.FittingManagement;|using MCG_FittingManagement.Utilities;\\\\nusing MCG_FittingManagement.Utilities.FittingManagement;|' Views/FittingManagement/Library/FittingTableWindow.xaml.cs)",
+      "Bash(cd \"c:/Users/truonph/Desktop/MCG/AutoCAD/MCG_FittingManagement\" && dotnet build -c Release 2>&1 | grep -E \": error|: warning|Build succeeded|Build FAILED|Warning\\\\\\(s\\\\\\)|Error\\\\\\(s\\\\\\)\" | sort -u | head -5; echo \"--- thu deploy ---\"; if cp bin/Release/MCG_FittingManagement.dll \"/c/ProgramData/Autodesk/ApplicationPlugins/MCG_FittingManagement.bundle/Contents/\" 2>/dev/null; then echo \"DA DEPLOY vao bundle\"; else echo \"AutoCAD dang mo - chua deploy duoc\"; fi)"
     ],
     "additionalDirectories": [
       "C:\\Users\\TRANTH\\AppData\\Local\\Temp\\probe4",
@@ -133,7 +134,8 @@
       "C:\\Users\\truonph\\Desktop\\MCG\\AutoCAD\\MCG_CheckListAutoCAD\\Commands",
       "C:\\Users\\truonph\\Desktop\\MCG\\AutoCAD\\MCG_CheckListAutoCAD",
       "C:\\ProgramData\\Autodesk\\ApplicationPlugins",
-      "c:\\ProgramData\\Autodesk\\ApplicationPlugins\\MCG_Plugin.bundle"
+      "c:\\ProgramData\\Autodesk\\ApplicationPlugins\\MCG_Plugin.bundle",
+      "C:\\ProgramData\\Autodesk\\ApplicationPlugins\\MCG_FittingManagement.bundle\\Contents\\"
     ]
   }
 }
