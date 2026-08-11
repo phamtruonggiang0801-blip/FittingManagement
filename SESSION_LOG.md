@@ -4,6 +4,523 @@
 
 ---
 
+## Session 2026-08-11S — Tắt dialog "Oversized Views Detected"
+
+### Bối cảnh — các fix trước đã có tác dụng
+Bảng vừa chèn: **3859 x 3743 mm** (trước là 685053 x 560587 mm). Bảng đã về kích thước bình thường.
+
+### Đã làm
+- `FittingTableWindow.BtnInsertFittingTable_Click`: bỏ hẳn `MessageBox` cảnh báo view quá khổ. Chèn xong
+  KHÔNG hiện dialog nào. Dữ liệu chẩn đoán vẫn ghi đầy đủ vào `FittingTableDiagnostics.txt` + `plugin.log`.
+- `dotnet build -c Release` — Build succeeded, 0 Error.
+
+### Ghi chú kỹ thuật (vì sao dialog vẫn báo 164747 x 110480 dù bảng đã bình thường)
+Hai con số đến từ 2 nguồn KHÁC nhau:
+- **Layout bảng** dùng `TryComputeLocalExtents` — đã bỏ entity suy biến 0x0 (DBPoint lạc) → ra kích thước
+  đúng → bảng gọn.
+- **Cảnh báo** dùng `GeometricExtents` của BlockReference đã đặt — đây là bbox do CHÍNH AutoCAD tính, vẫn
+  tính cả DBPoint kia → vẫn ra 164 m.
+Không phải mâu thuẫn: bảng vẽ đúng, chỉ con số cảnh báo là "thô". Giờ dialog đã tắt nên không còn ảnh
+hưởng gì; `FittingTableInsertResult.OversizedViews` vẫn giữ để tra trong report.
+
+---
+
+## Session 2026-08-11R — Chốt: 358/362 block là _ACMFILLED do AM dictionary giữ → tự gỡ theo khả-năng-với-tới
+
+### Bằng chứng cuối cùng (DUMP side db)
+```
+Block table: layouts=2  anonymous=0  _ACMFILLED=358  xref-bound=0  khác=4
+Model space: 50 entity, chèn 2 block: End Treatment1, End Treatment2
+khác: GENAXEH(1), _ACMOPEN15(3), End Treatment1(5), End Treatment2(5)
+```
+- **358/362 block là `_ACMFILLED*`**, model space KHÔNG chèn cái nào trong số đó (chỉ chèn 2 block).
+- Nhưng `Purge` trả **0** ở mọi nơi — kể cả khâu export (`EXPORT ...: purge 0`).
+- → Block fill của AutoCAD Mechanical được giữ bởi **dictionary nội bộ của AM**, không phải bởi entity.
+  Với AutoCAD chúng "đang được tham chiếu" nên PURGE từ chối, dù thực tế không hình nào dùng.
+  Đây là lý do cả 3 hướng trước đều thất bại (NOMUTT / purge lúc nạp / purge lúc export).
+
+### Đã làm — tự tính khả năng với tới thay vì nhờ Purge
+- **`RemoveUnreachableAcmBlocks(Database)`** (mới, `FittingManagementUtility.cs`):
+  1. `MarkReachable` — đi từ MỌI layout theo `BlockReference` (đệ quy ≤16 tầng, giữ CẢ
+     `BlockTableRecord` lẫn `DynamicBlockTableRecord` để không phá block động) → tập block THẬT SỰ dùng tới.
+  2. Xoá block không nằm trong tập đó **VÀ** tên khớp mẫu rác đã đo được (`LooksLikeAcmFillJunk`:
+     `_ACMFILLED`, `_ACMOPEN`, `$0$`, `$1$`). Block tên lạ KHÔNG đụng tới — giới hạn phạm vi rủi ro.
+  3. Erase bọc try/catch từng cái; lỗi 1 block không làm hỏng cả lượt.
+- Gọi ở **CẢ 2 nơi**:
+  - **Lúc nạp** (`ResolveOrLoadBlockDefinition`, trên side db) → 48 file .dwg đã xuất từ trước cũng được
+    hưởng NGAY, không phải export lại.
+  - **Lúc export** (`TryExportBlock`, `PushBlocksFromCurrentDrawing`, `PublishToCentralLibrary`) → dọn
+    vĩnh viễn, file nhẹ hẳn.
+- Log: `LOAD BLOCK '<tên>': side db có N block, purge X + gỡ Y block AM không dùng tới → clone Z block.`
+- `dotnet build -c Release` — Build succeeded, 0 Error.
+
+### CẦN KIỂM CHỨNG (rủi ro đã biết)
+Nếu hình fitting có hatch kiểu AM đang dùng `_ACMFILLED*` qua đường dictionary (không qua BlockReference),
+gỡ đi có thể làm MẤT phần tô. Sau khi chèn bảng phải **soi lại view trong bảng xem hình còn đủ nét/tô
+không**. Mất tô → thu hẹp `LooksLikeAcmFillJunk` hoặc bỏ hẳn bước này.
+
+---
+
+## Session 2026-08-11Q — Fix Import from Drawing: lệch cột 1 ô + thiếu 2 alias header
+
+### Bằng chứng (log "5 hàng đầu")
+```
+{Description='DESIGNER'}
+{Pos Num='CAS-0013027 - sv', Part ID='400264414', XClass='For wire D20-22-Type 2', Description='0 kg'}
+→ 9 hàng dựng được | 9 hàng KHÔNG có cột Vault Name | 0 hàng sai mẫu CAS
+```
+Giá trị lệch SANG TRÁI 1 cột: `CAS-0013027 - sv` (Vault Name) rơi vào **Pos Num**; `'0 kg'` (Weight) đè
+lên **Description**; chữ `DESIGNER` của dòng header bị coi là dữ liệu.
+
+### 2 lỗi riêng biệt
+1. **Thiếu alias `WEIGHT` / `DESIGNER`** — bảng tool sinh ra có 8 cột, `HeaderAliases` chỉ khai 6. Hai
+   cột cuối không thành header nên giá trị của chúng tràn sang cột gần nhất.
+2. **Gán cột theo khoảng cách điểm neo** — sai khi header canh GIỮA ô còn dữ liệu canh TRÁI ô. Cột Vault
+   Name rộng 471 mm: text dữ liệu sát mép trái cách tâm header Pos. 133 mm nhưng cách tâm header của
+   chính nó 200 mm → rơi nhầm cột trước. Bảng legacy vẽ tay không dính vì header và dữ liệu canh giống nhau.
+
+### Đã làm — `FittingManagementService.DrawingTableImport.cs`
+- Thêm `COL_WEIGHT` / `COL_DESIGNER` + alias `WEIGHT`, `MASS`, `DESIGNER`, `ORIGINATOR`. Không đọc giá trị
+  2 cột này, chỉ cần chúng có cột riêng để "trú" thay vì tràn sang Description.
+- `ImportTextCell` giữ thêm **khung bao ngang thật** (`MinX`/`MaxX`, `CenterX`) lấy từ `GeometricExtents`,
+  không chỉ điểm neo. `MakeCell` (mới) dựng cell + transform khung bao về WCS; MText rỗng ném khi lấy
+  extents → rơi về khung bao 0 bề rộng tại điểm neo.
+- `ImportColumn` (mới): mỗi cột giữ khung bao ngang của Ô HEADER.
+- `FillTableRows` viết lại: gán text vào cột có **giao nhau khung bao LỚN NHẤT**; chỉ khi không giao cột
+  nào mới rơi về so TÂM gần nhất (tol 1500). Xét theo giao nhau thì kiểu canh lề không còn ảnh hưởng —
+  đúng cho cả bảng legacy lẫn bảng tool sinh.
+- `dotnet build -c Release` — Build succeeded, 0 Error.
+
+---
+
+## Session 2026-08-11P — Import from Drawing không đọc được bảng do CHÍNH TOOL sinh ra
+
+### Luồng tái hiện (user)
+Insert Fitting Table vào bản vẽ mới → save → mở bản vẽ khác → Load Folder → Create New →
+Import from Drawing → chọn bản vẽ vừa save → Scan → báo không thấy fitting.
+
+### Log khoanh vùng được ngay
+```
+IMPORT FROM DRAWING: 6 ô header → 1 khối bảng, 1 khối hợp lệ
+                     (cột: Views, Pos Num, Vault Name, Part ID, XClass, Description)
+IMPORT FROM DRAWING pha 1 (top-level): 59 text, 1 bảng hợp lệ — 3 ms
+IMPORT FROM DRAWING: đọc được 0 fitting
+```
+- Bảng ĐƯỢC nhận diện, 6/8 header khớp alias (WEIGHT + DESIGNER chưa có trong `HeaderAliases`).
+- 59 text gom đủ (≈ 6 fitting x 8 cột + header + title + dòng Created).
+- → Hỏng ở khâu **dựng hàng từ text** (`FillTableRows` → `blk.Rows`) hoặc khâu rút CAS, KHÔNG phải
+  khâu nhận diện bảng. Đối chiếu code trên giấy chưa tìm ra (X_TOL 1500, gom hàng theo Y round 1 chữ số,
+  cột Vault Name ghi `rep.BlockName` dạng `CAS-xxxxxxx - fv` → lẽ ra khớp regex).
+
+### Đã làm — log đúng đoạn nghi ngờ, KHÔNG đoán tiếp
+- `ScanTableFromDatabase` ghi thêm:
+  - `khối bảng dựng được N hàng (theo toạ độ Y)` — biết ngay có dựng được hàng nào không.
+  - Đếm riêng `rowsNoVault` (hàng thiếu cột Vault Name) và `rowsNoCas` (có Vault Name nhưng không khớp
+    `CAS-\d{7}`) — 2 nguyên nhân này cần tách bạch vì cách sửa khác hẳn nhau.
+  - In nguyên **5 hàng đầu** dạng `{cột='giá trị', ...}` — nhìn tận mắt text rơi vào cột nào.
+- `dotnet build -c Release` — Build succeeded, 0 Error.
+
+### Ghi chú
+Đây là lỗi của parser Import from Drawing: nó được viết cho bảng LEGACY vẽ tay, chưa từng thử với bảng
+do chính tool sinh ra. Hai định dạng khác nhau ở chỗ nào thì dòng log "5 hàng đầu" sẽ chỉ ra.
+
+---
+
+## Session 2026-08-11O — Purge ra 0: 362 block ĐỀU được tham chiếu → dọn ở khâu export + dump chẩn đoán
+
+### Bằng chứng bác bỏ giả thuyết "rác"
+```
+LOAD BLOCK 'CAS-0059005 - fv': side db có 362 block, purge 0 block rác → clone 362 block sang drawing.
+FITTING TABLE phase 1: 24 view sẵn sàng, 24 view phải nạp từ file .dwg — 18811 ms.
+```
+- **purge = 0** ở TẤT CẢ 48 lượt nạp → 362 block kia KHÔNG phải rác, chúng đang được tham chiếu thật.
+- Mọi file .dwg đều đúng **362 block** — con số giống hệt nhau → mỗi file đang mang gần như toàn bộ
+  block table của bản vẽ dự án gốc.
+- **18.811 ms / 24 view ≈ 780 ms mỗi view** → chi phí thật là clone 362 block, KHÔNG phải chuyện in text
+  ra command line như phán đoán ban đầu.
+
+### Đã làm
+- **Dọn ở khâu export** (theo yêu cầu user) — gọi `PurgeUnreferencedBlocks(exportDb)` NGAY TRƯỚC `SaveAs`
+  ở cả 3 nơi ghi .dwg:
+  - `FittingManagementService.DrawingTableImport.TryExportBlock` (Import from Drawing) — có log
+    `EXPORT '<block>': purge N block...`
+  - `FittingManagementService.MasterLibrary.PublishToCentralLibrary`
+  - `FittingManagementService.MasterLibrary.PushBlocksFromCurrentDrawing` — có log `PUSH '<block>': purge N...`
+- **`DumpSideDbContentsOnce`** (mới, `FittingManagementUtility.cs`): dump ĐÚNG 1 LẦN mỗi session nội dung
+  side database của file .dwg đầu tiên được nạp — phân loại block table (layouts / anonymous / _ACMFILLED /
+  xref-bound `$0$` / khác / block RỖNG), số entity trong model space, và **danh sách block mà model space
+  THẬT SỰ chèn**. Đây là dữ liệu còn thiếu để biết ai đang tham chiếu 362 block đó.
+- `dotnet build -c Release` — Build succeeded, 0 Error.
+
+### Dự đoán cần kiểm chứng
+Purge ở export nhiều khả năng cũng ra 0 (cùng thuật toán, cùng dữ liệu). Nếu dump cho thấy model space
+chỉ chèn vài block mà block table vẫn 362 → thủ phạm là chuỗi tham chiếu lồng nhau (block A chèn B, B
+chèn C...), tức `Wblock` đang kéo theo cả cây. Khi đó hướng xử lý là export bằng cách clone CHỌN LỌC
+thay vì `Wblock` nguyên khối.
+
+---
+
+## Session 2026-08-11N — NOMUTT không ăn thua → purge block rác trong side database trước khi Insert
+
+### Kết quả thử NOMUTT
+User xác nhận command line VẪN xổ ra thông báo `Duplicate definition of block ... ignored.`
+→ nhóm thông báo này KHÔNG đi qua `NOMUTT`. Đã **gỡ bỏ** đoạn set/restore NOMUTT cùng 2 helper
+`TryGetSystemVariable`/`TrySetSystemVariable` — giữ lại chỉ thêm rủi ro để sót AutoCAD bị câm tiếng.
+Giữ lại phần đo thời gian + đếm view phải nạp từ file.
+
+### Hướng mới — không có gì thừa thì không có gì để trùng
+Quan sát tên block trong thông báo: `71-54949-02$0$Stena NB_Deck 3$0$_ACMFILLED15`. Mẫu `$0$` là tên do
+AutoCAD tự đổi khi bind xref / trùng tên → nhiều khả năng là **rác tích tụ trong bản vẽ dự án gốc**, được
+wblock kéo theo vào file .dwg fitting nhưng KHÔNG được hình fitting tham chiếu.
+`db.Insert(blockName, sideDb, true)` clone cả symbol table nên rác đó cũng sang theo, và cái nào drawing
+đích đã có thì bị báo trùng.
+
+### Đã làm — `FittingManagementUtility.cs`
+- `PurgeUnreferencedBlocks(Database)` (mới, public): tương đương lệnh PURGE phần Block.
+  `Database.Purge(ObjectIdCollection)` lọc BỚT khỏi collection những cái KHÔNG purge được → phần còn lại
+  mới là rác thật, rồi Erase. **Lặp tối đa 5 vòng** vì rác lồng nhau: xoá lớp ngoài xong mới lộ lớp trong.
+  Bỏ qua BTR `IsLayout` (Model/Paper space). Nuốt lỗi — purge chỉ là tối ưu, hỏng thì vẫn Insert bình thường.
+- `ResolveOrLoadBlockDefinition`: gọi purge trên side database TRƯỚC `db.Insert`.
+  **An toàn**: block mà hình fitting đang dùng thì theo định nghĩa là "không purge được", model space là
+  layout nên không bao giờ bị đụng.
+- `CountBlocks` (mới, private) + log mỗi lần nạp:
+  `LOAD BLOCK '<tên>': side db có N block, purge M block rác → clone N-M block sang drawing.`
+- `dotnet build -c Release` — Build succeeded, 0 Error.
+
+### Cách kiểm chứng
+Chèn bảng ở bản vẽ MỚI (để buộc nạp lại từ file), rồi xem plugin.log:
+- `purge M` với M lớn → đúng giả thuyết, thông báo trùng sẽ giảm mạnh.
+- `purge 0` → giả thuyết SAI: đám `_ACMFILLED*` thật sự được tham chiếu, không bỏ được; khi đó phải chấp
+  nhận thông báo (vô hại) hoặc dọn ở khâu export .dwg.
+
+---
+
+## Session 2026-08-11M — Insert Fitting Table lần đầu spam "Duplicate definition of block ... ignored"
+
+### Nguyên nhân
+`FittingBlockUtility.ResolveOrLoadBlockDefinition` nạp block từ file bằng `db.Insert(blockName, sideDb, true)`
+— AutoCAD clone **CẢ symbol table** của file nguồn, kéo theo mọi block lồng. File .dwg fitting được wblock
+ra từ bản vẽ dự án nên mang theo loạt block hatch của AutoCAD Mechanical (`_ACMFILLED*`,
+`71-xxxxx-xx$0$...`). Block nào drawing đã có → AutoCAD in `Duplicate definition of block X ignored.`
+46 view thiếu = 46 lượt nạp, mỗi lượt lặp lại cùng bộ block lồng → hàng trăm dòng.
+Chỉ xảy ra LẦN ĐẦU vì sau đó `bt.Has(blockName)` đã true, không nạp lại nữa.
+Phần "chờ lâu" chủ yếu là AutoCAD VẼ đống text ra command line, không phải công việc thật.
+
+### Đã làm — `FittingManagementService.FittingTable.cs`
+- Bọc toàn bộ Phase 1 (vòng nạp block) bằng `NOMUTT = 1`, khôi phục giá trị cũ trong **`finally`**
+  (để sót NOMUTT=1 là AutoCAD câm tiếng với mọi lệnh sau đó — bắt buộc phải trả lại).
+- `TryGetSystemVariable` / `TrySetSystemVariable` (mới): nuốt lỗi, vì tắt tiếng command line chỉ là tối ưu
+  trải nghiệm, không được phép làm hỏng thao tác chèn bảng.
+- Đếm `loadedFromFile` (view thật sự phải nạp từ .dwg, phân biệt với view đã có sẵn trong drawing) và đo
+  thời gian Phase 1; ghi ra plugin.log:
+  `FITTING TABLE phase 1: X view sẵn sàng, Y view phải nạp từ file .dwg, Z view không load được — N ms.`
+- `dotnet build -c Release` — Build succeeded, 0 Error.
+
+### Ghi chú
+Bản thân thông báo "Duplicate ... ignored" là VÔ HẠI (AutoCAD giữ định nghĩa sẵn có). Việc kéo theo block
+lồng là bắt buộc để hình fitting hiển thị đúng, không bỏ được. Nếu sau khi tắt tiếng mà vẫn chậm thì đọc
+số ms trong log để biết chi phí thật nằm ở đâu trước khi tối ưu tiếp.
+
+---
+
+## Session 2026-08-11L — Tìm ra thủ phạm nhóm B: 1 DBPoint lạc → bỏ entity suy biến khỏi extents
+
+### Bằng chứng quyết định (`CAS-0048369 - fv`)
+```
+- DBPoint@1AD37 layer='0' size=0x0 X[-164472,-164472] Y[-109760,-109760]
+Bbox: X[-164472,275] Y[-109760,720] | cạnh do: minX=DBPoint@1AD37 maxX=Line@1AD35
+                                               minY=DBPoint@1AD37 maxY=Polyline@1AD34
+```
+Một **POINT đơn lẻ cách fitting 164 m**. Kích thước 0x0 nên luôn xếp cuối khi sort "entity lớn nhất" →
+bị cắt khỏi top-5 ở các bản log trước; POINT lại thường bị ẩn theo `PDMODE` nên nhìn bản vẽ không thấy.
+Hình fitting thật chỉ 275x733 mm nhưng block "đo" được 164747x110480 mm.
+
+### Đã sửa — `TryComputeLocalExtents`
+- BỎ QUA entity có bbox suy biến thành 1 ĐIỂM (`width == 0 && height == 0`) — điển hình là DBPoint.
+  Vật thể không có bề rộng lẫn chiều cao thì không được định nghĩa khung bao dùng để dàn trang.
+  Line thẳng đứng/ngang KHÔNG dính (vẫn có 1 chiều khác 0).
+- Thêm overload trả `out int ignoredDegenerate`; overload cũ giữ nguyên chữ ký nên chỗ gọi khác không đổi.
+- Dòng `Reference:` trong report ghi thêm `(đã bỏ qua N entity suy biến 0x0, vd POINT)`.
+- `dotnet build -c Release` — Build succeeded, 0 Error.
+
+### Trạng thái 4 view bất thường
+- `CAS-0048369 - fv` → **tool tự xử lý xong**, không cần user làm gì. Extents về ~275x733 mm.
+- `CAS-0050455 - sv1/sv2/sv3` → **lỗi dữ liệu, tool không sửa được**: block bọc nguyên 2 sheet view
+  `Copy from GT-00003_01_Sheet_VIEW4` / `_02_Sheet_VIEW6`. Phải tạo lại 3 view từ đúng hình fitting
+  (Add from CAD chỉ chọn hình fitting) hoặc bỏ khỏi Fitting Table.
+
+---
+
+## Session 2026-08-11K — Chốt nguyên nhân nhóm A; nhóm B lộ dữ liệu tự mâu thuẫn
+
+### Nhóm A — XÁC ĐỊNH XONG: `CAS-0050455 - sv1/sv2/sv3` bọc nguyên sheet view
+```
+Reference: scale=(1.000,1.000,1.000) rotation=0.0° dynamic=False | định nghĩa: 238591x442303 mm
+- BlockReference nested='Copy from GT-00003_01_Sheet_VIEW4' nestedScale=(-1.000,1.000) size=149847x233449
+- BlockReference nested='Copy from GT-00003_02_Sheet_VIEW6' nestedScale=(-1.000,1.000) size=143476x231818
+- MText (nhãn tên block) size=112x10
+```
+- scale=1, không dynamic → **KHÔNG liên quan cách tool chèn**; định nghĩa block to thật.
+- Nội dung block chỉ gồm 2 block lồng là **bản copy của cả sheet view bản vẽ GT-00003** (~150x233 m).
+  Block fitting này không chứa hình fitting mà bọc nguyên 2 tờ bản vẽ.
+- → Lỗi dữ liệu lúc tạo block (quét trúng block sheet-view). Xoá 2 block lồng thì block rỗng, nên
+  **phải tạo lại 3 view này từ đúng hình fitting**, hoặc bỏ khỏi Fitting Table. Không phải lỗi tool.
+
+### Nhóm B — `CAS-0048369 - fv`: dữ liệu TỰ MÂU THUẪN
+- `định nghĩa: 164747x110480 mm` (do `TryComputeLocalExtents` min/max trên 8 entity).
+- Nhưng mọi entity liệt kê đều nằm gọn trong `X[0,275] Y[-13,307]` → union chỉ ~275x320 mm.
+- Cùng một BTR, cùng thuật toán mà ra 2 kết quả khác nhau → có entity trả extents khổng lồ sai lệch
+  (nghi entity suy biến/hỏng) mà top-5 không lộ ra.
+
+### Đã làm — log đủ để chỉ đích danh
+- `AppendLargestEntitiesInBlock`:
+  - Mỗi entity ghi kèm **Handle** (`Type@Handle`) để đối chiếu thẳng trong AutoCAD.
+  - Entity **không đọc được extents** không còn bị nuốt im lặng — đếm riêng (`unreadable`) và vẫn in ra
+    kèm thông báo lỗi. Đây là ứng viên số 1 gây lệch bbox mà danh sách "lớn nhất" không bao giờ thấy.
+  - Block ≤40 entity → in **HẾT**, không cắt top-5 (block hỏng thường rất ít entity).
+  - Thêm dòng `Bbox dựng từ các entity trên: ... | cạnh do: minX=<Type@Handle> maxX=... minY=... maxY=...`
+    — chỉ thẳng entity nào đang kéo từng cạnh bbox.
+- `dotnet build -c Release` — Build succeeded, 0 Error.
+
+### Bước tiếp theo
+Chèn lại bảng → dòng `cạnh do:` của `CAS-0048369 - fv` sẽ chỉ ra Handle của entity gây phình; dùng
+lệnh AutoCAD chọn theo handle để xoá/sửa.
+
+---
+
+## Session 2026-08-11J — Phân tích drill-down: 3 nhóm nguyên nhân + tách 2 mức cảnh báo
+
+### Kết quả drill-down (report 10:09, `Desktop\New folder (4)`)
+10/46 view vượt ngưỡng 5× median, nhưng KHÔNG cùng bản chất — chia làm 3 nhóm:
+
+**Nhóm A — block LỒNG bị phình** (`CAS-0050455 - sv1/sv2/sv3`, tới 238x442 m):
+block chỉ có 3 entity, trong đó 2 là `BlockReference` và CHÍNH CHÚNG đã to 149x233 m. Lỗi nằm ở tầng
+lồng, không phải nét vẽ lạc tầng ngoài. Cùng fitting đó `- fv` lại bình thường (90x1394 mm).
+
+**Nhóm B — MÂU THUẪN, chưa kết luận được** (`CAS-0048369 - fv`, 164x110 m):
+block có 8 entity, cái lớn nhất chỉ **720 mm**, mà view đặt xuống đo 164 m. Hai số này không thể cùng
+đúng nếu chèn ở 1:1 → nghi **scale trên BlockReference** hoặc dynamic block trỏ định nghĩa khác.
+Log cũ KHÔNG đủ dữ liệu để chốt.
+
+**Nhóm C — KHÔNG hỏng** (`CAS-0050261 - *`, `CAS-0050455 - fv`, 2,6–3,9 m):
+hàng trăm entity kích thước đều đặn → fitting cao thật. Ngưỡng 5× median bắt nhầm 6/10 view.
+
+### Đã làm
+- **`AppendLargestEntitiesInBlock`** ghi thêm, để chốt nhóm B:
+  - dòng `Reference:` — `ScaleFactors`, `Rotation`, `IsDynamicBlock`, tên BTR thật, và **kích thước
+    ĐỊNH NGHĨA** (gọi `TryComputeLocalExtents` trên BTR). So định nghĩa với kích thước view đã đặt là
+    tách bạch được "hình học trong block hỏng" với "reference bị scale".
+  - entity là `BlockReference` → ghi kèm `nested='<tên định nghĩa>'` + `nestedScale` (phục vụ nhóm A).
+- **`AppendSizeAudit`** tách **2 mức** thay vì 1 ngưỡng:
+  - `> 5× median` nhưng `< ABSURD_LIMIT` (20.000 mm) → "lớn nhưng HỢP LÝ", chỉ liệt kê trong report,
+    **không cảnh báo** (hết dương tính giả cho fitting cao thật).
+  - `> 20.000 mm` → "BẤT THƯỜNG", vào danh sách cảnh báo + drill-down. Với dữ liệu hiện tại: 4 thay vì 10.
+  - Thêm mục "Cách đọc" ánh xạ từng dấu hiệu sang nguyên nhân (scale / nét lạc / block lồng).
+- `dotnet build -c Release` — Build succeeded, 0 Error.
+
+### Bước tiếp theo
+User chèn lại bảng → gửi report mới. Dòng `Reference:` của `CAS-0048369 - fv` sẽ chốt được nhóm B là do
+scale hay do dynamic block.
+
+---
+
+## Session 2026-08-11I — Fitting Table méo: truy nguyên bằng report + cảnh báo view quá khổ
+
+### Phát hiện — report chẩn đoán ĐÃ CÓ SẴN, chỉ là không ai biết
+`InsertFittingTable` vốn luôn ghi `<Project Folder>\FittingTableDiagnostics.txt`, nhưng pop-up thông báo
+đã bị gỡ trước đây nên user không biết. File 09:47 ở `Desktop\New folder (4)` ghi lại đúng lần chèn hỏng.
+
+### Hình dạng thực của bảng (số liệu từ report)
+- Bảng: **685.053 x 560.587 mm** (685 m x 560 m).
+- Median view height 370 mm nhưng row height min=272, **max=442.374 mm** (chênh ~1.600 lần).
+- Cột Views = **682.324 mm**, trong khi 7 cột chữ cộng lại < 3 m → cột Views nuốt toàn bộ bảng.
+- Block thủ phạm: `CAS-0050455 - sv1` (238.591 x 442.303), `- sv2` (223.325 x 441.375),
+  `- sv3` (215.502 x 100.694), `CAS-0048369 - fv` (164.748 x 110.480). Hàng 9 (`400288838`) cũng lệch
+  (4.002 mm).
+
+### Nguyên nhân
+Layout đặt view ở tỉ lệ THẬT 1:1 (quyết định thiết kế cũ) → row height = chiều cao view thật, cột Views =
+tổng bề ngang view của hàng rộng nhất. Cộng với `TryComputeLocalExtents` lấy min/max trên MỌI entity
+trong block → chỉ cần MỘT nét vẽ lạc nằm xa gốc là extents phình hàng trăm mét, kéo cả bảng theo.
+
+### Đã làm
+- **`AppendSizeAudit`** (mới, `FittingManagementService.FittingTable.cs`): mục "Size audit" trong report —
+  ngưỡng outlier = 5× median chiều cao view; liệt kê view vượt ngưỡng kèm tỉ lệ gấp bao nhiêu lần; cảnh
+  báo khi bảng > 100 m.
+- **`AppendLargestEntitiesInBlock`** (mới): với MỖI view quá khổ, mở định nghĩa block và liệt kê 5 entity
+  lớn nhất (type, layer, size, toạ độ) → phân biệt "nét vẽ lạc nằm xa gốc" với "block to thật". Bỏ qua
+  `AttributeDefinition` cho khớp `TryComputeLocalExtents`.
+- Mỗi dòng view trong report nay có thêm `size {w} x {h} mm` (trước chỉ có extents thô).
+- Tóm tắt ghi ra **plugin.log**: `FITTING TABLE: N hàng, M view | bảng W x H mm | row height min/max |
+  overlap | OVERSIZED=k`.
+- **`FittingTableInsertResult`** (Model mới): ReportPath + OversizedViews + TableWidth/Height.
+  `InsertFittingTable` đổi kiểu trả về từ `string` → model này (cập nhật `IFittingManagementService`).
+- **`FittingTableWindow`**: chèn xong vẫn im lặng khi bảng bình thường; CHỈ hiện cảnh báo khi có view quá
+  khổ — nêu đích danh block, kích thước bảng, cách sửa (Block Editor xoá nét lạc → Push Update) và đường
+  dẫn report.
+- `dotnet build -c Release` — Build succeeded, 0 Error.
+
+### Quyết định của user
+View quá khổ → **chỉ cảnh báo, KHÔNG tự scale/bỏ view**. Giữ nguyên quy tắc vẽ 1:1.
+
+---
+
+## Session 2026-08-11H — Chuyển toàn bộ text hiển thị sang tiếng Anh
+
+### Bối cảnh
+CLAUDE.md §5 đã quy định UI text = English, nhưng cửa sổ Import from Drawing mới viết lại dùng tiếng
+Việt. User yêu cầu chuyển giao diện sang tiếng Anh → rà cả plugin, không chỉ cửa sổ mới.
+
+### Đã sửa (đã grep xác nhận không còn chuỗi UI tiếng Việt nào)
+- **`ImportFromDrawingWindow.xaml`**: tooltip, checkbox "Hide fittings already in project", nút
+  Select All / Select None, header cột "Pos (source)" / "Status", ghi chú dưới grid, status mặc định.
+- **`ImportFromDrawingWindow.xaml.cs`**: toàn bộ status text + 6 MessageBox (xác nhận import, kết quả,
+  huỷ, lỗi) + tiến độ "Exporting block x/y".
+- **`ImportedFittingRow`** (Model): `Status` → "Already in project" / "No block — metadata only" /
+  "Ready (N view)"; `BlockSummary` → "(no block found)".
+- **`FittingManagementService.DrawingTableImport.cs`**: 2 exception hiển thị cho user (không thấy bảng,
+  không thấy file .dwg).
+- **`FittingManagementService.FittingTable.cs`**: thông báo lỗi "No view could be loaded for the Fitting
+  Table..." kèm nguyên nhân + cách sửa.
+- **`FittingTableWindow.xaml`**: 6 tooltip (Load Folder, Active Project, Edit View Type, Copy to,
+  Add from Inventor, Import from Drawing, Insert Fitting Table).
+- **`FittingTableWindow.xaml.cs`**: MessageBox "No Project Folder is open..." + cảnh báo export hụt
+  trong Add from CAD.
+- **`EditViewTypeDialog.xaml`**: 2 tooltip Plan View / Count Plan View Only.
+- **`BlockRenameDialog.xaml.cs`**: 3 MessageBox validate (Missing Input / Missing Wildcard).
+- **`BlockUtilitiesView.xaml.cs`**: 2 MessageBox (mở thư mục log, xuất scan bảng).
+- **`BomPreviewWindow.xaml.cs`**: MessageBox "No active project...".
+- `dotnet build -c Release` — Build succeeded, 0 Error.
+
+### Lưu ý về CLAUDE.md
+Mục 5 hiện ghi "Error message hiển thị cho user | **Tiếng Việt**" — mâu thuẫn với yêu cầu mới. Đã làm
+theo yêu cầu của user (toàn bộ text hiển thị = English). **Cần cập nhật lại CLAUDE.md §5** cho khớp,
+nếu không lần sau sẽ lại viết thông báo lỗi bằng tiếng Việt. Comment code và log giữ nguyên tiếng Việt.
+
+---
+
+## Session 2026-08-11G — Import from Drawing chậm/treo: fix bùng nổ tổ hợp khi dò bảng + thêm tiến độ
+
+### Nguyên nhân 1 (treo máy) — `CollectTexts` đệ quy ngay từ đầu
+Bản đầu luôn đệ quy vào MỌI BlockReference của model space (depth ≤3). Mỗi INSTANCE lại duyệt lại TOÀN
+BỘ định nghĩa block của nó: 1 block chèn 50 lần = duyệt nội dung 50 lần, lồng 3 cấp → bùng nổ tổ hợp.
+Bản vẽ thật có 1153 block top-level → treo.
+
+**Sửa — chạy 2 pha + 2 chốt chặn:**
+- Pha 1 `CollectTopLevelTexts`: chỉ text top-level, KHÔNG đệ quy (bảng fitting thường nằm thẳng ở model
+  space). Tìm được bảng là dừng.
+- Pha 2 chỉ chạy khi pha 1 không thấy bảng nào:
+  - `visitedDefs` (HashSet ObjectId): mỗi ĐỊNH NGHĨA block chỉ duyệt 1 lần dù có bao nhiêu instance →
+    độ phức tạp về O(số entity trong DB) thay vì O(instance × kích thước định nghĩa).
+  - `IsNeverTableContainer`: bỏ qua block fitting (`CAS-\d{7}`), khung `A1`, `CAS_HEAD` — chắc chắn
+    không chứa bảng mà lại đông và nặng nhất.
+- Ghi thời gian từng pha ra plugin.log (`pha 1 ... — N ms`) để đo được nếu vẫn chậm.
+
+### Nguyên nhân 2 (chờ lâu, tưởng treo) — wblock từng block, không có tiến độ
+`Wblock` + `SaveAs` mỗi block tốn hàng trăm ms; danh sách lớn = hàng trăm file → vài phút. Toàn bộ chạy
+trên thread chính AutoCAD (API AutoCAD không dùng được từ thread nền) nên cửa sổ đứng hình.
+
+**Sửa:**
+- `ImportFittingsFromDrawing` nhận thêm `Func<int,int,string,bool> onProgress` — gọi TRƯỚC mỗi block,
+  trả false để HUỶ; huỷ giữa chừng vẫn GIỮ phần đã import (không rollback).
+- `ImportFromDrawingWindow.ReportProgress`: cập nhật status `Đang xuất block x/y: <tên>` rồi
+  `Dispatcher.Invoke(DispatcherPriority.Background, ...)` để bơm message queue → cửa sổ vẽ lại và nhận
+  được click Cancel.
+- `SetImportingState`: khi đang import, nút Import đổi thành **Cancel** (nền đỏ cam), khoá
+  Scan/Browse/Close/grid.
+- `dotnet build -c Release` — Build succeeded, 0 Error.
+
+---
+
+## Session 2026-08-11F — Fix "Không load được view nào cho Fitting Table" với fitting Add from CAD
+
+### Nguyên nhân gốc — nhánh Add from CAD HÀNG LOẠT không export .dwg
+- `FittingTableWindow.OnAutoCadIdle`, nhánh **≥2 fitting** ("THÊM NHANH"), chỉ gọi `MergeIntoMaster(items)`
+  — KHÔNG wblock, KHÔNG set `FilePath`. Nhánh Add ĐƠN LẺ (`VirtualItemWindow`) thì có làm đủ.
+- Dữ liệu thật xác nhận: catalog `New folder` có **176/179 item `FilePath: null`**, tất cả
+  `Source = "CAD-Block"`, trong khi folder chỉ có 6 file .dwg.
+- `Insert Fitting Table` → `ResolveOrLoadBlockDefinition(db, tr, bt, BlockName, FilePath)`: block không có
+  trong bản vẽ đang mở VÀ FilePath rỗng → trả `ObjectId.Null` → skip hết → `viewSizes.Count == 0` → ném lỗi.
+- **Không có đường vá**: `PushBlocksFromCurrentDrawing` bỏ qua ngay item `FilePath` rỗng, và
+  `BtnUpdateLibrary_Click` cũng lọc `!string.IsNullOrEmpty(i.FilePath)` trước khi gọi → user bị kẹt ở cả
+  3 tầng.
+
+### Đã sửa
+- **`FittingTableWindow.OnAutoCadIdle`** (gốc lỗi): nhánh hàng loạt nay `EmbedBimAttributesInDrawing` →
+  set `FilePath` theo quy ước → `PushBlocksFromCurrentDrawing` để xuất .dwg → mới `MergeIntoMaster`.
+  Block nào export hụt thì XOÁ `FilePath` (thà rỗng còn hơn trỏ vào file không tồn tại) và báo số lượng
+  kèm hướng dẫn dùng Push Update.
+- **`PushBlocksFromCurrentDrawing`**: `FilePath` rỗng nay được cấp theo quy ước
+  `<Project Folder>\<BlockName>.dwg` và ghi ngược vào item, thay vì bỏ qua → Push Update trở thành công
+  cụ VÁ dữ liệu cũ.
+- **`BtnUpdateLibrary_Click`**: bỏ điều kiện lọc `FilePath` (chính những item đó mới cần Push nhất);
+  sau khi Push thì `MergeIntoMaster` các item vừa có file thật để LƯU `FilePath` vào catalog — không
+  lưu thì file có tồn tại nhưng catalog vẫn rỗng và lần sau vẫn hỏng.
+- **`FittingManagementService.DrawingTableImport.cs`**: thêm `GetDefaultBlockFilePath(blockName)` và
+  `ResolveBlockFilePath(item)` — nguồn chân lý duy nhất cho quy ước đường dẫn .dwg.
+- **`FittingManagementService.FittingTable.cs`**: trước khi kết luận hỏng, thử tiếp đường dẫn quy ước
+  (`ResolveBlockFilePath`); gom `missingViews` và đổi thông báo lỗi thành liệt kê ĐÍCH DANH block không
+  load được + nguyên nhân + cách sửa, thay cho câu chung chung cũ.
+- `dotnet build -c Release` — Build succeeded, 0 Error.
+
+### Cách vá 176 item cũ (user thao tác)
+Mở bản vẽ CÓ CHỨA các block đó → chọn chúng trong Fitting Table → **Push Update**. Nay chạy được vì đã
+bỏ điều kiện lọc FilePath; xong sẽ có .dwg trong Project Folder và FilePath được lưu vào catalog.
+
+---
+
+## Session 2026-08-11E — Import from Drawing: tái sử dụng fitting từ bản vẽ dự án cũ
+
+### Bối cảnh
+User muốn re-use Fitting Table. Đã có sẵn "Copy to..." (`CopyItemsToProjectFolder`) nhưng SAI CHIỀU
+(phải mở project cũ rồi đẩy đi) và không tìm được xuyên project. User chốt hướng khác: **nguồn tái sử
+dụng là BẢN VẼ cũ, không phải project folder cũ** — chọn 1 file .dwg, quét bảng fitting table trong đó,
+import fitting vào project đang active.
+
+### 3 quyết định hành vi (user chốt)
+1. `ProjectPosNum` **KHÔNG import** — POS thuộc về từng dự án; import xong dùng Auto-Assign Pos.
+2. Trùng `BlockName` → **giữ bản hiện có, bỏ qua**, không ghi đè.
+3. Hàng có trong bảng nhưng **không tìm thấy block** → vẫn import metadata, đánh dấu trên grid.
+4. **Wblock** từng block ra project folder (`<BlockName>.dwg` + set `FilePath`) để fitting dùng được ngay.
+
+### Đã làm
+- **`Models/FittingManagement/ImportedFittingRow.cs`** (mới): 1 hàng đọc từ bảng + trạng thái
+  (`AlreadyInProject`, `BlockCount`, `Status`, `CatalogBlockNames`). Model thuần, không import AutoCAD.
+- **`Services/.../TableImport/FittingManagementService.DrawingTableImport.cs`** (mới):
+  - `ScanFittingTableFromDrawing(dwgPath)` — mở file bằng **side database** (`ReadDwgFile`), hoặc dùng
+    database SỐNG nếu file đó đang mở trong AutoCAD (tránh đọc file bị khoá).
+  - `CollectTexts` — gom MText/DBText, **đệ quy vào block** (depth ≤3) và quy toạ độ về WCS: bảng fitting
+    cũ hay bị đóng thành block nên không thể chỉ đọc text top-level.
+  - `CanonicalHeader` + `HeaderAliases` — khớp header khoan dung (bỏ hoa/thường, dấu chấm/gạch/khoảng
+    trắng): nhận cả `X.Class`/`XClass`, `Pos. Num`/`Pos Num`, `Part ID`/`Part Number`.
+  - `BuildImportTableBlocks` — gom header thành khối bảng (nhiều bảng cạnh nhau theo X), suy `BomType`
+    từ tiêu đề `FITTING IN HULL/PANEL`; **chỉ nhận khối có đủ Vault Name + Part ID** để không nhận nhầm
+    một chữ "Description" lạc thành bảng rỗng.
+  - `FillTableRows` — gán text vào cột gần nhất theo X (tol 1500), gom theo Y thành hàng.
+  - `MarkRowsAlreadyInProject` — đối chiếu catalog theo BlockName lẫn CAS; hàng đã có thì bỏ tick sẵn.
+  - `ImportFittingsFromDrawing` — 1 CatalogItem / 1 view block (đúng cấu trúc catalog hiện tại),
+    `Source = "CAD-Drawing"`, POS rỗng; wblock qua `TryExportBlock`.
+  - **`BuildCatalogItems` tạm đổi `HostApplicationServices.WorkingDatabase` sang side DB** rồi trả lại:
+    không làm bước này thì `Wblock` trên database phụ ném lỗi và không xuất được block nào.
+  - Lỗi wblock 1 block KHÔNG làm hỏng cả batch — ghi vào `ImportResult.Errors`, item vẫn vào catalog.
+- **`IMasterLibraryService`**: thêm 2 method trên.
+- **`Views/.../Library/ImportFromDrawingWindow.xaml(.cs)`** (mới): chọn file → Scan → grid preview
+  (tick chọn, cột Trạng thái/Block/Pos nguồn), ô Filter, checkbox ẩn fitting đã có, Chọn tất cả/Bỏ chọn,
+  nút Import Selected có dialog xác nhận. Helper đổi con trỏ đặt tên `WaitCursor` (KHÔNG đặt "Mouse" —
+  sẽ che `System.Windows.Input.Mouse` của mọi file cùng namespace).
+- **`FittingTableWindow`**: thêm nút "➕ Import from Drawing" + handler; chỉ `LoadCatalog()` khi thật sự
+  có item mới (`ImportedSomething`).
+- `dotnet build -c Release` — Build succeeded, 0 Error.
+
+### Ghi chú
+- Parser viết TỰ CHỨA, không dùng lại `TableScan.cs` — file đó đánh dấu tạm thời và sẽ bị gỡ; ngoài ra
+  nó bắt user quét chọn vùng bảng trong bản vẽ đang mở, không dùng được cho file .dwg đóng.
+- Hàng không có block → `BlockName` lấy chính mã CAS (không để rỗng vì BlockName là khoá merge của
+  catalog, nhiều hàng rỗng sẽ đè lên nhau).
+- Chưa test thực tế trên AutoCAD — cần user chạy thử với 1 bản vẽ dự án cũ.
+
+---
+
 ## Session 2026-08-11D — Truy nguyên "fitting có trong bản vẽ nhưng quét không ra"
 
 ### Ca cụ thể: Part ID 400288838 ở Detail 5

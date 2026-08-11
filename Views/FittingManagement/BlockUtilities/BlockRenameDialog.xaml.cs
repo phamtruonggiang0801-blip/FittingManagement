@@ -114,14 +114,14 @@ namespace MCG_FittingManagement.Views.FittingManagement
 
             if (string.IsNullOrEmpty(oldPattern))
             {
-                MessageBox.Show("Vui lòng nhập Old name.", "Thiếu thông tin",
+                MessageBox.Show("Please enter the Old name.", "Missing Input",
                     MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
 
             if (string.IsNullOrEmpty(newPattern))
             {
-                MessageBox.Show("Vui lòng nhập New name.", "Thiếu thông tin",
+                MessageBox.Show("Please enter the New name.", "Missing Input",
                     MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
@@ -129,8 +129,8 @@ namespace MCG_FittingManagement.Views.FittingManagement
             // Nếu old có * thì new cũng phải có * để tránh conflict
             if (oldPattern.Contains("*") && !newPattern.Contains("*"))
             {
-                MessageBox.Show("New name phải chứa '*' khi Old name có wildcard.",
-                    "Thiếu wildcard", MessageBoxButton.OK, MessageBoxImage.Warning);
+                MessageBox.Show("New name must contain '*' when Old name uses a wildcard.",
+                    "Missing Wildcard", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
 

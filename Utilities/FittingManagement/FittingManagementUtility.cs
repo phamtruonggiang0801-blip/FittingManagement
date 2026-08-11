@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using Autodesk.AutoCAD.DatabaseServices;
@@ -97,8 +98,260 @@ namespace MCG_FittingManagement.Utilities.FittingManagement
             {
                 sideDb.ReadDwgFile(filePath, FileShare.Read, true, "");
                 sideDb.Insunits = db.Insunits;
+
+                // Dọn block KHÔNG được tham chiếu trong file .dwg trước khi Insert.
+                // Lý do: db.Insert clone CẢ symbol table của side database sang drawing đích; file fitting
+                // được wblock ra từ bản vẽ dự án nên mang theo rác tích tụ (kiểu 71-54949-02$0$..._ACMFILLED15
+                // — mẫu "$0$" là tên AutoCAD tự đổi khi bind xref/trùng tên). Rác đó không hiển thị gì
+                // nhưng vẫn bị clone, và block nào đích đã có sẵn thì AutoCAD in
+                // "Duplicate definition of block X ignored." — mỗi file lặp lại cùng bộ, hàng trăm dòng,
+                // và chính việc in ra đó làm lần chèn đầu tiên chậm hẳn.
+                // Purge KHÔNG đụng tới block đang được dùng: model space là layout (không bao giờ purge
+                // được) và mọi block mà hình fitting tham chiếu đều "không purge được" theo đúng định nghĩa.
+                int before = CountBlocks(sideDb);
+                int purged = PurgeUnreferencedBlocks(sideDb);
+                // Purge chuẩn không đụng được block fill của AM (dictionary AM giữ) → phải tự dọn theo
+                // khả năng-với-tới. Làm NGAY LÚC NẠP để các file .dwg đã xuất từ trước cũng được hưởng,
+                // không phải export lại toàn bộ.
+                int unreachable = RemoveUnreachableAcmBlocks(sideDb);
+                FileLogger.Log("[FittingBlockUtility]",
+                    $"LOAD BLOCK '{blockName}': side db có {before} block, purge {purged} + gỡ {unreachable} block AM không dùng tới " +
+                    $"→ clone {before - purged - unreachable} block sang drawing.");
+
+                // Purge ra 0 nghĩa là 362 block kia ĐANG ĐƯỢC THAM CHIẾU chứ không phải rác — cần biết
+                // chúng là gì mới quyết định được cách dọn. Dump chi tiết ĐÚNG 1 LẦN mỗi session để
+                // không làm phình log.
+                DumpSideDbContentsOnce(sideDb, blockName, filePath);
+
                 return db.Insert(blockName, sideDb, true);
             }
+        }
+
+        /// <summary>Đã dump chi tiết nội dung side database chưa (chỉ làm 1 lần mỗi session).</summary>
+        private static bool _dumpedSideDbOnce;
+
+        /// <summary>
+        /// [DIAG] Dump 1 LẦN nội dung side database của file .dwg fitting: model space có gì, block table
+        /// gồm những loại nào, và block nào THẬT SỰ được model space tham chiếu.
+        /// Mục đích: purge trả 0 nghĩa là mọi block đều "đang được dùng" — cần biết ai dùng chúng thì mới
+        /// biết dọn ở đâu (export .dwg? sửa cách tạo block? chấp nhận?).
+        /// </summary>
+        private static void DumpSideDbContentsOnce(Database sideDb, string blockName, string filePath)
+        {
+            if (_dumpedSideDbOnce) return;
+            _dumpedSideDbOnce = true;
+
+            try
+            {
+                using (var tr = sideDb.TransactionManager.StartTransaction())
+                {
+                    var bt = (BlockTable)tr.GetObject(sideDb.BlockTableId, OpenMode.ForRead);
+
+                    int layouts = 0, anonymous = 0, acmFilled = 0, xrefBound = 0, others = 0, empty = 0;
+                    var otherNames = new List<string>();
+                    foreach (ObjectId id in bt)
+                    {
+                        var btr = (BlockTableRecord)tr.GetObject(id, OpenMode.ForRead);
+                        int entCount = 0;
+                        foreach (ObjectId _ in btr) entCount++;
+                        if (entCount == 0) empty++;
+
+                        string n = btr.Name ?? "";
+                        if (btr.IsLayout) layouts++;
+                        else if (btr.IsAnonymous || n.StartsWith("*")) anonymous++;
+                        else if (n.IndexOf("_ACMFILLED", StringComparison.OrdinalIgnoreCase) >= 0) acmFilled++;
+                        else if (n.Contains("$0$") || n.Contains("$1$")) xrefBound++;
+                        else { others++; if (otherNames.Count < 25) otherNames.Add($"{n}({entCount})"); }
+                    }
+
+                    // Block mà MODEL SPACE thật sự chèn — đây mới là thứ hình fitting cần.
+                    var msRefs = new List<string>();
+                    int msEntities = 0;
+                    var ms = (BlockTableRecord)tr.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(sideDb), OpenMode.ForRead);
+                    foreach (ObjectId id in ms)
+                    {
+                        msEntities++;
+                        if (tr.GetObject(id, OpenMode.ForRead) is BlockReference br)
+                        {
+                            var refBtr = tr.GetObject(br.BlockTableRecord, OpenMode.ForRead) as BlockTableRecord;
+                            if (refBtr != null && !msRefs.Contains(refBtr.Name)) msRefs.Add(refBtr.Name);
+                        }
+                    }
+
+                    FileLogger.Log("[FittingBlockUtility]",
+                        $"=== DUMP side db 1 lần — file '{filePath}' (block '{blockName}') ===\n" +
+                        $"  Block table: layouts={layouts} anonymous={anonymous} _ACMFILLED={acmFilled} " +
+                        $"xref-bound($0$)={xrefBound} khác={others} | block RỖNG (0 entity)={empty}\n" +
+                        $"  Model space: {msEntities} entity, chèn {msRefs.Count} block: " +
+                        string.Join(", ", msRefs.Take(15)) + (msRefs.Count > 15 ? $" ...(+{msRefs.Count - 15})" : "") + "\n" +
+                        $"  Tên block nhóm 'khác' (tối đa 25, kèm số entity): " + string.Join(", ", otherNames));
+
+                    tr.Commit();
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"[FittingBlockUtility] DumpSideDbContentsOnce bỏ qua lỗi: {ex.Message}");
+            }
+        }
+
+        /// <summary>
+        /// Xoá các block KHÔNG với tới được từ layout nào, mà `Purge` lại từ chối xoá.
+        /// Vì sao cần: block fill của AutoCAD Mechanical (`_ACMFILLED*`) được giữ bởi dictionary nội bộ
+        /// của AM chứ không phải bởi entity trong bản vẽ → AutoCAD coi là "đang tham chiếu" nên PURGE trả
+        /// 0, dù model space không hề chèn cái nào. Đo thật trên file fitting: 362 block thì 358 là
+        /// `_ACMFILLED*`, model space chỉ chèn 2 block. Đám này bị clone theo mỗi lần nạp → hàng trăm dòng
+        /// "Duplicate definition ... ignored" và ~780 ms mỗi view.
+        /// Cách làm: tự đi từ MỌI layout theo BlockReference để dựng tập block THẬT SỰ dùng tới, rồi xoá
+        /// phần còn lại — nhưng CHỈ xoá block có tên đúng mẫu rác đã biết, để không đụng nhầm block lạ.
+        /// Trả về số block đã xoá.
+        /// </summary>
+        public static int RemoveUnreachableAcmBlocks(Database targetDb)
+        {
+            int removed = 0;
+            try
+            {
+                using (var tr = targetDb.TransactionManager.StartTransaction())
+                {
+                    var bt = (BlockTable)tr.GetObject(targetDb.BlockTableId, OpenMode.ForRead);
+
+                    // 1. Tập block với tới được: bắt đầu từ mọi layout, đi theo BlockReference lồng nhau.
+                    var reachable = new HashSet<ObjectId>();
+                    foreach (ObjectId id in bt)
+                    {
+                        var btr = (BlockTableRecord)tr.GetObject(id, OpenMode.ForRead);
+                        if (btr.IsLayout) MarkReachable(tr, btr, reachable, 0);
+                    }
+
+                    // 2. Xoá block không với tới được VÀ tên đúng mẫu rác đã biết.
+                    foreach (ObjectId id in bt)
+                    {
+                        var btr = (BlockTableRecord)tr.GetObject(id, OpenMode.ForRead);
+                        if (btr.IsLayout) continue;
+                        if (reachable.Contains(id)) continue;
+                        if (!LooksLikeAcmFillJunk(btr.Name)) continue;
+
+                        try
+                        {
+                            var w = (BlockTableRecord)tr.GetObject(id, OpenMode.ForWrite);
+                            w.Erase();
+                            removed++;
+                        }
+                        catch { /* block bị dictionary giữ chặt — bỏ qua, không được làm hỏng cả lượt */ }
+                    }
+                    tr.Commit();
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"[FittingBlockUtility] RemoveUnreachableAcmBlocks bỏ qua lỗi: {ex.Message}");
+            }
+            return removed;
+        }
+
+        /// <summary>Đánh dấu đệ quy các block được chèn từ <paramref name="btr"/> (kể cả lồng nhiều tầng).</summary>
+        private static void MarkReachable(Transaction tr, BlockTableRecord btr, HashSet<ObjectId> reachable, int depth)
+        {
+            const int MAX_DEPTH = 16;
+            if (depth > MAX_DEPTH) return;
+
+            foreach (ObjectId entId in btr)
+            {
+                if (!(tr.GetObject(entId, OpenMode.ForRead) is BlockReference br)) continue;
+
+                // Dynamic block: phải giữ CẢ định nghĩa động lẫn bản anonymous đang hiển thị.
+                foreach (ObjectId defId in new[] { br.BlockTableRecord, br.DynamicBlockTableRecord })
+                {
+                    if (defId.IsNull || !reachable.Add(defId)) continue;
+                    if (tr.GetObject(defId, OpenMode.ForRead) is BlockTableRecord child)
+                        MarkReachable(tr, child, reachable, depth + 1);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Tên block thuộc nhóm rác đã xác định được bằng đo đạc: fill/hatch của AutoCAD Mechanical và
+        /// block bị đổi tên khi bind xref ("$0$"/"$1$"). Chỉ những tên này mới bị xoá khi không dùng tới —
+        /// block lạ vẫn giữ nguyên cho an toàn.
+        /// </summary>
+        private static bool LooksLikeAcmFillJunk(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return false;
+            return name.IndexOf("_ACMFILLED", StringComparison.OrdinalIgnoreCase) >= 0
+                || name.IndexOf("_ACMOPEN", StringComparison.OrdinalIgnoreCase) >= 0
+                || name.Contains("$0$") || name.Contains("$1$");
+        }
+
+        /// <summary>Đếm số BlockTableRecord trong 1 database — dùng để đo hiệu quả purge.</summary>
+        private static int CountBlocks(Database targetDb)
+        {
+            try
+            {
+                using (var tr = targetDb.TransactionManager.StartTransaction())
+                {
+                    var bt = (BlockTable)tr.GetObject(targetDb.BlockTableId, OpenMode.ForRead);
+                    int n = 0;
+                    foreach (ObjectId _ in bt) n++;
+                    tr.Commit();
+                    return n;
+                }
+            }
+            catch { return -1; }
+        }
+
+        /// <summary>
+        /// Xoá các BlockTableRecord không được tham chiếu trong <paramref name="targetDb"/> (tương đương
+        /// lệnh PURGE, chỉ phần Block). Lặp nhiều vòng vì block rác có thể lồng nhau: xoá lớp ngoài xong
+        /// mới lộ ra lớp trong không còn ai tham chiếu.
+        /// Trả về tổng số block đã xoá.
+        /// </summary>
+        public static int PurgeUnreferencedBlocks(Database targetDb)
+        {
+            const int MAX_PASSES = 5;
+            int totalErased = 0;
+
+            try
+            {
+                for (int pass = 0; pass < MAX_PASSES; pass++)
+                {
+                    int erasedThisPass = 0;
+                    using (var tr = targetDb.TransactionManager.StartTransaction())
+                    {
+                        var bt = (BlockTable)tr.GetObject(targetDb.BlockTableId, OpenMode.ForRead);
+                        var candidates = new ObjectIdCollection();
+                        foreach (ObjectId id in bt)
+                        {
+                            var btr = (BlockTableRecord)tr.GetObject(id, OpenMode.ForRead);
+                            if (btr.IsLayout) continue;   // Model/Paper space — không bao giờ purge
+                            candidates.Add(id);
+                        }
+
+                        // Purge lọc BỚT khỏi collection những cái KHÔNG purge được; còn lại mới là rác thật.
+                        targetDb.Purge(candidates);
+
+                        foreach (ObjectId id in candidates)
+                        {
+                            try
+                            {
+                                var obj = tr.GetObject(id, OpenMode.ForWrite);
+                                obj.Erase();
+                                erasedThisPass++;
+                            }
+                            catch { /* 1 block không xoá được không được phép làm hỏng cả lượt nạp */ }
+                        }
+                        tr.Commit();
+                    }
+
+                    totalErased += erasedThisPass;
+                    if (erasedThisPass == 0) break;   // hết rác, không cần lặp nữa
+                }
+            }
+            catch (Exception ex)
+            {
+                // Purge chỉ là tối ưu — hỏng thì vẫn Insert bình thường, chỉ ồn command line hơn.
+                Debug.WriteLine($"[FittingBlockUtility] PurgeUnreferencedBlocks bỏ qua lỗi: {ex.Message}");
+            }
+            return totalErased;
         }
 
         /// <summary>

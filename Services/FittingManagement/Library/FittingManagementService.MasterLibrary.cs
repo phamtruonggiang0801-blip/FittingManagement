@@ -9,6 +9,7 @@ using Autodesk.AutoCAD.EditorInput;
 using Autodesk.AutoCAD.Geometry;
 using Newtonsoft.Json;
 using MCG_FittingManagement.Models.FittingManagement;
+using MCG_FittingManagement.Utilities;
 using MCG_FittingManagement.Utilities.FittingManagement;
 
 namespace MCG_FittingManagement.Services.FittingManagement
@@ -239,6 +240,11 @@ namespace MCG_FittingManagement.Services.FittingManagement
                             var icon = DwgThumbnailExtractor.GetBlockPreviewIcon(db, blockId);
                             if (icon != null) exportDb.ThumbnailBitmap = icon;
 
+                            // Dọn block không tham chiếu trước khi lưu — file .dwg nhẹ hơn và Insert
+                            // Fitting Table về sau clone ít block hơn.
+                            FittingBlockUtility.PurgeUnreferencedBlocks(exportDb);
+                            FittingBlockUtility.RemoveUnreachableAcmBlocks(exportDb);
+
                             if (File.Exists(info.FilePath)) File.Delete(info.FilePath);
                             exportDb.SaveAs(info.FilePath, DwgVersion.Current);
                         }
@@ -301,10 +307,25 @@ namespace MCG_FittingManagement.Services.FittingManagement
                         string blockName = item?.BlockName ?? "<empty>";
                         try
                         {
-                            if (string.IsNullOrEmpty(item?.BlockName) || string.IsNullOrEmpty(item?.FilePath))
+                            if (string.IsNullOrEmpty(item?.BlockName))
                             {
                                 result.NotFoundInDrawing.Add(blockName);
                                 continue;
+                            }
+
+                            // FilePath rỗng (catalog thêm bằng "Add from CAD" hàng loạt trước bản vá) →
+                            // cấp đường dẫn theo quy ước rồi GHI NGƯỢC vào item, để Push Update vừa là
+                            // công cụ cập nhật vừa là công cụ VÁ dữ liệu cũ. Trước đây những item này bị
+                            // bỏ qua thẳng nên user không có cách nào xuất được .dwg cho chúng.
+                            if (string.IsNullOrWhiteSpace(item.FilePath))
+                            {
+                                item.FilePath = GetDefaultBlockFilePath(item.BlockName);
+                                if (string.IsNullOrEmpty(item.FilePath))
+                                {
+                                    result.NotFoundInDrawing.Add(blockName);
+                                    continue;
+                                }
+                                Debug.WriteLine($"{LOG_PREFIX} Cấp FilePath theo quy ước cho '{item.BlockName}': {item.FilePath}");
                             }
 
                             if (!lookup.TryGetValue(item.BlockName, out ObjectId btrId))
@@ -324,6 +345,12 @@ namespace MCG_FittingManagement.Services.FittingManagement
                                 // B-2: copy block preview icon -> thumbnail file
                                 var icon = DwgThumbnailExtractor.GetBlockPreviewIcon(db, btrId);
                                 if (icon != null) exportDb.ThumbnailBitmap = icon;
+
+                                // Dọn block không tham chiếu trước khi lưu — xem PurgeUnreferencedBlocks.
+                                int purgedPush = FittingBlockUtility.PurgeUnreferencedBlocks(exportDb);
+                                int unreachablePush = FittingBlockUtility.RemoveUnreachableAcmBlocks(exportDb);
+                                FileLogger.Log(LOG_PREFIX,
+                                    $"PUSH '{item.BlockName}': purge {purgedPush} + gỡ {unreachablePush} block AM không dùng tới trước khi lưu .dwg.");
 
                                 if (File.Exists(item.FilePath)) File.Delete(item.FilePath);
                                 exportDb.SaveAs(item.FilePath, DwgVersion.Current);

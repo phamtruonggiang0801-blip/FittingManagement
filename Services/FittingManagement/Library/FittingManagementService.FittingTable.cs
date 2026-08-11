@@ -12,6 +12,7 @@ using Autodesk.AutoCAD.EditorInput;
 using Autodesk.AutoCAD.Geometry;
 using Newtonsoft.Json;
 using MCG_FittingManagement.Models.FittingManagement;
+using MCG_FittingManagement.Utilities;
 using MCG_FittingManagement.Utilities.FittingManagement;
 
 namespace MCG_FittingManagement.Services.FittingManagement
@@ -58,11 +59,12 @@ namespace MCG_FittingManagement.Services.FittingManagement
         /// Trước khi vẽ, hỏi user chọn (tùy chọn) Title/1 entity của bảng CŨ để UPDATE — nếu chọn
         /// đúng, xóa toàn bộ bảng cũ đó rồi vẽ bảng mới NGAY TẠI VỊ TRÍ CŨ (không hỏi lại điểm chèn),
         /// giữ nguyên ngày Created gốc, tô đỏ hàng thay đổi; nếu Enter/bỏ qua, chèn bảng MỚI như bình
-        /// thường (hỏi điểm chèn). Trả về đường dẫn file báo cáo chẩn đoán (.txt) — liệt kê kích thước
-        /// từng thành phần + kiểm tra overlap của từng view với ranh giới ô/lưới, dùng để đánh giá
-        /// chất lượng bảng vừa chèn mà không cần gửi ảnh chụp màn hình. Trả về null nếu user hủy chọn điểm chèn.
+        /// thường (hỏi điểm chèn). Trả về <see cref="FittingTableInsertResult"/>: đường dẫn file báo cáo
+        /// chẩn đoán (.txt — kích thước từng thành phần, overlap từng view với ranh giới ô/lưới, và mục
+        /// "Size audit" truy nguyên view quá khổ), kèm danh sách view quá khổ + kích thước bảng để View
+        /// hiển thị cảnh báo. Trả về null nếu user hủy chọn điểm chèn.
         /// </summary>
-        public string InsertFittingTable(IList<CatalogItem> projectItems, string tableTitle = null)
+        public FittingTableInsertResult InsertFittingTable(IList<CatalogItem> projectItems, string tableTitle = null)
         {
             var blockItems = projectItems?
                 .Where(i => i != null && i.EntityType == "Block" && !string.IsNullOrEmpty(i.BlockName) && !string.IsNullOrEmpty(i.PartNumber))
@@ -92,39 +94,78 @@ namespace MCG_FittingManagement.Services.FittingManagement
                 // minX/minY (theo hệ toạ độ CỦA BLOCK, chưa transform) cần để canh CHÍNH XÁC vị trí
                 // chèn — không giả định origin của block nằm ở góc nào của hình học.
                 var viewSizes = new Dictionary<CatalogItem, (ObjectId btrId, double minX, double minY, double width, double height)>();
-                using (var tr = db.TransactionManager.StartTransaction())
+                var missingViews = new List<string>();
+
+                // Nạp block definition từ file .dwg = db.Insert(...) → AutoCAD clone CẢ symbol table của
+                // file nguồn, kéo theo mọi block lồng. Block nào drawing đã có sẵn thì in ra
+                // "Duplicate definition of block ... ignored", mỗi file lặp lại cùng bộ đó.
+                // (Đã thử NOMUTT=1 để tắt tiếng — KHÔNG ăn thua, nhóm thông báo này không đi qua NOMUTT.
+                //  Hướng xử lý thật nằm ở ResolveOrLoadBlockDefinition: purge block rác trong side database
+                //  TRƯỚC khi Insert, để không có gì thừa để mà trùng.)
+                var swLoad = Stopwatch.StartNew();
+                int loadedFromFile = 0;
+
                 {
-                    try
+                    using (var tr = db.TransactionManager.StartTransaction())
                     {
-                        BlockTable bt = (BlockTable)tr.GetObject(db.BlockTableId, OpenMode.ForRead);
-                        foreach (var row in rows)
+                        try
                         {
-                            foreach (var item in row)
+                            BlockTable bt = (BlockTable)tr.GetObject(db.BlockTableId, OpenMode.ForRead);
+                            foreach (var row in rows)
                             {
-                                ObjectId btrId = FittingBlockUtility.ResolveOrLoadBlockDefinition(db, tr, bt, item.BlockName, item.FilePath);
-                                if (btrId.IsNull)
+                                foreach (var item in row)
                                 {
-                                    Debug.WriteLine($"{LOG_PREFIX} FittingTable skip (không load được): {item.BlockName}");
-                                    continue;
+                                    bool alreadyInDrawing = !string.IsNullOrEmpty(item.BlockName) && bt.Has(item.BlockName);
+
+                                    // Catalog cũ (Add from CAD hàng loạt) không lưu FilePath → thử tiếp theo
+                                    // QUY ƯỚC <Project Folder>\<BlockName>.dwg trước khi coi là hỏng.
+                                    string effectivePath = ResolveBlockFilePath(item);
+                                    ObjectId btrId = FittingBlockUtility.ResolveOrLoadBlockDefinition(db, tr, bt, item.BlockName, effectivePath);
+                                    if (btrId.IsNull)
+                                    {
+                                        Debug.WriteLine($"{LOG_PREFIX} FittingTable skip (không load được): {item.BlockName}");
+                                        missingViews.Add(item.BlockName);
+                                        continue;
+                                    }
+                                    if (!alreadyInDrawing) loadedFromFile++;
+
+                                    BlockTableRecord btr = (BlockTableRecord)tr.GetObject(btrId, OpenMode.ForWrite);
+                                    btr.Units = db.Insunits;
+                                    if (!TryComputeLocalExtents(tr, btr, out double minX, out double minY, out double maxX, out double maxY))
+                                        continue;
+                                    viewSizes[item] = (btrId, minX, minY, maxX - minX, maxY - minY);
                                 }
-                                BlockTableRecord btr = (BlockTableRecord)tr.GetObject(btrId, OpenMode.ForWrite);
-                                btr.Units = db.Insunits;
-                                if (!TryComputeLocalExtents(tr, btr, out double minX, out double minY, out double maxX, out double maxY))
-                                    continue;
-                                viewSizes[item] = (btrId, minX, minY, maxX - minX, maxY - minY);
                             }
+                            tr.Commit();
                         }
-                        tr.Commit();
-                    }
-                    catch (Exception ex)
-                    {
-                        Debug.WriteLine($"{LOG_PREFIX} Transaction ABORT (FittingTable Phase1): {ex.Message}");
-                        throw;
+                        catch (Exception ex)
+                        {
+                            Debug.WriteLine($"{LOG_PREFIX} Transaction ABORT (FittingTable Phase1): {ex.Message}");
+                            throw;
+                        }
                     }
                 }
 
+                swLoad.Stop();
+                FileLogger.Log(LOG_PREFIX,
+                    $"FITTING TABLE phase 1: {viewSizes.Count} view sẵn sàng, {loadedFromFile} view phải nạp từ file .dwg, " +
+                    $"{missingViews.Count} view không load được — {swLoad.ElapsedMilliseconds} ms.");
+
                 if (viewSizes.Count == 0)
-                    throw new InvalidOperationException("Không load được view nào cho Fitting Table (kiểm tra file .dwg trong Master Library).");
+                {
+                    // Báo ĐÍCH DANH block hỏng + cách sửa. Nguyên nhân phổ biến nhất: fitting được thêm
+                    // bằng "Add from CAD" hàng loạt — chỉ ghi metadata, chưa hề export .dwg, nên khi chèn
+                    // bảng ở bản vẽ KHÁC (không có sẵn block definition) thì không load được gì.
+                    string names = string.Join(", ", missingViews.Where(n => !string.IsNullOrEmpty(n)).Distinct().Take(10));
+                    throw new InvalidOperationException(
+                        "No view could be loaded for the Fitting Table.\n\n" +
+                        $"Blocks not found: {(string.IsNullOrEmpty(names) ? "(unknown)" : names)}" +
+                        (missingViews.Distinct().Count() > 10 ? $" ...(+{missingViews.Distinct().Count() - 10})" : "") +
+                        "\n\nCause: these fittings have no .dwg file in the Project Folder, and the blocks " +
+                        "are not present in the currently open drawing either.\n\n" +
+                        "Fix: open the drawing that CONTAINS those blocks → select them in the Fitting Table → " +
+                        "click \"Push Update\" to export the .dwg files into the Project Folder, then insert the table again.");
+                }
 
                 // Update-in-place (CHỈ 1 CLICK): hỏi user có muốn UPDATE 1 Fitting Table đã có sẵn
                 // không — bằng cách CLICK CHỌN Title (hoặc bất kỳ entity nào) của bảng đó (không tự
@@ -396,14 +437,14 @@ namespace MCG_FittingManagement.Services.FittingManagement
                         var removedPartNumbers = oldSnapshot != null
                             ? oldSnapshot.Keys.Except(newSnapshot.Keys, StringComparer.OrdinalIgnoreCase).ToList()
                             : new List<string>();
-                        string reportPath = BuildDiagnosticReport(
+                        var insertResult = BuildDiagnosticReport(
                             tr, insertPoint, refHeight, rowHeights, headerHeight, textHeight, headerTextHeight, cellPad,
                             colWidths, tableWidth, left, top, bottom, rows, cellBoundsByRow, createdViewsByRow,
                             tableGuid, oldTableGuid, erasedOldCount, tableTitle, createdDisplay, changedPartNumbers, removedPartNumbers);
 
                         tr.Commit();
-                        Debug.WriteLine($"{LOG_PREFIX} InsertFittingTable THÀNH CÔNG ({rows.Count} fitting(s)). Report: {reportPath}");
-                        return reportPath;
+                        Debug.WriteLine($"{LOG_PREFIX} InsertFittingTable THÀNH CÔNG ({rows.Count} fitting(s)). Report: {insertResult.ReportPath}");
+                        return insertResult;
                     }
                     catch (Exception ex)
                     {
@@ -420,10 +461,197 @@ namespace MCG_FittingManagement.Services.FittingManagement
 
         /// <summary>Tính extents CỤC BỘ (chưa transform, theo hệ toạ độ riêng của block) của toàn bộ
         /// entity hình học (bỏ qua AttributeDefinition) trong 1 BlockTableRecord.</summary>
+        /// <summary>
+        /// Soi view nào có kích thước BẤT THƯỜNG so với phần còn lại, và truy vào trong block để chỉ ra
+        /// entity nào làm extents phình.
+        /// Vì sao cần: layout đặt view ở tỉ lệ THẬT 1:1 (quyết định thiết kế), nên chiều cao hàng = chiều
+        /// cao view thật và độ rộng cột Views = tổng bề ngang view của hàng rộng nhất. Chỉ cần MỘT block
+        /// có extents khổng lồ (thường do một nét vẽ lạc nằm xa gốc trong định nghĩa block, không phải do
+        /// fitting to thật) là cả bảng phình lên hàng trăm mét và mọi hàng bình thường bị ép nhỏ tới mức
+        /// không nhìn thấy gì. Ngưỡng: cao/rộng &gt; <c>OUTLIER_FACTOR</c> lần trung vị chiều cao view.
+        /// Trả về số view bị đánh dấu bất thường.
+        /// </summary>
+        private static int AppendSizeAudit(Transaction tr, StringBuilder sb,
+                                           List<(string name, double w, double h, ObjectId refId)> viewMetrics,
+                                           double refHeight, double[] rowHeights, double tableWidth, double tableHeight,
+                                           List<string> oversizedNames)
+        {
+            // HAI mức, không dùng chung 1 ngưỡng — thực tế cho thấy 2 loại hoàn toàn khác nhau:
+            //   - "lớn nhưng hợp lý": fitting cao thật (thanh dài 2-4 m, hàng trăm entity đều đặn).
+            //     Chỉ ghi vào report, KHÔNG cảnh báo — báo lên chỉ gây nhiễu.
+            //   - "bất thường": vượt ABSURD_LIMIT — không fitting nào trong 1 detail view to cỡ đó, chắc
+            //     chắn là lỗi block (hình lạc, block lồng phình, hoặc reference bị scale). Đây mới là thứ
+            //     kéo bảng phình hàng trăm mét và cần user xử lý.
+            const double OUTLIER_FACTOR = 5.0;
+            const double ABSURD_LIMIT = 20000.0;   // mm
+            const int TOP_ENTITIES = 5;
+
+            sb.AppendLine("=== Size audit (truy nguyên bảng méo) ===");
+            if (viewMetrics.Count == 0)
+            {
+                sb.AppendLine("Không có view nào để soi.");
+                sb.AppendLine();
+                return 0;
+            }
+
+            double limit = Math.Max(refHeight, 1) * OUTLIER_FACTOR;
+            sb.AppendLine($"Median view height: {refHeight:F1} mm → ngưỡng bất thường: > {limit:F1} mm (x{OUTLIER_FACTOR})");
+            sb.AppendLine($"Kích thước bảng: {tableWidth:F0} x {tableHeight:F0} mm" +
+                          (tableWidth > 100000 || tableHeight > 100000 ? "   ⚠ BẢNG PHÌNH BẤT THƯỜNG (>100 m)" : ""));
+
+            var broken = viewMetrics.Where(v => v.h > ABSURD_LIMIT || v.w > ABSURD_LIMIT)
+                                    .OrderByDescending(v => Math.Max(v.w, v.h)).ToList();
+            var large = viewMetrics.Where(v => (v.h > limit || v.w > limit) && !broken.Contains(v))
+                                   .OrderByDescending(v => Math.Max(v.w, v.h)).ToList();
+
+            if (large.Count > 0)
+            {
+                sb.AppendLine();
+                sb.AppendLine($"— {large.Count} view lớn hơn median nhưng vẫn HỢP LÝ (< {ABSURD_LIMIT:F0} mm) — fitting cao thật, KHÔNG cảnh báo:");
+                foreach (var v in large)
+                    sb.AppendLine($"  · '{v.name}': {v.w:F0} x {v.h:F0} mm");
+            }
+
+            if (broken.Count == 0)
+            {
+                sb.AppendLine();
+                sb.AppendLine($"Không có view nào vượt {ABSURD_LIMIT:F0} mm — bảng méo (nếu có) KHÔNG do block hỏng.");
+                sb.AppendLine();
+                return 0;
+            }
+
+            sb.AppendLine();
+            sb.AppendLine($"⚠ {broken.Count}/{viewMetrics.Count} view BẤT THƯỜNG (> {ABSURD_LIMIT:F0} mm) — đây là nguyên nhân làm bảng méo:");
+            foreach (var v in broken)
+            {
+                sb.AppendLine($"  • '{v.name}': {v.w:F0} x {v.h:F0} mm  (gấp ~{Math.Max(v.w, v.h) / Math.Max(refHeight, 1):F0} lần median)");
+                oversizedNames?.Add($"{v.name}  ({v.w:F0} x {v.h:F0} mm)");
+                AppendLargestEntitiesInBlock(tr, sb, v.refId, TOP_ENTITIES);
+            }
+            sb.AppendLine();
+            sb.AppendLine("Cách đọc dòng 'Reference:' và danh sách entity:");
+            sb.AppendLine("  - scale != 1        → reference bị scale khi chèn (không phải lỗi hình học trong block).");
+            sb.AppendLine("  - định nghĩa NHỎ mà view TO → cũng là chuyện scale/dynamic block, không phải nét vẽ lạc.");
+            sb.AppendLine("  - entity lớn nhất nằm XA phần còn lại (toạ độ hàng chục nghìn mm) → nét vẽ lạc: xoá trong");
+            sb.AppendLine("    Block Editor rồi Push Update.");
+            sb.AppendLine("  - entity lớn nhất là BlockReference (xem nested=...) → lỗi nằm ở block LỒNG bên trong.");
+            sb.AppendLine();
+            return broken.Count;
+        }
+
+        /// <summary>
+        /// Liệt kê <paramref name="topN"/> entity có bbox lớn nhất bên trong định nghĩa block của 1
+        /// BlockReference — để phân biệt "block to thật" với "một nét vẽ lạc nằm xa gốc".
+        /// </summary>
+        private static void AppendLargestEntitiesInBlock(Transaction tr, StringBuilder sb, ObjectId blockRefId, int topN)
+        {
+            try
+            {
+                if (!(tr.GetObject(blockRefId, OpenMode.ForRead) is BlockReference br)) return;
+                var btr = tr.GetObject(br.BlockTableRecord, OpenMode.ForRead) as BlockTableRecord;
+                if (btr == null) return;
+
+                // Kích thước THẬT của định nghĩa block (chưa qua transform của reference) — so với kích
+                // thước view đã đặt sẽ tách bạch được 2 nguyên nhân hoàn toàn khác nhau:
+                //   - định nghĩa to sẵn  → hình học trong block có vấn đề;
+                //   - định nghĩa nhỏ mà view to → reference bị SCALE (hoặc block động trỏ định nghĩa khác).
+                string defSize = TryComputeLocalExtents(tr, btr, out double dMinX, out double dMinY, out double dMaxX, out double dMaxY, out int degenerate)
+                    ? $"{(dMaxX - dMinX):F0}x{(dMaxY - dMinY):F0} mm"
+                    : "(không tính được)";
+
+                sb.AppendLine($"      Reference: scale=({br.ScaleFactors.X:F3}, {br.ScaleFactors.Y:F3}, {br.ScaleFactors.Z:F3}) " +
+                              $"rotation={br.Rotation * 180.0 / Math.PI:F1}° dynamic={br.IsDynamicBlock} " +
+                              $"btr='{btr.Name}' | định nghĩa: {defSize}" +
+                              (degenerate > 0 ? $" (đã bỏ qua {degenerate} entity suy biến 0x0, vd POINT)" : ""));
+
+                var items = new List<(string desc, double size)>();
+                int total = 0;
+                int unreadable = 0;
+                // Bám đúng entity đang kéo từng cạnh bbox — cần vì đã gặp ca block có định nghĩa 164 m
+                // trong khi mọi entity liệt kê ra đều < 1 m: phải chỉ được đích danh entity gây lệch.
+                string srcMinX = "?", srcMaxX = "?", srcMinY = "?", srcMaxY = "?";
+                double bMinX = double.MaxValue, bMinY = double.MaxValue, bMaxX = double.MinValue, bMaxY = double.MinValue;
+
+                foreach (ObjectId id in btr)
+                {
+                    Entity ent = null;
+                    try
+                    {
+                        ent = tr.GetObject(id, OpenMode.ForRead) as Entity;
+                        if (ent == null) continue;
+                        if (ent is AttributeDefinition) continue;   // khớp với TryComputeLocalExtents
+                        total++;
+                        Extents3d e = ent.GeometricExtents;
+                        double w = e.MaxPoint.X - e.MinPoint.X;
+                        double h = e.MaxPoint.Y - e.MinPoint.Y;
+
+                        string tag = $"{ent.GetType().Name}@{ent.Handle}";
+                        if (e.MinPoint.X < bMinX) { bMinX = e.MinPoint.X; srcMinX = tag; }
+                        if (e.MaxPoint.X > bMaxX) { bMaxX = e.MaxPoint.X; srcMaxX = tag; }
+                        if (e.MinPoint.Y < bMinY) { bMinY = e.MinPoint.Y; srcMinY = tag; }
+                        if (e.MaxPoint.Y > bMaxY) { bMaxY = e.MaxPoint.Y; srcMaxY = tag; }
+
+                        // Block lồng trong block: ghi thêm tên định nghĩa + scale của chính nó — nhóm
+                        // CAS-0050455 cho thấy thủ phạm nằm ở tầng lồng chứ không phải tầng ngoài.
+                        string extra = "";
+                        if (ent is BlockReference nested)
+                        {
+                            var nestedBtr = tr.GetObject(nested.BlockTableRecord, OpenMode.ForRead) as BlockTableRecord;
+                            extra = $" nested='{nestedBtr?.Name}' nestedScale=({nested.ScaleFactors.X:F3},{nested.ScaleFactors.Y:F3})";
+                        }
+
+                        items.Add(($"{ent.GetType().Name}@{ent.Handle} layer='{ent.Layer}' size={w:F0}x{h:F0} " +
+                                   $"X[{e.MinPoint.X:F0},{e.MaxPoint.X:F0}] Y[{e.MinPoint.Y:F0},{e.MaxPoint.Y:F0}]{extra}",
+                                   Math.Max(w, h)));
+                    }
+                    catch (Exception exEnt)
+                    {
+                        // KHÔNG im lặng bỏ qua: entity không đọc được extents chính là ứng viên số 1 gây
+                        // lệch bbox mà nhìn danh sách "entity lớn nhất" sẽ không bao giờ thấy.
+                        unreadable++;
+                        items.Add(($"{ent?.GetType().Name ?? "?"}@{ent?.Handle.ToString() ?? "?"} layer='{ent?.Layer}' " +
+                                   $"⚠ KHÔNG đọc được extents: {exEnt.Message}", -1));
+                    }
+                }
+
+                // Block bất thường thường rất ít entity — in HẾT để không bỏ sót thủ phạm.
+                int show = total <= 40 ? items.Count : topN;
+                sb.AppendLine($"      ({total} entity trong block, {unreadable} entity không đọc được extents; " +
+                              $"liệt kê {Math.Min(show, items.Count)}:)");
+                foreach (var it in items.OrderByDescending(i => i.size).Take(show))
+                    sb.AppendLine($"      - {it.desc}");
+
+                if (bMinX < double.MaxValue)
+                    sb.AppendLine($"      Bbox dựng từ các entity trên: X[{bMinX:F0},{bMaxX:F0}] Y[{bMinY:F0},{bMaxY:F0}] " +
+                                  $"| cạnh do: minX={srcMinX} maxX={srcMaxX} minY={srcMinY} maxY={srcMaxY}");
+            }
+            catch (Exception ex)
+            {
+                sb.AppendLine($"      (không đọc được nội dung block: {ex.Message})");
+            }
+        }
+
+        /// <summary>
+        /// Khung bao (theo hệ toạ độ CỦA BLOCK) của phần hình học trong 1 block definition.
+        /// BỎ QUA entity có bbox suy biến thành 1 ĐIỂM (rộng = cao = 0) — điển hình là DBPoint/POINT.
+        /// Lý do: đã gặp ca thật `CAS-0048369 - fv` có 1 DBPoint nằm cách fitting 164 m
+        /// (X=-164472, Y=-109760); nó không có kích thước hiển thị, thường còn bị ẩn theo PDMODE, nhưng
+        /// vẫn kéo minX/minY nên block "đo" được 164747x110480 mm trong khi hình thật chỉ 275x733 mm →
+        /// Fitting Table phình lên hàng trăm mét. Vật thể không có bề rộng lẫn chiều cao thì không nên
+        /// định nghĩa khung bao dùng để dàn trang.
+        /// <paramref name="ignoredDegenerate"/> trả về số entity bị bỏ qua (để ghi vào report chẩn đoán).
+        /// </summary>
         private static bool TryComputeLocalExtents(Transaction tr, BlockTableRecord btr, out double minX, out double minY, out double maxX, out double maxY)
+            => TryComputeLocalExtents(tr, btr, out minX, out minY, out maxX, out maxY, out _);
+
+        private static bool TryComputeLocalExtents(Transaction tr, BlockTableRecord btr,
+                                                   out double minX, out double minY, out double maxX, out double maxY,
+                                                   out int ignoredDegenerate)
         {
             minX = double.MaxValue; minY = double.MaxValue;
             maxX = double.MinValue; maxY = double.MinValue;
+            ignoredDegenerate = 0;
+
             foreach (ObjectId id in btr)
             {
                 try
@@ -431,6 +659,15 @@ namespace MCG_FittingManagement.Services.FittingManagement
                     if (!(tr.GetObject(id, OpenMode.ForRead) is Entity ent)) continue;
                     if (ent is AttributeDefinition) continue;
                     Extents3d ext = ent.GeometricExtents;
+
+                    // Bbox suy biến thành 1 điểm → không đóng góp gì về mặt hiển thị, bỏ qua.
+                    // Line thẳng đứng/ngang KHÔNG rơi vào nhánh này (vẫn có 1 chiều khác 0).
+                    if (ext.MaxPoint.X - ext.MinPoint.X == 0 && ext.MaxPoint.Y - ext.MinPoint.Y == 0)
+                    {
+                        ignoredDegenerate++;
+                        continue;
+                    }
+
                     if (ext.MinPoint.X < minX) minX = ext.MinPoint.X;
                     if (ext.MaxPoint.X > maxX) maxX = ext.MaxPoint.X;
                     if (ext.MinPoint.Y < minY) minY = ext.MinPoint.Y;
@@ -686,7 +923,7 @@ namespace MCG_FittingManagement.Services.FittingManagement
         /// hàng vừa thay đổi/hàng bị xóa (nếu là Update). Mục đích: user gửi lại file này thay vì ảnh
         /// chụp màn hình để đánh giá chất lượng bảng.
         /// </summary>
-        private string BuildDiagnosticReport(
+        private FittingTableInsertResult BuildDiagnosticReport(
             Transaction tr, Point3d insertPoint, double refHeight, double[] rowHeights, double headerHeight,
             double textHeight, double headerTextHeight, double cellPad, double[] colWidths, double tableWidth,
             double left, double top, double bottom,
@@ -727,6 +964,11 @@ namespace MCG_FittingManagement.Services.FittingManagement
             int totalViews = 0;
             const double TOL = 0.05; // mm — sai số cho phép trước khi tính là overlap thật
 
+            // Thu kích thước THẬT từng view để soi outlier — view khổng lồ là nguyên nhân số 1 làm bảng
+            // méo: layout để view ở tỉ lệ 1:1 nên 1 block phình to sẽ kéo cả chiều cao hàng lẫn độ rộng
+            // cột Views lên hàng trăm mét, mọi hàng bình thường bị ép nhỏ tới mức không đọc được.
+            var viewMetrics = new List<(string name, double w, double h, ObjectId refId)>();
+
             for (int r = 0; r < rows.Count; r++)
             {
                 CatalogItem rep = rows[r][0];
@@ -756,15 +998,28 @@ namespace MCG_FittingManagement.Services.FittingManagement
                     string status = overlap
                         ? $"⚠ OVERLAP (L={overflowLeft} R={overflowRight} B={overflowBottom} T={overflowTop})"
                         : "OK";
-                    sb.AppendLine($"  View '{blockName}': extents X[{ext.MinPoint.X:F2}, {ext.MaxPoint.X:F2}]  Y[{ext.MinPoint.Y:F2}, {ext.MaxPoint.Y:F2}]  -> {status}");
+                    double vw = ext.MaxPoint.X - ext.MinPoint.X;
+                    double vh = ext.MaxPoint.Y - ext.MinPoint.Y;
+                    viewMetrics.Add((blockName, vw, vh, id));
+                    sb.AppendLine($"  View '{blockName}': size {vw:F1} x {vh:F1} mm | extents X[{ext.MinPoint.X:F2}, {ext.MaxPoint.X:F2}]  Y[{ext.MinPoint.Y:F2}, {ext.MaxPoint.Y:F2}]  -> {status}");
                 }
                 sb.AppendLine();
             }
+
+            var oversizedViews = new List<string>();
+            int oversizedCount = AppendSizeAudit(tr, sb, viewMetrics, refHeight, rowHeights, tableWidth, top - bottom, oversizedViews);
 
             sb.AppendLine("=== Summary ===");
             sb.AppendLine($"Total rows: {rows.Count}");
             sb.AppendLine($"Total views placed: {totalViews}");
             sb.AppendLine($"Views with overlap into grid lines: {overlapCount}");
+            sb.AppendLine($"Oversized views (block extents far above median): {oversizedCount}");
+
+            // Tóm tắt ra plugin.log để tra nhanh mà không phải mở file .txt.
+            FileLogger.Log(LOG_PREFIX,
+                $"FITTING TABLE: {rows.Count} hàng, {totalViews} view | bảng {tableWidth:F0} x {(top - bottom):F0} mm | " +
+                $"row height min={rowHeights.Min():F0} max={rowHeights.Max():F0} (median view height={refHeight:F0}) | " +
+                $"overlap={overlapCount} | OVERSIZED={oversizedCount}");
 
             string reportPath = Path.Combine(_libraryFolderPath, "FittingTableDiagnostics.txt");
             try
@@ -776,7 +1031,14 @@ namespace MCG_FittingManagement.Services.FittingManagement
             {
                 Debug.WriteLine($"{LOG_PREFIX} Không ghi được diagnostic report: {ex.Message}");
             }
-            return reportPath;
+
+            return new FittingTableInsertResult
+            {
+                ReportPath = reportPath,
+                OversizedViews = oversizedViews,
+                TableWidth = tableWidth,
+                TableHeight = top - bottom
+            };
         }
     }
 }

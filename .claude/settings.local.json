@@ -111,7 +111,12 @@
       "Bash(tasklist //FI \"IMAGENAME eq acad.exe\")",
       "Bash(perl -i -pe 's/private const string FRAME_TAG = \"\\\\x01F\";/private const string FRAME_TAG = \"\\\\\\\\u0001F\";/; s/D\\\\x{1}ng k\\\\x{fd} t\\\\x{1ef1} \\\\x{111}i\\\\x{1ec1}u khi\\\\x{1ec3}n \\\\x01 /XX/; s/\\\\x01//g;' Services/FittingManagement/BOM/FittingManagementService.BomInterface.cs)",
       "Bash(perl -i -pe 's/\"\\\\x01F\"/\"\\\\\\\\u0001F\"/' Services/FittingManagement/BOM/FittingManagementService.BomInterface.cs)",
-      "Bash(perl -i -pe 's/FRAME_TAG = \"\\\\x01F\";/FRAME_TAG = \"\\\\x5cu0001F\";/' Services/FittingManagement/BOM/FittingManagementService.BomInterface.cs)"
+      "Bash(perl -i -pe 's/FRAME_TAG = \"\\\\x01F\";/FRAME_TAG = \"\\\\x5cu0001F\";/' Services/FittingManagement/BOM/FittingManagementService.BomInterface.cs)",
+      "Bash(perl -i -pe 's/Mouse\\\\.OverrideCursorSafe\\\\\\(\\(true|false\\)\\\\\\)/WaitCursor::Set\\($1\\)/g' Views/FittingManagement/Library/ImportFromDrawingWindow.xaml.cs)",
+      "Bash(perl -i -pe 's/WaitCursor::Set/WaitCursor.Set/g' Views/FittingManagement/Library/ImportFromDrawingWindow.xaml.cs)",
+      "Bash(perl -i -CSD -pe ' *)",
+      "Bash(perl -ne 'if\\(/View .\\([^\\\\x27]+\\).: extents X\\\\[\\([-\\\\d.]+\\), \\([-\\\\d.]+\\)\\\\]\\\\s+Y\\\\[\\([-\\\\d.]+\\), \\([-\\\\d.]+\\)\\\\]/\\){ my $w=$3-$2; my $h=$5-$4; printf\\(\"%-45s W=%12.1f H=%12.1f\\\\n\",$1,$w,$h\\) if \\($w>5000 || $h>5000\\); }')",
+      "Bash(perl -i -pe 's|^using MCG_FittingManagement\\\\.Utilities\\\\.FittingManagement;|using MCG_FittingManagement.Utilities;\\\\nusing MCG_FittingManagement.Utilities.FittingManagement;|' Services/FittingManagement/Library/FittingManagementService.MasterLibrary.cs)"
     ],
     "additionalDirectories": [
       "C:\\Users\\TRANTH\\AppData\\Local\\Temp\\probe4",

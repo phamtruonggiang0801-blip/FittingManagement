@@ -46,6 +46,23 @@ namespace MCG_FittingManagement.Services.FittingManagement
         Tuple<int, int> PublishToCentralLibrary(List<Tuple<ObjectId, CatalogItem>> itemsToPublish);
 
         /// <summary>
+        /// Import from Drawing (bước 1 — chỉ ĐỌC): quét 1 file .dwg dự án cũ, tự dò bảng fitting table
+        /// vẽ trong đó và trả về các hàng đọc được để user xem trước. Không ghi gì vào catalog.
+        /// </summary>
+        List<ImportedFittingRow> ScanFittingTableFromDrawing(string dwgPath);
+
+        /// <summary>
+        /// Import from Drawing (bước 2 — GHI): ghi các hàng được chọn vào catalog của project đang active,
+        /// kèm wblock block .dwg ra project folder. Hàng trùng BlockName bị bỏ qua (giữ bản hiện có),
+        /// ProjectPosNum KHÔNG import.
+        /// <paramref name="onProgress"/>: (đã xong, tổng, tên block) → trả false để HUỶ giữa chừng
+        /// (phần đã import được giữ lại). Wblock mỗi block tốn hàng trăm ms nên danh sách lớn cần báo
+        /// tiến độ, nếu không UI đứng im và trông như treo.
+        /// </summary>
+        ImportResult ImportFittingsFromDrawing(string dwgPath, IList<ImportedFittingRow> rows,
+                                               Func<int, int, string, bool> onProgress = null);
+
+        /// <summary>
         /// Push Update — Wblock định nghĩa block hiện tại của drawing đang mở GHI ĐÈ file .dwg
         /// trong Project Folder theo từng item user chọn.
         /// Chỉ ghi đè file .dwg, không sửa metadata trong FittingCatalog.json.

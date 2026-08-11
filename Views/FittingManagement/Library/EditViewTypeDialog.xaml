@@ -22,11 +22,11 @@
 
         <CheckBox x:Name="ChkIsPlanView" Grid.Row="2" Content="Is Plan View (this specific view)"
                   Foreground="#FF333333"
-                  ToolTip="Đánh dấu view này là Plan/Top view của fitting — dùng làm view đại diện khi fitting có nhiều mặt cắt trong cùng 1 khung A1."/>
+                  ToolTip="Mark this view as the Plan/Top view of the fitting — used as the representative view when a fitting has several views inside the same A1 frame."/>
 
         <CheckBox x:Name="ChkCountPlanViewOnly" Grid.Row="4" Content="Count BOM Qty from Plan View only"
                   Foreground="#FF333333"
-                  ToolTip="Fitting này chỉ đếm Qty theo view Plan (bỏ qua các view khác) khi xuất hiện nhiều mặt cắt trong cùng 1 khung A1 — nên chọn cho TẤT CẢ view của fitting (không chỉ view Plan)."/>
+                  ToolTip="Count this fitting's Qty from the Plan view only (ignore other views) when several views appear inside the same A1 frame — tick it for ALL views of the fitting, not just the Plan view."/>
 
         <StackPanel Grid.Row="6" Orientation="Horizontal" HorizontalAlignment="Right">
             <Button Content="Cancel" Width="80" Height="28" Margin="0,0,8,0"

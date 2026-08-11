@@ -106,7 +106,7 @@ namespace MCG_FittingManagement.Views.FittingManagement
                 System.IO.File.WriteAllText(sfd.FileName, json);
 
                 var ans = MessageBox.Show(
-                    $"Đã xuất scan bảng ra:\n{sfd.FileName}\n\nMở thư mục chứa file?",
+                    $"Table scan exported to:\n{sfd.FileName}\n\nOpen the containing folder?",
                     "Scan Table", MessageBoxButton.YesNo, MessageBoxImage.Information);
                 if (ans == MessageBoxResult.Yes)
                     Process.Start("explorer.exe", $"/select,\"{sfd.FileName}\"");
@@ -254,7 +254,7 @@ namespace MCG_FittingManagement.Views.FittingManagement
             }
             catch (Exception ex)
             {
-                MessageBox.Show($"Không thể mở thư mục log: {ex.Message}",
+                MessageBox.Show($"Cannot open the log folder: {ex.Message}",
                     "Error", MessageBoxButton.OK, MessageBoxImage.Error);
             }
         }

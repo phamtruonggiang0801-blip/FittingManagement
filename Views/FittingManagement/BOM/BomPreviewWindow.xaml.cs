@@ -141,7 +141,7 @@ namespace MCG_FittingManagement.Views.FittingManagement
             if (!ctx.HasActiveProject)
             {
                 MessageBox.Show(
-                    "Chưa có Active Project.\n\nMở tab \"Fitting Table\" → Load Folder trước khi scan BOM.",
+                    "No active project.\n\nOpen the \"Fitting Table\" tab → Load Folder before scanning the BOM.",
                     "No Active Project", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }

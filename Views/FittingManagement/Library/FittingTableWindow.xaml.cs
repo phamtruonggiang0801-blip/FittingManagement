@@ -596,6 +596,31 @@ namespace MCG_FittingManagement.Views.FittingManagement
             Autodesk.AutoCAD.ApplicationServices.Application.Idle += OnAutoCadIdle;
         }
 
+        /// <summary>
+        /// Import from Drawing — tái sử dụng fitting từ bản vẽ dự án cũ: mở cửa sổ chọn file .dwg,
+        /// quét bảng fitting table trong đó rồi chọn fitting để thêm vào project đang active.
+        /// </summary>
+        private void BtnImportFromDrawing_Click(object sender, RoutedEventArgs e)
+        {
+            Debug.WriteLine($"{LOG_PREFIX} Mở Import from Drawing...");
+            if (!_projectContext.HasActiveProject)
+            {
+                MessageBox.Show("No Project Folder is open.\n\nClick \"Load Folder\" before importing.",
+                    "Notice", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            var win = new ImportFromDrawingWindow(_masterService) { Owner = this };
+            win.ShowDialog();
+
+            // Chỉ nạp lại grid khi thật sự có item mới — tránh reload thừa toàn bộ catalog.
+            if (win.ImportedSomething)
+            {
+                Debug.WriteLine($"{LOG_PREFIX} Import from Drawing xong — nạp lại catalog.");
+                LoadCatalog();
+            }
+        }
+
         private void OnAutoCadIdle(object sender, EventArgs e)
         {
             Autodesk.AutoCAD.ApplicationServices.Application.Idle -= OnAutoCadIdle;
@@ -626,12 +651,44 @@ namespace MCG_FittingManagement.Views.FittingManagement
                         MessageBox.Show("Load a folder first.", "Notice", MessageBoxButton.OK, MessageBoxImage.Information);
                         return;
                     }
+                    // Export .dwg cho TỪNG block trước khi ghi catalog — nhánh này trước đây chỉ
+                    // MergeIntoMaster nên item không có FilePath lẫn file .dwg; sang bản vẽ khác là
+                    // "Insert Fitting Table" / "Insert to CAD" không load được view nào.
+                    foreach (var it in items)
+                    {
+                        if (it.EntityType != "Block" || string.IsNullOrEmpty(it.BlockName)) continue;
+
+                        // Nhúng đủ bộ attribute chuẩn TRƯỚC khi export, để file .dwg mang theo attribute
+                        // (đồng nhất với nhánh Add đơn lẻ ở VirtualItemWindow).
+                        try { _masterService.EmbedBimAttributesInDrawing(it); }
+                        catch (Exception ex) { Debug.WriteLine($"{LOG_PREFIX} Lỗi embed attribute '{it.BlockName}': {ex.Message}"); }
+
+                        it.FilePath = Path.Combine(_masterService.MasterLibraryFolder, it.BlockName + ".dwg");
+                    }
+
+                    var exportable = items.Where(i => i.EntityType == "Block" && !string.IsNullOrEmpty(i.BlockName)).ToList();
+                    var pushResult = exportable.Count > 0
+                        ? _masterService.PushBlocksFromCurrentDrawing(exportable)
+                        : null;
+
+                    // Block nào export hụt thì bỏ FilePath — thà rỗng còn hơn trỏ vào file không tồn tại.
+                    int exportFailed = 0;
+                    foreach (var it in exportable)
+                    {
+                        if (!string.IsNullOrEmpty(it.FilePath) && File.Exists(it.FilePath)) continue;
+                        it.FilePath = "";
+                        exportFailed++;
+                    }
+
                     _masterService.MergeIntoMaster(items);
                     foreach (var it in items) _recentTracker?.Track(it.BlockName);
                     LoadCatalog();
-                    MessageBox.Show(
-                        $"Added {items.Count} fitting(s).\nUse right-click → Edit Properties to fill in Title / Description, etc.",
-                        "Add from CAD", MessageBoxButton.OK, MessageBoxImage.Information);
+
+                    string note = $"Added {items.Count} fitting(s).";
+                    if (exportable.Count > 0) note += $"\nExported {exportable.Count - exportFailed}/{exportable.Count} block(s) to the Project Folder.";
+                    if (exportFailed > 0) note += $"\n⚠ {exportFailed} block(s) could not be exported to .dwg — reselect them and click \"Push Update\".";
+                    note += "\n\nUse right-click → Edit Properties to fill in Title / Description, etc.";
+                    MessageBox.Show(note, "Add from CAD", MessageBoxButton.OK, MessageBoxImage.Information);
                 }
             }
             catch (Exception ex)
@@ -933,8 +990,10 @@ namespace MCG_FittingManagement.Views.FittingManagement
             Autodesk.AutoCAD.Internal.Utils.SetFocusToDwgView();
             try
             {
-                // Bỏ thông báo pop-up sau khi chèn (theo yêu cầu) — report chẩn đoán vẫn được service
-                // ghi ra file nếu cần tra cứu; ở đây chỉ chèn bảng, không hiển thị dialog.
+                // Chèn xong KHÔNG hiện dialog nào (theo yêu cầu user) — kể cả khi phát hiện view quá khổ:
+                // nguyên nhân đã truy xong và tool đã tự xử lý (bỏ entity suy biến khi tính extents), nên
+                // cảnh báo chỉ còn gây phiền. Dữ liệu chẩn đoán vẫn được ghi đầy đủ vào
+                // <Project Folder>\FittingTableDiagnostics.txt và plugin.log để tra khi cần.
                 _fittingService.InsertFittingTable(projectItems, tableTitle);
             }
             catch (Exception ex) { MessageBox.Show(ex.Message, "Error", MessageBoxButton.OK, MessageBoxImage.Error); }
@@ -1071,8 +1130,10 @@ namespace MCG_FittingManagement.Views.FittingManagement
                 return;
             }
 
-            // Chỉ áp dụng cho item type Block (Accessory/Virtual không có .dwg để ghi đè)
-            var blockItems = selected.Where(i => i.EntityType == "Block" && !string.IsNullOrEmpty(i.BlockName) && !string.IsNullOrEmpty(i.FilePath)).ToList();
+            // Chỉ áp dụng cho item type Block (Accessory/Virtual không có .dwg để ghi đè).
+            // KHÔNG lọc theo FilePath: item thêm bằng "Add from CAD" hàng loạt có FilePath rỗng, mà đó
+            // chính là những item CẦN Push nhất — service sẽ tự cấp đường dẫn theo quy ước.
+            var blockItems = selected.Where(i => i.EntityType == "Block" && !string.IsNullOrEmpty(i.BlockName)).ToList();
             if (blockItems.Count == 0)
             {
                 MessageBox.Show("No Block-type items selected (Push Update only applies to Block entries).",
@@ -1090,6 +1151,12 @@ namespace MCG_FittingManagement.Views.FittingManagement
             try
             {
                 var result = _masterService.PushBlocksFromCurrentDrawing(blockItems);
+
+                // Item nào vừa được service cấp FilePath theo quy ước thì phải GHI LẠI vào catalog —
+                // nếu không, file .dwg có tồn tại nhưng catalog vẫn rỗng FilePath và lần sau vẫn hỏng.
+                var newlyPathed = blockItems.Where(i => !string.IsNullOrEmpty(i.FilePath) && File.Exists(i.FilePath)).ToList();
+                if (newlyPathed.Count > 0) _masterService.MergeIntoMaster(newlyPathed);
+
                 // Invalidate preview cache cho tất cả item user vừa Push (file .dwg vừa thay đổi)
                 foreach (var it in blockItems) _previewService.InvalidatePreview(it);
                 // Đẩy các block update thành công vào danh sách Recently
