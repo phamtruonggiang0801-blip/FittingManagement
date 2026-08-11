@@ -53,7 +53,7 @@
 
             <TextBox x:Name="TxtVaultSearch" Grid.Column="0" Height="30" VerticalContentAlignment="Center" Padding="6,0"
                      Background="White" BorderBrush="#FFCCCCCC" KeyDown="TxtVaultSearch_KeyDown"
-                     ToolTip="Type part of a file name, e.g. '0057372'. Wildcards supported: '*60531', 'CAS-006*', 'CAS-00?0531'."/>
+                     ToolTip="Type the CAS code or its full number — e.g. 'CAS-0057372', '0057372' or '57372' (leading zeros optional).&#10;&#10;Vault matches from the START of the name, so a trailing fragment like '*372' finds nothing.&#10;Wildcards work only after a leading part: 'CAS-005*', 'CAS-00?7372'."/>
             <Button x:Name="BtnVaultSearch" Grid.Column="1" Content="Search Vault" Width="120" Height="30" Margin="8,0,0,0" Click="BtnVaultSearch_Click" Style="{StaticResource PrimaryButtonStyle}"/>
             <Button x:Name="BtnBrowseLocal" Grid.Column="2" Content="Add Local .idw..." Width="140" Height="30" Margin="8,0,0,0" Click="BtnBrowseLocal_Click" Background="#FFE0E0E0"/>
             <Button x:Name="BtnClear" Grid.Column="3" Content="Clear" Width="70" Height="30" Margin="8,0,0,0" Click="BtnClear_Click" Background="#FFE0E0E0"/>

@@ -44,9 +44,6 @@ namespace MCG_FittingManagement.Views.FittingManagement
         };
         private Dictionary<string, bool> _columnVisibilityOverrides;
 
-        // Kéo-thả sắp xếp lại Sub Folder (Level 2 — 1 PartNumber) để đổi thứ tự hiển thị (CategorySortOrder).
-        private Point? _dragStartPoint;
-
         // Multi-select Sub Folder (Ctrl/Shift-click) — TreeView chỉ hỗ trợ single-select gốc nên tự
         // quản lý tập chọn riêng (không dùng TreeCategories.SelectedItem cho trường hợp nhiều node).
         private readonly List<CategoryNode> _selectedCategoryNodes = new List<CategoryNode>();
@@ -248,16 +245,15 @@ namespace MCG_FittingManagement.Views.FittingManagement
         }
 
         // =========================================================
-        // Multi-select Sub Folder (Ctrl/Shift-click) + kéo-thả sắp xếp lại (Level 2 — mỗi Sub Folder =
-        // ĐÚNG 1 PartNumber) → đổi CategorySortOrder (thứ tự HIỂN THỊ, KHÔNG PHẢI ProjectPosNum thật —
-        // xem CatalogItem.CategorySortOrder). Chỉ cho kéo-thả/range-select trong CÙNG 1 BomType
-        // category (không cho chéo Equipment/Hull).
+        // Multi-select Sub Folder (Ctrl/Shift-click). Đổi thứ tự hiển thị dùng NÚT ▲/▼ (xem
+        // BtnMoveCategoryUp/Down_Click) — KHÔNG còn kéo-thả: bấm nút chính xác hơn và không đòi giữ
+        // chuột kéo trong cây hẹp. Range-select vẫn chỉ trong CÙNG 1 BomType category.
         // =========================================================
         private void TreeViewItem_PreviewMouseLeftButtonDown(object sender, System.Windows.Input.MouseButtonEventArgs e)
         {
             var actualItem = FindAncestorTreeViewItem(e.OriginalSource as DependencyObject);
             if (!(sender is TreeViewItem item) || actualItem != item) return;
-            if (!(item.DataContext is CategoryNode node)) { _dragStartPoint = null; return; }
+            if (!(item.DataContext is CategoryNode node)) return;
 
             bool ctrl = System.Windows.Input.Keyboard.Modifiers.HasFlag(System.Windows.Input.ModifierKeys.Control);
             bool shift = System.Windows.Input.Keyboard.Modifiers.HasFlag(System.Windows.Input.ModifierKeys.Shift);
@@ -266,16 +262,12 @@ namespace MCG_FittingManagement.Views.FittingManagement
             {
                 ToggleOrRangeSelectCategoryNode(node, shift);
                 ApplyFilters();
-                e.Handled = true; // chặn native single-select (mất multi-select) + không khởi động kéo-thả
-                _dragStartPoint = null;
-                return;
+                e.Handled = true; // chặn native single-select (mất multi-select)
             }
 
-            // Plain click (không giữ Ctrl/Shift): để native TreeView tự đổi selection như bình thường —
-            // TreeCategories_SelectedItemChanged (đã có sẵn) sẽ đồng bộ lại _selectedCategoryNodes, tránh
-            // xung đột timing giữa Preview/tunnel (chạy TRƯỚC khi native selection cập nhật) và bubble.
-            // Chỉ ghi lại điểm bắt đầu kéo (nếu Level 2) để hỗ trợ kéo-thả reorder.
-            _dragStartPoint = node.Level == 2 ? (Point?)e.GetPosition(null) : null;
+            // Plain click: để native TreeView tự đổi selection — TreeCategories_SelectedItemChanged sẽ
+            // đồng bộ lại _selectedCategoryNodes, tránh xung đột timing giữa Preview/tunnel (chạy TRƯỚC
+            // khi native selection cập nhật) và bubble.
         }
 
         private void ToggleOrRangeSelectCategoryNode(CategoryNode node, bool rangeSelect)
@@ -325,45 +317,99 @@ namespace MCG_FittingManagement.Views.FittingManagement
             _selectedCategoryNodes.Clear();
         }
 
-        private void TreeViewItem_PreviewMouseMove(object sender, System.Windows.Input.MouseEventArgs e)
+        // =========================================================
+        // Đổi thứ tự Sub Folder bằng NÚT ▲/▼ (thay cho kéo-thả)
+        // =========================================================
+        private void BtnMoveCategoryUp_Click(object sender, RoutedEventArgs e) => MoveSelectedCategory(-1);
+
+        private void BtnMoveCategoryDown_Click(object sender, RoutedEventArgs e) => MoveSelectedCategory(+1);
+
+        /// <summary>
+        /// Dời Sub Folder đang chọn lên/xuống 1 bậc TRONG CÙNG category cha (không cho chéo
+        /// Equipment/Hull), rồi đánh số lại <see cref="CatalogItem.CategorySortOrder"/>.
+        /// Sau khi ghi, <see cref="RenumberCategorySortOrder"/> gọi LoadCatalog() dựng lại cây từ dữ liệu
+        /// mới — nên phải CHỌN LẠI đúng node vừa dời, nếu không user mất vị trí và không bấm tiếp được.
+        /// </summary>
+        private void MoveSelectedCategory(int delta)
         {
-            if (_dragStartPoint == null || e.LeftButton != System.Windows.Input.MouseButtonState.Pressed) return;
-            if (!(sender is TreeViewItem item)) return;
+            if (!(TreeCategories.SelectedItem is CategoryNode node) || node.Level != 2 || node.Parent == null) return;
 
-            Point pos = e.GetPosition(null);
-            if (Math.Abs(pos.X - _dragStartPoint.Value.X) < SystemParameters.MinimumHorizontalDragDistance &&
-                Math.Abs(pos.Y - _dragStartPoint.Value.Y) < SystemParameters.MinimumVerticalDragDistance)
-                return;
+            var siblings = node.Parent.Children;
+            int index = siblings.IndexOf(node);
+            int target = index + delta;
+            if (index < 0 || target < 0 || target >= siblings.Count) return;   // đã ở đầu/cuối
 
-            if (!(item.DataContext is CategoryNode node) || node.Level != 2) return;
+            siblings.RemoveAt(index);
+            siblings.Insert(target, node);
 
-            _dragStartPoint = null;
-            DragDrop.DoDragDrop(item, node, DragDropEffects.Move);
+            // Nhớ đường đi TRƯỚC khi reload — sau LoadCatalog() các CategoryNode là đối tượng MỚI,
+            // tham chiếu cũ không còn dùng để chọn lại được.
+            string parentName = node.Parent.CategoryName;
+            string nodeName = node.CategoryName;
+
+            RenumberCategorySortOrder(node.Parent);
+            ReselectCategoryNode(parentName, nodeName);
         }
 
-        private void TreeViewItem_Drop(object sender, DragEventArgs e)
+        /// <summary>Chọn lại node theo TÊN sau khi cây được dựng lại; cập nhật luôn trạng thái nút ▲/▼.</summary>
+        private void ReselectCategoryNode(string parentName, string nodeName)
         {
-            var actualItem = FindAncestorTreeViewItem(e.OriginalSource as DependencyObject);
-            if (!(sender is TreeViewItem item) || actualItem != item) return;
-            e.Handled = true;
+            foreach (var root in TreeCategories.Items.OfType<CategoryNode>())
+            {
+                var parent = FindNodeByName(root, parentName);
+                var target = parent == null ? null : parent.Children.FirstOrDefault(c => c.CategoryName == nodeName);
+                if (target == null) continue;
 
-            if (!e.Data.GetDataPresent(typeof(CategoryNode))) return;
-            if (!(e.Data.GetData(typeof(CategoryNode)) is CategoryNode dragged)) return;
-            if (!(item.DataContext is CategoryNode target)) return;
+                var container = FindTreeViewItemForNode(TreeCategories, target);
+                if (container != null)
+                {
+                    container.IsSelected = true;
+                    container.BringIntoView();
+                }
+                break;
+            }
+            UpdateMoveButtonsState();
+        }
 
-            if (dragged.Level != 2 || target.Level != 2) return;
-            if (dragged.Parent == null || dragged.Parent != target.Parent) return; // chỉ reorder trong CÙNG BomType category
-            if (ReferenceEquals(dragged, target)) return;
+        private static CategoryNode FindNodeByName(CategoryNode node, string name)
+        {
+            if (node == null) return null;
+            if (node.CategoryName == name) return node;
+            foreach (var child in node.Children)
+            {
+                var found = FindNodeByName(child, name);
+                if (found != null) return found;
+            }
+            return null;
+        }
 
-            var siblings = dragged.Parent.Children;
-            int oldIndex = siblings.IndexOf(dragged);
-            int newIndex = siblings.IndexOf(target);
-            if (oldIndex < 0 || newIndex < 0) return;
+        /// <summary>Tìm TreeViewItem ứng với 1 CategoryNode (duyệt đệ quy qua ItemContainerGenerator).</summary>
+        private static TreeViewItem FindTreeViewItemForNode(ItemsControl parent, CategoryNode node)
+        {
+            if (parent == null) return null;
+            foreach (object item in parent.Items)
+            {
+                var container = parent.ItemContainerGenerator.ContainerFromItem(item) as TreeViewItem;
+                if (container == null) continue;
+                if (ReferenceEquals(item, node)) return container;
 
-            siblings.RemoveAt(oldIndex);
-            siblings.Insert(newIndex, dragged);
+                container.UpdateLayout();   // cần thiết để container con được sinh ra trước khi duyệt tiếp
+                var found = FindTreeViewItemForNode(container, node);
+                if (found != null) return found;
+            }
+            return null;
+        }
 
-            RenumberCategorySortOrder(dragged.Parent);
+        /// <summary>Bật/tắt nút ▲/▼ theo node đang chọn — chỉ Sub Folder (Level 2) mới đổi được thứ tự,
+        /// và node ở đầu/cuối thì không dời tiếp được theo hướng đó.</summary>
+        private void UpdateMoveButtonsState()
+        {
+            var node = TreeCategories.SelectedItem as CategoryNode;
+            bool movable = node != null && node.Level == 2 && node.Parent != null;
+
+            int index = movable ? node.Parent.Children.IndexOf(node) : -1;
+            BtnMoveCategoryUp.IsEnabled = movable && index > 0;
+            BtnMoveCategoryDown.IsEnabled = movable && index >= 0 && index < node.Parent.Children.Count - 1;
         }
 
         /// <summary>Gán <see cref="CatalogItem.CategorySortOrder"/> tuần tự (1, 2, 3...) cho MỌI item
@@ -438,6 +484,7 @@ namespace MCG_FittingManagement.Views.FittingManagement
             {
                 ClearCategorySelection();
             }
+            UpdateMoveButtonsState();   // nút ▲/▼ chỉ sáng khi node đang chọn thật sự dời được
             ApplyFilters();
         }
 

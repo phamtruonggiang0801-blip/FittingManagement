@@ -104,10 +104,27 @@
                     </Grid.RowDefinitions>
 
                     <Border Grid.Row="0" BorderBrush="#FFDEDEDE" BorderThickness="0,0,0,1" Background="#FFE8E8E8">
-                        <TextBlock Text="Categories (Group by Name)" FontWeight="SemiBold" Padding="8,6" Foreground="#FF333333"/>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="Categories (Group by Name)" FontWeight="SemiBold" Padding="8,6"
+                                       Foreground="#FF333333" VerticalAlignment="Center"/>
+                            <!-- Đổi thứ tự bằng NÚT thay cho kéo-thả: bấm nhiều lần chính xác hơn, và
+                                 không đòi giữ chuột kéo trong cây hẹp. -->
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="0,0,6,0" VerticalAlignment="Center">
+                                <Button x:Name="BtnMoveCategoryUp" Content="▲" Width="26" Height="22" Margin="0,0,3,0"
+                                        Click="BtnMoveCategoryUp_Click" IsEnabled="False" FontSize="11"
+                                        ToolTip="Move the selected sub-folder up (changes display order only, not Pos Num)"/>
+                                <Button x:Name="BtnMoveCategoryDown" Content="▼" Width="26" Height="22"
+                                        Click="BtnMoveCategoryDown_Click" IsEnabled="False" FontSize="11"
+                                        ToolTip="Move the selected sub-folder down (changes display order only, not Pos Num)"/>
+                            </StackPanel>
+                        </Grid>
                     </Border>
 
-                    <TreeView Grid.Row="1" x:Name="TreeCategories" SelectedItemChanged="TreeCategories_SelectedItemChanged" BorderThickness="0" Padding="5" AllowDrop="True">
+                    <TreeView Grid.Row="1" x:Name="TreeCategories" SelectedItemChanged="TreeCategories_SelectedItemChanged" BorderThickness="0" Padding="5">
                         <TreeView.ItemTemplate>
                             <HierarchicalDataTemplate ItemsSource="{Binding Children}">
                                 <Border x:Name="RowBorder" Padding="2,1" CornerRadius="2">
@@ -129,9 +146,6 @@
                                 <Setter Property="IsExpanded" Value="True"/>
                                 <EventSetter Event="PreviewMouseRightButtonDown" Handler="TreeViewItem_PreviewMouseRightButtonDown"/>
                                 <EventSetter Event="PreviewMouseLeftButtonDown" Handler="TreeViewItem_PreviewMouseLeftButtonDown"/>
-                                <EventSetter Event="PreviewMouseMove" Handler="TreeViewItem_PreviewMouseMove"/>
-                                <EventSetter Event="Drop" Handler="TreeViewItem_Drop"/>
-                                <Setter Property="AllowDrop" Value="True"/>
                             </Style>
                         </TreeView.ItemContainerStyle>
                     </TreeView>

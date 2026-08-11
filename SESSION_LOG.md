@@ -4,6 +4,182 @@
 
 ---
 
+## Session 2026-08-11AK — Cây Category: thay kéo-thả bằng nút ▲/▼ (giống Vault)
+
+### Đã làm
+- **XAML**: thêm 2 nút ▲/▼ vào header cột trái (cạnh chữ "Categories"), mặc định `IsEnabled=False`.
+  Gỡ `AllowDrop` trên TreeView + `ItemContainerStyle`, gỡ 2 EventSetter `PreviewMouseMove` / `Drop`.
+- **`MoveSelectedCategory(delta)`** (mới): dời Sub Folder đang chọn lên/xuống 1 bậc TRONG CÙNG category
+  cha (không cho chéo Equipment/Hull), rồi `RenumberCategorySortOrder` như cũ.
+- **`ReselectCategoryNode` + `FindNodeByName` + `FindTreeViewItemForNode`** (mới): `RenumberCategorySortOrder`
+  gọi `LoadCatalog()` dựng lại cây → mọi `CategoryNode` là đối tượng MỚI, tham chiếu cũ vô dụng. Phải nhớ
+  TÊN (parent + node) TRƯỚC khi reload rồi chọn lại theo tên — không thì mỗi lần bấm là mất vị trí, không
+  bấm tiếp được. `FindTreeViewItemForNode` gọi `UpdateLayout()` để container con kịp sinh ra trước khi duyệt.
+- **`UpdateMoveButtonsState`** (mới): nút chỉ sáng khi node đang chọn là Level 2 VÀ còn dời được theo
+  hướng đó (node đầu không bấm ▲, node cuối không bấm ▼). Gọi trong `TreeCategories_SelectedItemChanged`.
+- Gỡ `_dragStartPoint`, `TreeViewItem_PreviewMouseMove`, `TreeViewItem_Drop`. Đã grep xác nhận KHÔNG còn
+  tham chiếu kéo-thả nào sót lại.
+- **GIỮ NGUYÊN** multi-select Ctrl/Shift-click trong `TreeViewItem_PreviewMouseLeftButtonDown` — chỉ bỏ
+  phần ghi điểm bắt đầu kéo.
+- `dotnet build -c Release` — 0 Error, 0 Warning.
+
+### Chưa kiểm chứng
+Chưa chạy trong AutoCAD. Điểm cần soi khi test: sau khi bấm ▲/▼ thì node vừa dời có còn được CHỌN không
+(nếu mất chọn thì `FindTreeViewItemForNode` chưa tìm ra container — có thể do node cha đang đóng).
+
+---
+
+## Session 2026-08-11AJ — Chốt: bỏ tìm theo đuôi + sửa lỗi CẮT ÂM THẦM ở 100 kết quả
+
+### Số liệu đo được (quyết định dựa trên đây, không phải phán đoán)
+```
+biến thể '138'         → server trả 100 file, không cái nào khớp
+biến thể '0000138'     → server trả 6 file,   không khớp   (0000138 là mã CAS CÓ THẬT nhưng KHÁC)
+biến thể 'CAS-0000138' → server trả 2 file,   không khớp
+[ĐO] Quét rộng 'CAS-': 2000 file / 20 trang trong 6335 ms → 0 khớp.  ⚠ BỊ CẮT ở trần
+```
+→ ~317 ms/trang, 100 file/trang. Vault 10.000 file CAS ≈ 32 giây; 50.000 ≈ 2,7 phút. **Không khả thi**
+cho ô search tương tác.
+
+### Phát hiện phụ, nghiêm trọng hơn: search bị cắt âm thầm ở 100
+Query `'138'` trả về ĐÚNG 100 file = tròn 1 trang. `SearchFiles` chưa bao giờ lặp `bookmark`, nên **mọi
+tìm kiếm khớp >100 file đều mất kết quả mà không báo gì**, và tham số `maxResults` (mặc định 200) thành
+vô nghĩa. Lỗi có từ trước, không phải do thay đổi hôm nay.
+
+### Quyết định của user
+1. **Bỏ hỗ trợ tìm theo đuôi**, ghi rõ giới hạn cho user.
+2. **Lặp phân trang tới maxResults**.
+
+### Đã làm
+- **Phân trang** trong vòng lặp biến thể: lặp `bookmark` cho tới khi đủ `maxResults` hoặc hết trang.
+  Có TRẦN: 10 trang HOẶC 4000 ms mỗi biến thể — không thì 1 từ khoá chung chung sẽ quét cả Vault (đúng
+  cái bẫy vừa đo được). Chạm trần → log `DỪNG SỚM ở N file / M trang` kèm gợi ý gõ cụ thể hơn.
+  KHÔNG im lặng cắt bớt.
+- **Gỡ `ProbeBroadScanCost`** — đã xong nhiệm vụ đo, giữ lại chỉ thành code chết.
+- Log khi không tìm thấy nay nói luôn nguyên nhân: "Vault chỉ tìm theo ĐẦU tên...".
+- **UI (`IdwSourceWindow`)**:
+  - Tooltip ô search viết lại: gõ mã CAS hoặc trọn phần số (bỏ số 0 đầu được); nói rõ Vault khớp từ ĐẦU
+    tên nên `*372` không ra; wildcard chỉ dùng được sau phần đầu (`CAS-005*`).
+  - Status khi 0 kết quả: nhắc đúng nguyên nhân phổ biến nhất thay vì câu chung chung "No matching .idw".
+- `dotnet build -c Release` — 0 Error, 0 Warning.
+
+---
+
+## Session 2026-08-11AI — Vòng lặp biến thể dừng SAI chỗ nên phép đo không bao giờ chạy
+
+### Log lộ ra điều không lường trước
+```
+'*62138' → biến thể '62138' không ra, dùng '0062138' → 4 file → 1 kết quả  ✓
+'*138'   → "0 kết quả (.idw) SAU LỌC"      ← KHÔNG phải "đã thử mọi biến thể"
+'*2138'  → "0 kết quả (.idw) SAU LỌC"
+```
+Dòng *"sau lọc"* chỉ in khi server ĐÃ trả file rồi client lọc hết. Nghĩa là query `'138'` **CÓ** trả kết
+quả — các file tên bắt đầu bằng "138", không liên quan `CAS-0062138`.
+
+### Lỗi thiết kế (của session AG)
+Vòng lặp biến thể dừng khi **server trả về gì đó**, đáng lẽ phải dừng khi **có file KHỚP SAU KHI LỌC**.
+Hệ quả kép: (1) không bao giờ thử tới biến thể `0000138`; (2) không rơi vào nhánh `files.Length == 0` nên
+`ProbeBroadScanCost` (session AH) **chưa từng chạy** — đó là lý do log không có dòng `[ĐO]` nào.
+
+### Đã sửa — `SearchFiles`
+- Chuyển bước lọc (ext + wildcard regex) **VÀO TRONG** vòng lặp biến thể; điều kiện dừng đổi thành
+  `matched.Count > 0`.
+- `matched` + `_lastSearchByMasterId` được **Clear() ở đầu mỗi biến thể** — không thì kết quả biến thể
+  trước lẫn vào biến thể sau.
+- Log phân biệt 2 ca trượt khác hẳn nhau:
+  - `server không trả file nào, thử tiếp...`
+  - `server trả N file nhưng KHÔNG cái nào khớp mẫu, thử tiếp...`
+- Gỡ khối `if (matched.Count >= maxResults) break;` mồ côi còn sót sau khi chuyển bước lọc.
+- `dotnet build -c Release` — 0 Error, 0 Warning.
+
+### Kỳ vọng lần chạy tới
+`*138` sẽ thử hết 3 biến thể → đều 0 khớp → **mới** chạy `ProbeBroadScanCost` → có dòng `[ĐO] Quét rộng
+'CAS-': ... file / ... trang trong ... ms → ... khớp mẫu` để quyết định bước tiếp theo.
+
+---
+
+## Session 2026-08-11AH — Search chạy ở đâu + vì sao "*138" không thể ra kết quả
+
+### Trả lời câu hỏi của user
+- Search chạy **TRÊN VAULT (server)** qua `docSvc.FindFilesBySearchConditions`; regex wildcard chỉ **lọc
+  lại** những gì server đã trả. Server trả rỗng → regex không có gì để lọc.
+- Hàm chỉ lấy **MỘT trang**: biến `bookmark` có khai báo và truyền `ref` nhưng KHÔNG hề lặp lấy trang sau.
+
+### Vì sao bản vá session AG không cứu được "*138"
+Bản vá đoán mã đầy đủ bằng cách đệm '0', dựa trên giả định "user gõ trọn phần số, chỉ thiếu số 0 đầu":
+| Gõ | Đệm thành | Đúng? |
+|---|---|---|
+| `062138` | `0062138` | ✓ đúng mã |
+| `62138` | `0062138` | ✓ đúng mã |
+| `138` | `0000138` | ✗ **mã KHÁC hẳn** |
+
+`*138` là tìm theo ĐUÔI, mà server chỉ làm "bắt đầu bằng" → **giới hạn bản chất**, không phải lỗi vá sót.
+Không query "bắt đầu bằng" nào tìm ra `CAS-0062138` từ chuỗi `138`.
+
+### Quyết định của user: ĐO TRƯỚC rồi mới quyết
+- **`ProbeBroadScanCost`** (mới): khi search có wildcard mà ra 0 kết quả, đo chi phí của phương án
+  "quét rộng `CAS-` rồi lọc client": lặp phân trang, đếm **số file quét / số trang / thời gian / số file
+  KHỚP mẫu**.
+- **Trần cứng**: 20 trang HOẶC 5000 file HOẶC 10 giây — chạm trần thì ghi rõ `⚠ BỊ CẮT`, không im lặng
+  cắt bớt.
+- **CHỈ ĐO, không đổi kết quả trả về** — đúng yêu cầu "đo trước rồi quyết định".
+- `dotnet build -c Release` — 0 Error, 0 Warning.
+
+### Bước tiếp theo
+User gõ `*138` một lần, gửi dòng `[ĐO] Quét rộng 'CAS-': ...` trong plugin.log. Có số file + thời gian
+thật mới quyết được nên làm quét rộng hay chốt giới hạn và ghi rõ cho user.
+
+---
+
+## Session 2026-08-11AG — Vault search: gõ đuôi mã ("062138") không ra kết quả
+
+### Bằng chứng (plugin.log, 4 lần tìm liên tiếp)
+```
+'CAS-0062138' → 1 kết quả   ✓
+'0062138'     → 1 kết quả   ✓
+'062138'      → 0 kết quả   ✗
+'62138'       → 0 kết quả   ✗   (từ '*62138')
+```
+
+### Nguyên nhân
+`SrchOper = 1` trên Vault này thực chất là **"BẮT ĐẦU BẰNG"**, KHÔNG phải "chứa" như tên gọi trong comment
+cũ. Tên file `CAS-0062138.idw` gồm 2 cụm "CAS" + "0062138":
+- `0062138` = trọn cụm số → khớp.
+- `062138`, `62138` = HẬU TỐ của cụm → không khớp.
+Wildcard cũng chết theo: `*062138` rút literal dài nhất = `062138` → gửi lên Vault ra 0 → bộ lọc regex
+phía client không còn ứng viên nào để lọc.
+
+### Đã sửa — `VaultDirectService.SearchFiles`
+- **`BuildQueryVariants(query)`** (mới): sinh danh sách query thử LẦN LƯỢT, dừng ở cái đầu tiên có kết quả.
+  Fitting theo quy ước `CAS-<7 chữ số>` nên với chuỗi TOÀN SỐ suy ngược được mã đầy đủ:
+  - `062138` → `062138`, **`0062138`**, `CAS-0062138`
+  - `62138`  → `62138`, **`0062138`**, `CAS-0062138`
+  - Chuỗi không toàn số → chỉ giữ chính nó, KHÔNG đoán bừa.
+- Vòng lặp query thay cho 1 lần gọi; log biến thể nào trượt và biến thể nào cuối cùng ăn:
+  `SearchFiles: '062138' không ra, dùng biến thể '0062138' → 1 file.`
+- Bộ lọc wildcard phía client GIỮ NGUYÊN — đã kiểm chứng `^.*062138$`, `^.*062138.*$`, `^.*62138$` đều
+  khớp `CAS-0062138`, nên kết quả server trả về không bị loại oan.
+- `dotnet build -c Release` — 0 Error, 0 Warning.
+
+---
+
+## Session 2026-08-11AF — Xoá ImportBomTypeDialog + deploy bản mới nhất vào bundle
+
+### Đã làm
+- **Xoá `Views/FittingManagement/Library/ImportBomTypeDialog.xaml` + `.xaml.cs`** — không còn chỗ nào dùng
+  sau khi bỏ hỏi BOM Type (session AD). csproj dùng default items (không liệt kê file thủ công) nên xoá
+  file là đủ, không phải sửa csproj.
+- `dotnet build -c Release` — 0 Error, 0 Warning (xác nhận không còn tham chiếu nào tới dialog).
+- **Deploy**: chạy `Install_AutoLoadCadAddin.bat` từ `C:\CustomTools\Autocad`.
+  - `MCG_FittingManagement.bundle\Contents\MCG_FittingManagement.dll` → **14:28** (bản mới nhất).
+  - `MCG_Plugin.bundle` KHÔNG bị đụng tới (`MCG_CheckList.dll` còn nguyên) — đúng như cơ chế guard thêm ở
+    session U (thư mục nguồn không có plugin thuộc bundle chung thì bỏ qua bundle chung).
+
+### Trạng thái
+Mọi thay đổi trong ngày đã build sạch và nằm trong bundle. Mở AutoCAD là chạy bản mới nhất.
+
+---
+
 ## Session 2026-08-11AE — User xác nhận 4 tính năng chưa kiểm chứng đều CHẠY ĐƯỢC
 
 ### Đóng rủi ro

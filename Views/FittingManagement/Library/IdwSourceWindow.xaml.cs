@@ -169,8 +169,10 @@ namespace MCG_FittingManagement.Views.FittingManagement
 
                 foreach (var h in hits) _rows.Add(IdwRow.FromVault(h));
 
+                // Không tìm thấy → nhắc luôn giới hạn "khớp từ ĐẦU tên": nguyên nhân phổ biến nhất là user
+                // gõ phần đuôi mã (vd '*372'), Vault không bao giờ tìm ra kiểu đó.
                 TxtStatus.Text = hits.Count == 0
-                    ? "No matching .idw found on Vault."
+                    ? "No matching .idw on Vault. Vault matches from the START of the name — type the CAS code or its full number (e.g. '0057372' or '57372'), not a trailing fragment."
                     : $"{hits.Count} Vault result(s). Select rows and click Import.";
             }
             catch (Exception ex)

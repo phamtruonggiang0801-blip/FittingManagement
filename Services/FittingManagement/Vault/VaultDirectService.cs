@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
@@ -276,55 +277,118 @@ namespace MCG_FittingManagement.Services.FittingManagement
                     return hits;
                 }
 
-                // SrchOper = 1 (Contains) cho search theo TÊN GẦN ĐÚNG. Bản cũ dùng 3 → hoá ra là
-                // "Is exactly" (phải gõ đủ tên mới ra). Trên Vault này: 1=Contains, 3=Is exactly.
-                // (SDK không expose API liệt kê operator để resolve động nên chốt theo hằng số.)
-                var cond = new WS.SrchCond
-                {
-                    PropDefId = fileNamePropId,
-                    PropTyp = WS.PropertySearchType.SingleProperty,
-                    SrchOper = 1,
-                    SrchTxt = vaultQuery,
-                    SrchRule = WS.SearchRuleType.Must
-                };
+                // SrchOper = 1 trên Vault này thực chất là "BẮT ĐẦU BẰNG", không phải "chứa" như tên gọi.
+                // Đo được: 'CAS-0062138' và '0062138' đều ra kết quả, nhưng '062138' / '62138' thì KHÔNG —
+                // bỏ chữ số đầu là thành hậu tố, server không tìm ra và bộ lọc wildcard phía client cũng
+                // vô dụng vì chẳng còn ứng viên nào để lọc.
+                // → Thử LẦN LƯỢT nhiều biến thể query. Điều kiện dừng là "có file KHỚP SAU KHI LỌC",
+                // KHÔNG phải "server trả về gì đó": đo thật cho thấy query '138' vẫn ra file (tên bắt đầu
+                // bằng "138", chẳng liên quan CAS-0062138) nên vòng lặp dừng ngay ở biến thể đầu, không
+                // bao giờ thử tới '0000138' — và cũng không rơi vào nhánh chạy phép đo.
+                var matched = new List<WS.File>();
+                string usedQuery = null;
 
-                string bookmark = string.Empty;
-                WS.SrchStatus status;
-                var files = docSvc.FindFilesBySearchConditions(
-                    new[] { cond }, null, null,
-                    true,   // recurseFolders
-                    true,   // latestOnly
-                    ref bookmark, out status);
-
-                if (files == null || files.Length == 0)
+                foreach (string q in BuildQueryVariants(vaultQuery))
                 {
-                    FileLogger.Log(LOG_PREFIX, "  SearchFiles: không có kết quả.");
+                    var cond = new WS.SrchCond
+                    {
+                        PropDefId = fileNamePropId,
+                        PropTyp = WS.PropertySearchType.SingleProperty,
+                        SrchOper = 1,
+                        SrchTxt = q,
+                        SrchRule = WS.SearchRuleType.Must
+                    };
+
+                    // LẶP PHÂN TRANG: 1 trang của Vault = 100 file. Bản cũ chỉ lấy 1 trang nên mọi tìm
+                    // kiếm khớp >100 file đều bị CẮT ÂM THẦM và tham số maxResults thành vô nghĩa.
+                    // Vẫn phải có trần (trang + thời gian) để 1 từ khoá chung chung không quét cả Vault —
+                    // đo được: ~317 ms mỗi trang.
+                    const int MAX_PAGES_PER_VARIANT = 10;
+                    const int MAX_MS_PER_VARIANT = 4000;
+
+                    matched.Clear();
+                    _lastSearchByMasterId.Clear();
+
+                    string bookmark = string.Empty;
+                    int pages = 0, scanned = 0;
+                    bool truncated = false;
+                    var swVariant = Stopwatch.StartNew();
+
+                    while (true)
+                    {
+                        WS.SrchStatus status;
+                        var page = docSvc.FindFilesBySearchConditions(
+                            new[] { cond }, null, null,
+                            true,   // recurseFolders
+                            true,   // latestOnly
+                            ref bookmark, out status);
+
+                        if (page == null || page.Length == 0) break;
+                        pages++;
+                        scanned += page.Length;
+
+                        foreach (var f in page)
+                        {
+                            string name = f.Name ?? "";
+
+                            if (!string.IsNullOrEmpty(extFilter) &&
+                                !name.EndsWith(extFilter, StringComparison.OrdinalIgnoreCase))
+                                continue;
+
+                            if (wildcardRegex != null)
+                            {
+                                string baseName = Path.GetFileNameWithoutExtension(name);
+                                if (!wildcardRegex.IsMatch(baseName) && !wildcardRegex.IsMatch(name))
+                                    continue;
+                            }
+
+                            if (!_lastSearchByMasterId.ContainsKey(f.MasterId))
+                                _lastSearchByMasterId[f.MasterId] = f;
+
+                            matched.Add(f);
+                            if (matched.Count >= maxResults) break;
+                        }
+
+                        if (matched.Count >= maxResults) break;
+                        if (string.IsNullOrEmpty(bookmark)) break;              // hết trang
+                        if (pages >= MAX_PAGES_PER_VARIANT || swVariant.ElapsedMilliseconds >= MAX_MS_PER_VARIANT)
+                        {
+                            truncated = true;
+                            break;
+                        }
+                    }
+                    swVariant.Stop();
+
+                    if (truncated)
+                        FileLogger.Log(LOG_PREFIX,
+                            $"  SearchFiles: biến thể '{q}' — DỪNG SỚM ở {scanned} file / {pages} trang " +
+                            $"({swVariant.ElapsedMilliseconds} ms). Kết quả có thể còn thiếu — gõ từ khoá cụ thể hơn.");
+
+                    if (matched.Count > 0)
+                    {
+                        usedQuery = q;
+                        break;
+                    }
+
+                    FileLogger.Log(LOG_PREFIX, scanned == 0
+                        ? $"  SearchFiles: biến thể '{q}' — server không trả file nào, thử tiếp..."
+                        : $"  SearchFiles: biến thể '{q}' — quét {scanned} file nhưng KHÔNG cái nào khớp mẫu, thử tiếp...");
+                }
+
+                if (matched.Count == 0)
+                {
+                    // KHÔNG hỗ trợ tìm theo ĐUÔI mã (vd "*138"): SrchOper=1 của Vault là "bắt đầu bằng",
+                    // muốn tìm đuôi thì phải kéo toàn bộ file CAS- về lọc ở client — đã ĐO thực tế:
+                    // 6.335 ms cho mới 2000 file mà vẫn chưa tới nơi. Không đặt được vào ô search.
+                    // → Chốt: giữ nguyên giới hạn, nói rõ cho user ở UI (xem IdwSourceWindow).
+                    FileLogger.Log(LOG_PREFIX,
+                        "  SearchFiles: không có kết quả (đã thử mọi biến thể). " +
+                        "Lưu ý: Vault chỉ tìm theo ĐẦU tên — gõ mã CAS hoặc trọn phần số, không tìm được theo đuôi.");
                     return hits;
                 }
 
-                // Lọc ext + wildcard → tập matched (giữ WS.File để cache + lấy property).
-                var matched = new List<WS.File>();
-                foreach (var f in files)
-                {
-                    string name = f.Name ?? "";
-
-                    if (!string.IsNullOrEmpty(extFilter) &&
-                        !name.EndsWith(extFilter, StringComparison.OrdinalIgnoreCase))
-                        continue;
-
-                    if (wildcardRegex != null)
-                    {
-                        string baseName = Path.GetFileNameWithoutExtension(name);
-                        if (!wildcardRegex.IsMatch(baseName) && !wildcardRegex.IsMatch(name))
-                            continue;
-                    }
-
-                    if (!_lastSearchByMasterId.ContainsKey(f.MasterId))
-                        _lastSearchByMasterId[f.MasterId] = f;
-
-                    matched.Add(f);
-                    if (matched.Count >= maxResults) break;
-                }
+                if (!string.Equals(usedQuery, vaultQuery, StringComparison.OrdinalIgnoreCase))
+                    FileLogger.Log(LOG_PREFIX, $"  SearchFiles: '{vaultQuery}' không ra, dùng biến thể '{usedQuery}'.");
 
                 foreach (var f in matched)
                 {
@@ -348,6 +412,40 @@ namespace MCG_FittingManagement.Services.FittingManagement
                 FileLogger.LogException(LOG_PREFIX, $"SearchFiles '{keyword}'", ex);
                 return hits;
             }
+        }
+
+        /// <summary>
+        /// Sinh các biến thể query gửi lên Vault, theo thứ tự thử.
+        /// Cần vì SrchOper=1 của Vault là "BẮT ĐẦU BẰNG": user gõ đuôi mã ("062138", "62138") thì server
+        /// không tìm ra, dù tên file "CAS-0062138.idw" rõ ràng chứa chuỗi đó.
+        /// Fitting đặt tên theo quy ước <c>CAS-&lt;7 chữ số&gt;</c> nên với chuỗi TOÀN SỐ ta suy ngược được
+        /// mã đầy đủ bằng cách đệm '0' cho đủ 7 chữ số, rồi thử thêm cả dạng có tiền tố "CAS-".
+        /// Chuỗi không phải toàn số → chỉ trả về chính nó (không đoán bừa).
+        /// </summary>
+        private static List<string> BuildQueryVariants(string query)
+        {
+            var variants = new List<string>();
+            if (string.IsNullOrWhiteSpace(query)) return variants;
+
+            query = query.Trim();
+            variants.Add(query);
+
+            bool allDigits = query.All(char.IsDigit);
+            if (!allDigits) return variants;
+
+            const int CAS_DIGITS = 7;
+            if (query.Length < CAS_DIGITS)
+            {
+                string padded = query.PadLeft(CAS_DIGITS, '0');
+                variants.Add(padded);
+                variants.Add("CAS-" + padded);
+            }
+            else
+            {
+                variants.Add("CAS-" + query);
+            }
+
+            return variants.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         }
 
         public VaultRefreshResult DownloadByMasterId(long masterId, string localPath)
