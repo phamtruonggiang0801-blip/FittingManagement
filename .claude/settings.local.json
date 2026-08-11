@@ -108,7 +108,10 @@
       "Bash(git -C '/c/$Recycle.Bin/S-1-5-21-3364472450-260638304-3675286989-21536/$RTWJKL4' show --stat e4239f9)",
       "Bash(git -C '/c/$Recycle.Bin/S-1-5-21-3364472450-260638304-3675286989-21536/$RTWJKL4' show e4239f9 -- Views/FittingManagement/BOM/BomPreviewWindow.xaml.cs)",
       "Bash(git -C '/c/$Recycle.Bin/S-1-5-21-3364472450-260638304-3675286989-21536/$RTWJKL4' show e4239f9:Services/FittingManagement/BOM/FittingManagementService.BomInterface.cs)",
-      "Bash(tasklist //FI \"IMAGENAME eq acad.exe\")"
+      "Bash(tasklist //FI \"IMAGENAME eq acad.exe\")",
+      "Bash(perl -i -pe 's/private const string FRAME_TAG = \"\\\\x01F\";/private const string FRAME_TAG = \"\\\\\\\\u0001F\";/; s/D\\\\x{1}ng k\\\\x{fd} t\\\\x{1ef1} \\\\x{111}i\\\\x{1ec1}u khi\\\\x{1ec3}n \\\\x01 /XX/; s/\\\\x01//g;' Services/FittingManagement/BOM/FittingManagementService.BomInterface.cs)",
+      "Bash(perl -i -pe 's/\"\\\\x01F\"/\"\\\\\\\\u0001F\"/' Services/FittingManagement/BOM/FittingManagementService.BomInterface.cs)",
+      "Bash(perl -i -pe 's/FRAME_TAG = \"\\\\x01F\";/FRAME_TAG = \"\\\\x5cu0001F\";/' Services/FittingManagement/BOM/FittingManagementService.BomInterface.cs)"
     ],
     "additionalDirectories": [
       "C:\\Users\\TRANTH\\AppData\\Local\\Temp\\probe4",

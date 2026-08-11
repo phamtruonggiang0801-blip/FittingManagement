@@ -8,6 +8,7 @@ using System.IO;
 using Microsoft.Win32;
 using MCG_FittingManagement.Models.FittingManagement;
 using MCG_FittingManagement.Services.FittingManagement;
+using MCG_FittingManagement.Utilities;
 using MCG_FittingManagement.Utilities.FittingManagement;
 using Autodesk.AutoCAD.DatabaseServices;
 
@@ -391,6 +392,20 @@ namespace MCG_FittingManagement.Views.FittingManagement
                     .ToList();
 
                 Debug.WriteLine($"{LOG_PREFIX} FilterByProjectCatalog: {filtered.Count}/{records.Count} records kept.");
+
+                // [DIAG] Ghi rõ fitting nào bị loại vì chưa có trong Fitting Table — trước đây chỉ hiện
+                // con số "(N excluded)" trên status bar, không biết là fitting nào nên rất khó truy.
+                var excluded = records.Except(filtered)
+                    .GroupBy(r => new { r.PartId, r.VaultName })
+                    .Select(g => $"{(string.IsNullOrEmpty(g.Key.PartId) ? "(trống)" : g.Key.PartId)}/{g.Key.VaultName}×{g.Count()}")
+                    .ToList();
+                FileLogger.Log(LOG_PREFIX,
+                    $"FilterByProjectCatalog: giữ {filtered.Count}/{records.Count} record; catalog có {validPartIds.Count} Part ID." +
+                    (excluded.Count > 0
+                        ? $" LOẠI (chưa có trong Fitting Table): {string.Join(" ; ", excluded.Take(20))}" +
+                          (excluded.Count > 20 ? $" ...(+{excluded.Count - 20})" : "")
+                        : " Không loại record nào."));
+
                 return filtered;
             }
             catch (Exception ex)

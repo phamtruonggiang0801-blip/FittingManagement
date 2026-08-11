@@ -4,6 +4,234 @@
 
 ---
 
+## Session 2026-08-11D — Truy nguyên "fitting có trong bản vẽ nhưng quét không ra"
+
+### Ca cụ thể: Part ID 400288838 ở Detail 5
+- `FilterByProjectCatalog` (BomPreviewWindow) chỉ giữ record có PartId nằm trong catalog project.
+- Catalog đang active (`C:\Users\truonph\Desktop\New folder\FittingCatalog.json`): 179 mục, **56 Part ID
+  phân biệt**, KHÔNG có 400288838 (lân cận có 400288721, 400288769). `plugin.log` cũng không có số này.
+- → Fitting bị loại vì **chưa được đưa vào Fitting Table**, không phải lỗi đếm.
+- Nguyên nhân THỨ HAI cho cùng hiện tượng, chưa loại trừ được từ log cũ: block thiếu `BOM_TYPE`
+  (=DETAIL/HULL) → bị loại NGAY ở bước quét, trước cả bộ lọc catalog.
+
+### Đã làm — thêm 2 log phân biệt dứt điểm 2 nguyên nhân
+- `FittingManagementService.BomInterface.cs` (`ExtractFittingsFromBlock`): block có tên khớp
+  `CAS-\d{7}` nhưng BOM_TYPE không phải DETAIL/HULL → ghi `SKIP-BOMTYPE` kèm tên block, handle,
+  BOM_TYPE thực tế và PART_NUMBER. Lọc theo tên CAS để không spam mọi block thường.
+- `BomPreviewWindow.xaml.cs` (`FilterByProjectCatalog`): ghi `giữ X/Y record; catalog có N Part ID` và
+  **liệt kê fitting bị loại** dạng `PartId/VaultName×số lần` (tối đa 20). Trước đây chỉ có con số
+  "(N excluded)" trên status bar nên không biết là fitting nào.
+  Thêm `using MCG_FittingManagement.Utilities;` cho FileLogger.
+- `dotnet build -c Release` — Build succeeded, 0 Error.
+
+### Cách đọc kết quả lần scan tới
+- Có dòng `SKIP-BOMTYPE ... blk='...CAS-00xxxxx...'` → block thiếu/sai BOM_TYPE, phải sửa attribute.
+- Không có SKIP-BOMTYPE nhưng có trong danh sách `LOẠI (chưa có trong Fitting Table)` → chỉ cần add
+  fitting vào Fitting Table rồi scan lại.
+- Không xuất hiện ở cả hai → block không nằm trong bbox khung A1, hoặc bị chặn bởi dedup handle.
+
+---
+
+## Session 2026-08-11C — Khung đa-Detail: ưu tiên TÊN BLOCK, vạch ngăn chỉ là fallback
+
+### Quyết định của user
+Khung có >1 Detail thì ưu tiên quét TÊN BLOCK để lấy Detail của từng block; không suy ra được mới dùng
+phân vùng theo vạch ngăn `Mechanical-AM_7`.
+
+### Đã làm — `Services/.../FittingManagementService.BomInterface.cs`
+- `ResolveDetailZones` → **`ResolveDetailMaps`**, trả `List<FrameDetailMap>` thay vì list vùng. Không còn
+  cắt vùng ngay khi resolve; `FrameDetailMap.Zones` để null.
+- `FrameDetailMap` (mới): FrameIndex/Frame/Bounds/FrameNumber/MultiDetail/Titles/BlocksInFrame/Zones +
+  2 biến đếm `ResolvedByName`, `ResolvedByZone` để ghi log.
+- `ResolveDetailForBlock` (mới) — thứ tự cho TỪNG block:
+  1. Khung 1 Detail → dùng luôn số của khung (không đụng tên block).
+  2. Khung nhiều Detail → số suy từ CHÍNH TÊN BLOCK (`Det.5` hoặc mẫu section `5.3 - 5.3`).
+  3. Tên không mang số → mới cắt vùng, lấy số của vùng chứa tâm block.
+- `EnsureZones` (mới): cắt vùng chạy **LƯỜI** — chỉ thực hiện ở lần đầu thực sự cần, kết quả cache trong
+  map. Khung nào tên block đã đủ thông tin thì KHÔNG phải quét đệ quy tìm vạch ngăn.
+- `HarvestInterfaceBom`: linear item chỉ cần vùng khi catalog CÓ luật hình học (`hasGeoRules`) và khung
+  đa-Detail; ngược lại dùng cả bbox khung như cũ (geometry không có tên block để suy Detail).
+- Log thêm: dòng ĐA-DETAIL nêu rõ sẽ ưu tiên tên block; sau vòng quét mỗi khung ghi
+  `gán Detail cho block: X theo TÊN BLOCK, Y theo VÙNG (vạch ngăn)`.
+- `dotnet build -c Release` — Build succeeded, 0 Error.
+
+---
+
+## Session 2026-08-11B — Fix đọc nhầm ghi chú tham chiếu + phân vùng khung đa-Detail theo vạch ngăn
+
+### Chẩn đoán từ bản vẽ Sample (log 08-11 08:20)
+Khung có Det.61 và Det.62 nhưng quét ra **Det. 2**. Nguyên nhân: bước 1b (tag bất kỳ, suy số từ GIÁ TRỊ)
+đã nuốt các câu tham chiếu chéo trong tag NOTE của block `DETAIL TITLE`:
+`NOTE='OTHERWISE SEE DET. 3'→3`, `NOTE='OTHERWISE SEE DET. 42'→42`, `NOTE='OTHERWISE SEE 3.3 - 3.3'→3`...
+11 giá trị vào bỏ phiếu, số 2 (trong 6 dòng bị cắt bớt) thắng → bước 1 dừng luôn, không chạy tới bước 2
+(tên block) vốn cho kết quả đúng. Danh tính thật nằm ở `TITLE='%%U61.3 - 61.3'` → Det. 61.
+`PARTITION-DIAG` chạy độc lập theo tên container xác nhận: `Det.61×4, Det.62×3 ← KHUNG ĐA-DETAIL`,
+và `đường kẻ ứng viên: 0` ở top-level.
+
+### Quyết định của user
+1. Chỉ đọc **tag TITLE của block `DETAIL TITLE`**, bỏ hẳn NOTE và mọi tag khác.
+2. Khi phát hiện >1 Detail trong khung → phân vùng bằng **đường kẻ ngăn trên layer `Mechanical-AM_7`**.
+
+### Đã làm — `Services/.../FittingManagementService.BomInterface.cs`
+- Bỏ `ReadDetailNumberFromBlockAttributes` (quét mọi tag). Thay bằng `ReadDetailTitleBlocks`: chỉ block
+  tên chứa `DETAIL TITLE`, chỉ tag `TITLE`; trả về TỪNG title kèm **vị trí** (để gán số cho từng vùng).
+  Thêm `StripFormattingCodes` bỏ `%%U`/`%%O`/`%%D` trước khi parse.
+- `ResolveDetailNumbers` → **`ResolveDetailZones`**: trả `List<List<DetailZone>>` — mỗi khung 1..n vùng
+  thay vì 1 số. Chuỗi ưu tiên cho SỐ CỦA KHUNG giữ nguyên 4 bước (bước 1 nay là tag TITLE).
+- `BuildDetailZones`: <2 số Det phân biệt → 1 vùng = cả khung. ≥2 số → cắt guillotine theo vạch ngăn:
+  vạch NGANG cho nhát cắt Y, vạch DỌC cho nhát cắt X → lưới ô; mỗi ô lấy số của block `DETAIL TITLE`
+  nằm trong ô (`MostFrequent`), ô không có title → dùng số của khung.
+- `CollectSeparatorCuts` + `CollectSeparatorsInBlock` + `TransformExtents`: quét vạch trên layer
+  `Mechanical-AM_7` CẢ ở top-level LẪN đệ quy trong block (nhân dồn `BlockTransform`, bbox quy về WCS,
+  giới hạn depth 4) — vì khảo sát cho thấy top-level không có vạch nào. Chỉ nhận vạch gần thẳng
+  ngang/dọc (lệch ≤2%) và vắt ≥50% chiều tương ứng: nhát cắt guillotine chia đôi CẢ khung nên một đoạn
+  ngắn cùng layer mà nhận nhầm sẽ cắt sai toàn khung.
+- `HarvestInterfaceBom`: mỗi block top-level trong khung được gán vùng theo tâm của nó →
+  `BuildDetailName(zone.Number, frameIndex)`; `ExtractGeometricItems` gọi theo bbox TỪNG vùng.
+- Có ≥2 Detail nhưng không tìm ra vạch → GIỮ 1 vùng + ghi CẢNH BÁO, đồng thời gọi
+  `LogFrameSeparatorDiagnostics` dump ứng viên trên MỌI layer để biết vạch thật nằm ở layer nào.
+- `dotnet build -c Release` — Build succeeded, 0 Error.
+
+---
+
+## Session 2026-08-11A — Khảo sát phương án phân vùng khung A1 đa-Detail bằng đường kẻ ngăn
+
+### Câu hỏi của user
+1 khung A1 chứa 2 Detail thì sao? User đề xuất: giữa 2 Detail có đường Line/Polyline vạch ngăn → dùng các
+đường đó xác định vùng của từng Detail.
+
+### Hành vi hiện tại (chưa sửa)
+`VoteDetailNumber` lấy số xuất hiện NHIỀU NHẤT rồi gán cho CẢ khung → fitting của Detail còn lại bị nuốt
+vào cột của Detail thắng phiếu. Cùng fitting ở cả 2 Detail: cùng tên block view → bị CỘNG; khác tên view
+→ `ResolveMultiViewQuantity` lấy MAX → THIẾU số lượng. Không cảnh báo.
+
+### Đánh giá khả thi
+- Chia vùng KHÔNG khó; khó ở chỗ NHẬN RA đâu là đường ngăn giữa hàng trăm Line/Polyline trong khung.
+- Tiêu chí lọc khả dĩ: gần thẳng ngang/dọc + vắt ≥60% chiều rộng/cao khung; tốt nhất là kèm layer riêng.
+- Nếu đường ngăn thẳng ngang/dọc và vắt gần hết khung → rút về "cắt guillotine" (gom Y của đường ngang,
+  X của đường dọc → lưới ô chữ nhật). Rẻ, nhanh, không cần thư viện hình học.
+- Nếu đường ngăn xiên/gãy khúc/vạch một đoạn ngắn → phải dựng phân hoạch mặt phẳng tổng quát: nặng, dễ
+  sai, KHÔNG khuyến nghị.
+
+### Đã làm — bước khảo sát dữ liệu (chưa đổi logic đếm)
+- `Services/.../FittingManagementService.BomInterface.cs`:
+  - `ResolveDetailNumbers` nhận thêm `List<Entity> spaceGeometries`.
+  - `LogFrameSeparatorDiagnostics` (mới): mỗi khung ghi 1 dòng `PARTITION-DIAG` gồm kích thước khung, các
+    số Detail PHÂN BIỆT tìm được trong khung (kèm số lần xuất hiện, đánh dấu `← KHUNG ĐA-DETAIL` khi ≥2),
+    và danh sách đường kẻ ứng viên (hướng, toạ độ, độ dài, % so với khung, layer, kiểu entity).
+- `dotnet build -c Release` — Build succeeded, 0 Error.
+
+### Giới hạn đã biết của bước khảo sát
+Chỉ xét geometry TOP-LEVEL. Nếu log báo 0 ứng viên mà bản vẽ rõ ràng có vạch ngăn → đường kẻ nằm BÊN
+TRONG một block, phải quét đệ quy mới thấy.
+
+---
+
+## Session 2026-08-10P — Bước 1 đọc attribute của BLOCK TRONG bbox khung, không phải của khung A1
+
+### Bối cảnh
+User đính chính: số Detail nằm ở attribute của MỘT BLOCK KHÁC đặt trong bbox khung A1 (vd block tiêu đề),
+không phải attribute của chính khung A1 — khớp với log 16:54 (cả 10 khung A1 đều không có attribute nào).
+
+### Đã làm — `Services/.../FittingManagementService.BomInterface.cs`
+- Bỏ `ReadDetailNumberFromAttributes` + `DescribeFrameAttributes` (chỉ đọc khung).
+- Mới `ReadDetailNumberFromBlockAttributes(tr, frame, blocksInFrame, out evidence)`: quét attribute của
+  MỌI block nằm trong bbox khung (vẫn xét cả chính khung để không bỏ sót). 2 mức ưu tiên:
+  - **1a** tag chứa "DET" → lấy cụm chữ số đầu tiên trong giá trị.
+  - **1b** tag bất kỳ nhưng GIÁ TRỊ khớp mẫu "Det/Detail &lt;số&gt;" hoặc mẫu section "29.3 - 29.3".
+  Nhiều ứng viên → bỏ phiếu `MostFrequent`.
+- `ResolveDetailNumbers`: tính `blocksInFrame` MỘT LẦN, dùng chung cho bước 1 (attribute) và bước 2 (tên block).
+- Log mỗi khung giờ có `attr: <evidence>` — liệt kê attribute KHỚP (tối đa 5, kèm tên block + tag + giá
+  trị), hoặc khi không khớp thì liệt kê các tag đã gặp (tối đa 15) để chẩn đoán tiếp.
+- `dotnet build -c Release` — Build succeeded, 0 Error.
+
+---
+
+## Session 2026-08-10O — Chuỗi ưu tiên 4 bước xác định số Detail
+
+### Phát hiện từ log scan 16:54 (10 khung A1)
+Cả 10 khung A1 đều `(KHÔNG CÓ ATTRIBUTE NÀO)` → nhánh đọc attribute là code chết với bản vẽ này, toàn bộ
+số Det do đánh tự động theo vị trí. Nhưng TÊN BLOCK trong khung lại mang sẵn số: `Deck 6 - Det.5 - Under
+deck 8`, `Deck 7 - Det.3`, `Deck 6 - Det.1 - 1.2-1.2`...
+
+### Chuỗi ưu tiên (user chốt) — dừng ở bước đầu tiên tìm ra số
+1. Attribute của khung A1 (tag chứa "DET").
+2. **TÊN BLOCK** của các block nằm trong khung — `Deck 6 - Det.5 - ...` → 5.
+3. **TEXT/MTEXT** vẽ trong khung — nhãn `DET. 5` / `DETAIL 5`.
+4. Không thấy → đánh số tự động theo vị trí, tránh trùng số đã tìm được ở khung khác.
+
+Ở bước 2–3, nếu không có chuỗi nào mang chữ Det/Detail thì thử mẫu SECTION: `29.3 - 29.3` = section của
+Detail 29 → 29. Nhiều ứng viên trong 1 khung → bỏ phiếu lấy số XUẤT HIỆN NHIỀU NHẤT, hoà thì lấy số nhỏ hơn.
+
+### Đã làm — `Services/.../FittingManagementService.BomInterface.cs`
+- `HarvestInterfaceBom`: thu thập thêm `allSpaceTexts` (MText/DBText top-level), truyền vào ResolveDetailNumbers.
+- `ResolveDetailNumbers`: viết lại theo chuỗi 4 bước; log rõ NGUỒN của từng khung ra plugin.log.
+- Mới: `VoteDetailNumber`, `MostFrequent`, `ExtractDetailNumberFromText` (`(?i)\bdet(?:ail)?s?[\s\.\-_:]*(\d+)`),
+  `ExtractDetailNumberFromSection` (`(?<![\d\.])(\d+)\.\d+\s*-\s*\d+\.\d+(?![\d\.])`), `GetTextContent`.
+- Thêm `using System.Text.RegularExpressions;`.
+- Regex đã đối chiếu với 34 tên block THẬT lấy từ plugin.log: nhận đúng Det 1–6 ở mọi biến thể, KHÔNG
+  ăn nhầm `CAS-0050455 - sv1`, `D-Ring_sv`, `Fixed Deck`, `Frame_Vertical_Up_Left`, `Pos.2-31`.
+- `dotnet build -c Release` — Build succeeded, 0 Error.
+
+### RỦI RO cần theo dõi
+`Deck 6 - Det.1` và `Deck 7 - Det.1` đều ra số 1. Nếu 2 deck này nằm ở 2 KHUNG A1 KHÁC NHAU thì theo quy
+tắc đã chốt, 2 khung sẽ GỘP thành 1 cột `Det. 1` và lấy MAX → nếu thực chất là 2 deck khác nhau thì
+THIẾU số lượng. Bản vẽ 6 khung trước đó không dính vì Deck 6 và Deck 7 nằm CHUNG một khung.
+
+---
+
+## Session 2026-08-10N — Log toàn bộ attribute của khung A1 khi Scan
+
+### Đã làm — `Services/.../FittingManagementService.BomInterface.cs`
+- Thêm `using MCG_FittingManagement.Utilities;` (FileLogger).
+- `DescribeFrameAttributes` (mới): mô tả mọi `AttributeReference` của 1 khung A1 dạng `TAG='giá trị'`
+  ngăn bởi " | "; khung không có attribute → trả `(KHÔNG CÓ ATTRIBUTE NÀO)`.
+- `ResolveDetailNumbers`: mỗi khung ghi 1 dòng ra `plugin.log`:
+  `A1 FRAME[i] handle=... attrs: TAG='...' | ... → số Det từ attribute: N | KHÔNG ĐỌC ĐƯỢC (...)`.
+- `HarvestInterfaceBom`: ghi thêm 2 dòng tổng — số khung A1 + số block top-level, và danh sách số Detail
+  cuối cùng theo thứ tự khung đã sort.
+- `dotnet build -c Release` — Build succeeded, 0 Error.
+
+### Mục đích
+Phân biệt dứt điểm 2 trường hợp: số Det đọc được từ attribute của khung A1, hay khung không có attribute
+và toàn bộ số là do đánh tự động theo vị trí (khi đó số Det trong BOM có thể không khớp nhãn trên bản vẽ).
+
+### Đọc log
+`%APPDATA%\MCG_FittingManagement\plugin.log` — lọc theo `A1 FRAME[`.
+
+---
+
+## Session 2026-08-10M — 2 khung A1 cùng số Detail → gộp 1 cột, số lượng lấy MAX
+
+### Quyết định của user
+Hai khung A1 mà attribute trả về CÙNG một Detail Number → coi là CÙNG một Detail, gộp thành 1 cột.
+Số lượng mỗi fitting lấy **MAX** giữa các khung (không cộng dồn) — nhất quán với `ResolveMultiViewQuantity`
+và quy tắc "cùng một thứ hiển thị nhiều lần thì chỉ đếm 1 lần".
+
+### Hành vi CŨ (đã bỏ)
+`ResolveDetailNumbers` ép số Detail phải duy nhất: khung đầu (theo thứ tự không gian) giữ số, khung sau bị
+coi như không đọc được số → rơi về đánh số tự động, nhận số trống nhỏ nhất. Hệ quả: 2 khung cùng ghi Det. 3
+thì ra `Det. 3` và `Det. 1` — sai âm thầm, không cảnh báo, và không gộp.
+
+### Đã làm — `Services/.../FittingManagementService.BomInterface.cs`
+- `ResolveDetailNumbers`: bỏ ép duy nhất — khung nào đọc được số từ attribute thì GIỮ NGUYÊN số đó, kể cả
+  trùng nhau. Đánh số tự động vẫn tránh mọi số đã đọc được từ attribute.
+- `HarvestInterfaceBom`: trong lúc harvest, tên Detail mang thêm hậu tố chỉ số khung
+  (`FRAME_TAG` = `"F"` + index). BẮT BUỘC phải tách như vậy: nếu gộp tên ngay từ đầu thì
+  `ConsolidateRawResults` (group có `PanelName`) sẽ **CỘNG** số lượng của 2 khung — sai quy tắc MAX.
+- `MergeFramesWithSameDetail` (mới, chạy SAU `ResolveMultiViewQuantity`): gỡ hậu tố khung, group theo
+  {PanelName, VaultName, IsAccessory, ParentPartId} → chọn record có Quantity LỚN NHẤT, union
+  `InstanceHandles` của các khung bị loại (để Sync Pos / balloon không bỏ sót block).
+- `FRAME_TAG` / `StripFrameTag` (mới): hậu tố dùng ký tự điều khiển U+0001 nên không bao giờ va chạm với
+  tên Detail thật; viết dạng escape `"F"` để nguồn không chứa ký tự vô hình.
+- `dotnet build -c Release` — Build succeeded, 0 Error.
+
+### Thứ tự pipeline sau thay đổi
+`ConsolidateRawResults` (cộng theo từng view trong TỪNG khung) → `ResolveMultiViewQuantity` (MAX giữa các
+view trong CÙNG khung) → `MergeFramesWithSameDetail` (MAX giữa các KHUNG cùng số Det).
+
+---
+
 ## Session 2026-08-10L — Chặn đếm trùng: block chứa hình chiếu chèn nhiều lần chỉ đếm 1 lần
 
 ### Quy tắc (user chốt)
