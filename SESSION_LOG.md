@@ -4,6 +4,76 @@
 
 ---
 
+## Session 2026-08-11U — Tách bundle riêng MCG_FittingManagement.bundle
+
+### Bối cảnh
+User yêu cầu đổi tên bundle thành MCG_FittingManagement. Khảo sát cho thấy KHÔNG phải đổi tên đơn thuần:
+- `MCG_Plugin.bundle` là bundle DÙNG CHUNG cho 5 plugin AutoCAD (CheckList, 3DPanel, CreateLashingHole,
+  CSSCADTools, FittingManagement) — đổi tên nguyên bundle thì tên sai với 4 plugin kia.
+- `Install_AutoLoadCadAddin.bat` **sinh lại bundle** mỗi lần chạy (quét `MCG_*.dll`, tự viết
+  PackageContents.xml) → chỉ `mv` thư mục là lần cài sau dựng lại y như cũ, thành 2 bundle cùng khai báo
+  FittingManagement → AutoCAD nạp assembly 2 lần, lệnh đăng ký trùng.
+- Script có **2 bản giống hệt**: `Desktop\MCG\AutoCAD\` (không có DLL cạnh) và `C:\CustomTools\Autocad\`
+  (bản thực sự chạy). Đã backup cả 2 (`.bak-truoc-tach-bundle`).
+
+→ User chọn: **tách bundle riêng**.
+
+### Đã làm
+- Tạo `%PROGRAMDATA%\...\MCG_FittingManagement.bundle\` + `Contents\MCG_FittingManagement.dll` (bản
+  11:15) + PackageContents.xml riêng (`Name="MCG_FittingManagement"`, 1 ComponentEntry).
+- Gỡ `MCG_FittingManagement.dll` khỏi `MCG_Plugin.bundle\Contents`; 2 file backup
+  (`.bak-1552-fullfeature`, `.old`) chuyển sang thư mục bundle mới. Manifest bundle chung chỉ còn CheckList.
+- **`Install_AutoLoadCadAddin.bat`** (sửa cả 2 bản, đã đồng bộ):
+  - Mục 2.6 (mới): đếm plugin thuộc bundle chung; **0 cái → KHÔNG đụng bundle chung** (`goto :FITTING_BUNDLE`).
+    Không có bước này thì chạy từ `C:\CustomTools\Autocad` (chỉ có FittingManagement) sẽ sinh lại manifest
+    chung rỗng → **MẤT khai báo MCG_CheckList**. Đã xảy ra thật khi chạy thử, phải khôi phục tay.
+  - Bước clean: chỉ xoá DLL **sắp được ghi đè** thay vì `del MCG_*.dll` — trước đây chạy từ thư mục 1
+    plugin là xoá mất DLL của plugin khác trong bundle chung.
+  - Loại FittingManagement khỏi bundle chung theo **TIỀN TỐ 21 ký tự**, không so tên chính xác — để bắt cả
+    `MCG_FittingManagement_<timestamp>.dll` (build Debug cũ). Lần chạy thử đầu tiên đã để lọt file
+    27/07 vào bundle chung và khai báo trong manifest.
+  - Mục 6 (mới): deploy FittingManagement sang bundle riêng + tự sinh manifest riêng.
+- Cập nhật comment trong `PackageContents.xml` của repo cho khớp thực tế mới.
+
+### Bẫy batch đã gặp
+Đặt comment `::` BÊN TRONG khối ngoặc của `for` → batch báo `The system cannot find the file specified.`
+mỗi vòng lặp. Phải dùng `rem` hoặc đưa comment ra ngoài khối.
+
+### Trạng thái sau khi chạy thử (đã kiểm chứng)
+```
+MCG_Plugin.bundle          : MCG_CheckList.dll          | manifest khai MCG_CheckList
+MCG_FittingManagement.bundle: MCG_FittingManagement.dll | manifest khai MCG_FittingManagement
+```
+
+---
+
+## Session 2026-08-11T — Xác nhận kết quả: đóng toàn bộ việc treo
+
+### User xác nhận
+1. `CAS-0050455 - sv1/sv2/sv3` (bọc nguyên sheet view GT-00003) → user sẽ **tự dựng lại bằng Add from CAD**.
+   Tool không sửa được vì block không chứa hình fitting; đóng mục này, không cần code thêm.
+2. **Import from Drawing đã chạy đúng** — ra đủ fitting.
+
+### Số liệu kiểm chứng từ plugin.log
+```
+IMPORT FROM DRAWING: 8 ô header → 1 khối bảng hợp lệ
+                     (Views, Pos Num, Vault Name, Part ID, XClass, Description, Weight, Designer)
+                     123 text → 27 hàng → 7 fitting rút được
+LOAD BLOCK 'CAS-0071036 - sv': 362 block, purge 0 + gỡ 359 block AM không dùng tới → clone 3 block
+FITTING TABLE phase 1: 24 view sẵn sàng, 0 view phải nạp từ file — 1 ms
+```
+- Bản vá alias có tác dụng: **8 ô header** thay vì 6 (Weight/Designer nay được nhận).
+- Bản vá gán cột theo giao-nhau-khung-bao có tác dụng: rút được fitting thay vì 0.
+- Gỡ block AM: **362 → 3 block** mỗi lượt nạp (bỏ 99%).
+
+### Điểm còn quan sát (chưa phải lỗi)
+`19 hàng KHÔNG có cột Vault Name | 1 hàng có Vault Name nhưng không khớp CAS` — trong 27 "hàng" dựng theo
+toạ độ Y có nhiều hàng không phải hàng fitting (dòng header, title, dòng Created, và text khác trong bản
+vẽ nằm cùng vùng X của bảng). Kết quả cuối vẫn đúng nên KHÔNG sửa; ghi lại phòng khi sau này gặp bảng
+thiếu fitting thì đây là chỗ soi đầu tiên.
+
+---
+
 ## Session 2026-08-11S — Tắt dialog "Oversized Views Detected"
 
 ### Bối cảnh — các fix trước đã có tác dụng
@@ -54,10 +124,13 @@ khác: GENAXEH(1), _ACMOPEN15(3), End Treatment1(5), End Treatment2(5)
 - Log: `LOAD BLOCK '<tên>': side db có N block, purge X + gỡ Y block AM không dùng tới → clone Z block.`
 - `dotnet build -c Release` — Build succeeded, 0 Error.
 
-### CẦN KIỂM CHỨNG (rủi ro đã biết)
-Nếu hình fitting có hatch kiểu AM đang dùng `_ACMFILLED*` qua đường dictionary (không qua BlockReference),
-gỡ đi có thể làm MẤT phần tô. Sau khi chèn bảng phải **soi lại view trong bảng xem hình còn đủ nét/tô
-không**. Mất tô → thu hẹp `LooksLikeAcmFillJunk` hoặc bỏ hẳn bước này.
+### Rủi ro đã ĐÓNG (user chốt 2026-08-11)
+Rủi ro nêu ban đầu: gỡ `_ACMFILLED*` có thể làm mất phần tô hatch của view fitting.
+→ **User xác nhận KHÔNG cần phần tô Hatch trong Fitting** ⇒ chấp nhận, giữ nguyên cách gỡ hiện tại.
+
+KHÔNG nới rộng thêm (vd bỏ điều kiện "không với tới được" để gỡ mọi `_ACMFILLED*`): đo thực tế cho thấy
+model space chỉ chèn `End Treatment1`/`End Treatment2`, tức cả 358 block fill vốn đã nằm ngoài tập
+với-tới-được và đã bị gỡ hết. Nới điều kiện không dọn thêm được gì mà chỉ tăng rủi ro xoá nhầm.
 
 ---
 

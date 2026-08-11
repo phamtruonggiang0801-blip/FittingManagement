@@ -1,8 +1,11 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <!--
   Reference manifest — không deploy trực tiếp.
-  Bundle thực tế: %PROGRAMDATA%\Autodesk\ApplicationPlugins\MCG_Plugin.bundle\
-  PackageContents.xml của bundle được MCG_CheckList.csproj sinh tự động sau mỗi build.
+  Bundle thực tế: %PROGRAMDATA%\Autodesk\ApplicationPlugins\MCG_FittingManagement.bundle\
+  (từ 2026-08-11 plugin này có BUNDLE RIÊNG, không còn nằm chung MCG_Plugin.bundle với
+   MCG_CheckList / MCG_3DPanel / MCG_CreateLashingHole — bundle chung mang tên sai với plugin này,
+   và nằm chung thì mỗi lần cài lại dễ ghi đè/xoá nhầm nhau.)
+  PackageContents.xml của bundle được Install_AutoLoadCadAddin.bat sinh tự động khi chạy.
 -->
 <ApplicationPackage SchemaVersion="1.0" AppVersion="1.0.0" Author="MCG Team" Name="MCG_FittingManagement">
   <Components>

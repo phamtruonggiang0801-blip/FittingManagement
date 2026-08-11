@@ -116,14 +116,23 @@
       "Bash(perl -i -pe 's/WaitCursor::Set/WaitCursor.Set/g' Views/FittingManagement/Library/ImportFromDrawingWindow.xaml.cs)",
       "Bash(perl -i -CSD -pe ' *)",
       "Bash(perl -ne 'if\\(/View .\\([^\\\\x27]+\\).: extents X\\\\[\\([-\\\\d.]+\\), \\([-\\\\d.]+\\)\\\\]\\\\s+Y\\\\[\\([-\\\\d.]+\\), \\([-\\\\d.]+\\)\\\\]/\\){ my $w=$3-$2; my $h=$5-$4; printf\\(\"%-45s W=%12.1f H=%12.1f\\\\n\",$1,$w,$h\\) if \\($w>5000 || $h>5000\\); }')",
-      "Bash(perl -i -pe 's|^using MCG_FittingManagement\\\\.Utilities\\\\.FittingManagement;|using MCG_FittingManagement.Utilities;\\\\nusing MCG_FittingManagement.Utilities.FittingManagement;|' Services/FittingManagement/Library/FittingManagementService.MasterLibrary.cs)"
+      "Bash(perl -i -pe 's|^using MCG_FittingManagement\\\\.Utilities\\\\.FittingManagement;|using MCG_FittingManagement.Utilities;\\\\nusing MCG_FittingManagement.Utilities.FittingManagement;|' Services/FittingManagement/Library/FittingManagementService.MasterLibrary.cs)",
+      "Bash(timeout 90 grep -rl \"MCG_Plugin.bundle\" --include=*.csproj --include=*.bat --include=*.targets .)",
+      "Bash(cp -p \"/c/Users/truonph/Desktop/MCG/AutoCAD/Install_AutoLoadCadAddin.bat\" \"/c/Users/truonph/Desktop/MCG/AutoCAD/Install_AutoLoadCadAddin.bat.bak-truoc-tach-bundle\")",
+      "Bash(cp -p \"/c/CustomTools/Autocad/Install_AutoLoadCadAddin.bat\" \"/c/CustomTools/Autocad/Install_AutoLoadCadAddin.bat.bak-truoc-tach-bundle\")",
+      "Bash(cp \"/c/Users/truonph/Desktop/MCG/AutoCAD/Install_AutoLoadCadAddin.bat\" \"/c/CustomTools/Autocad/Install_AutoLoadCadAddin.bat\")",
+      "Bash(echo \"Da dong bo sang ban C:\\\\\\\\CustomTools\\\\\\\\Autocad\")",
+      "Bash(echo.)",
+      "Bash(cmd //c Install_AutoLoadCadAddin.bat)",
+      "Bash(cmd //c \"echo. | .\\\\\\\\Install_AutoLoadCadAddin.bat\")"
     ],
     "additionalDirectories": [
       "C:\\Users\\TRANTH\\AppData\\Local\\Temp\\probe4",
       "c:\\ProgramData\\Autodesk\\ApplicationPlugins\\MCG_FittingManagement.bundle",
       "C:\\Users\\truonph\\Desktop\\MCG\\AutoCAD\\MCG_CheckListAutoCAD\\Commands",
       "C:\\Users\\truonph\\Desktop\\MCG\\AutoCAD\\MCG_CheckListAutoCAD",
-      "C:\\ProgramData\\Autodesk\\ApplicationPlugins"
+      "C:\\ProgramData\\Autodesk\\ApplicationPlugins",
+      "c:\\ProgramData\\Autodesk\\ApplicationPlugins\\MCG_Plugin.bundle"
     ]
   }
 }
