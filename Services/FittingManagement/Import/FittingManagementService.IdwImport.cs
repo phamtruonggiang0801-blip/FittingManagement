@@ -56,8 +56,11 @@ namespace MCG_FittingManagement.Services.FittingManagement
             // PHASE 0 — Vault sign-in TRÊN UI THREAD (trước Task.Run).
             // VDF Library.Login có thể bật dialog WinForms → phải ở STA/UI thread, không dùng worker thread.
             // Download từng file (WebService call) thì OK trên worker thread → sẽ gọi trong ExtractAllIdw.
+            // Sign-in ở đây kể cả khi KHÔNG pull từ Vault: bản vẽ nào Inventor không mở được model
+            // (.ipt/.iam chưa get về máy) thì cần hỏi property model trên Vault để lấy đúng Part Number.
+            // TUYỆT ĐỐI không sign-in trong Task.Run — dialog login của VDF cần STA/UI thread, gọi từ
+            // worker thread sẽ TREO AutoCAD.
             IVaultDirectService vaultService = null;
-            if (pullFromVault)
             {
                 progress?.Report("Signing in to Vault...");
                 vaultService = new VaultDirectService();
@@ -65,7 +68,7 @@ namespace MCG_FittingManagement.Services.FittingManagement
                 if (conn == null || !vaultService.EnsureSignedIn(conn))
                 {
                     // Sign-in fail → dispose, set null. Per-file sẽ ghi SkippedNotLoggedIn.
-                    FileLogger.Log(LOG_PREFIX, "  Vault sign-in FAIL → skip Vault refresh cho cả batch.");
+                    FileLogger.Log(LOG_PREFIX, "  Vault sign-in FAIL → bỏ qua cả Vault refresh lẫn tra Part Number từ model.");
                     vaultService.Dispose();
                     vaultService = null;
                 }
@@ -281,6 +284,13 @@ namespace MCG_FittingManagement.Services.FittingManagement
             {
                 ReleaseInventorInstance(invApp, weStartedInventor);
             }
+
+            // Bản vẽ nào Inventor không mở được model (.ipt/.iam chưa get từ Vault về máy) thì property
+            // đang là của chính .idw — tra property của model trên Vault rồi ghi đè. Làm SAU khi đã đóng
+            // Inventor: chỉ đọc property Vault đã index, không cần tải model về, không cần Inventor.
+            int notResolved = extracted.Count(e => e?.Metadata != null && e.Metadata.ModelNotResolved);
+            if (notResolved > 0)
+                FillMetadataFromVaultModel(extracted, vaultService, progress);
 
             return extracted;
         }

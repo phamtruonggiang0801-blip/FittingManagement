@@ -4,6 +4,130 @@
 
 ---
 
+## Session 2026-08-11AB — Fix TREO AutoCAD khi resolve Part Number (sign-in sai thread)
+
+### Nguyên nhân TREO — vi phạm ràng buộc thiết kế đã ghi sẵn trong code
+`ImportIdwFilesAsync` có comment rất rõ ở PHASE 0:
+> Vault sign-in TRÊN UI THREAD (trước Task.Run). VDF Library.Login có thể bật **dialog WinForms** →
+> phải ở STA/UI thread, KHÔNG dùng worker thread.
+
+`FillMetadataFromVaultModel` (session AA) lại `new VaultDirectService()` + `EnsureSignedIn` **bên trong
+`ExtractAllIdw`**, mà hàm này chạy trong `Task.Run` → worker thread. Vault cần bật dialog login ở đó =
+**treo cứng AutoCAD**. Không phải chậm — là deadlock.
+
+### Đã sửa
+- **PHASE 0 sign-in giờ chạy CẢ KHI `pullFromVault = false`**: bản vẽ nào không mở được model vẫn cần hỏi
+  property model trên Vault. Sign-in vẫn ở UI thread như thiết kế cũ; fail thì `vaultService = null` và
+  bỏ qua cả download lẫn tra Part Number.
+- **`FillMetadataFromVaultModel(extracted, vault, progress)`**: nhận service ĐÃ sign-in truyền xuống,
+  KHÔNG tự tạo/sign-in nữa. `vault == null || !IsSignedIn` → log + trả 0.
+- **Báo tiến độ từng file**: `[i/n] Vault: resolving Part Number for <tên>...` — mỗi lượt hỏi Vault tốn
+  vài trăm ms, im lặng thì trông như treo.
+- **Giảm `maxResults` 50 → 12**: `EnrichWithVaultProperties` phải lấy property cho MỌI kết quả khớp; lấy
+  50 dòng rồi bỏ 48 là tự làm chậm. Tra bằng mã CAS đầy đủ nên số file khớp vốn rất ít.
+- Đo thời gian tổng: `VAULT MODEL LOOKUP: sửa được k/n bản vẽ trong X ms.`
+- `dotnet build -c Release` — 0 Error, 0 Warning.
+
+### Thay đổi hành vi cần biết
+Import from Inventor giờ **luôn** thử đăng nhập Vault, kể cả chế độ add local. Nếu Windows đã cache
+credential thì im lặng; chưa cache thì hiện dialog login 1 lần. Không đăng nhập được vẫn import bình
+thường, chỉ là Part Number giữ nguyên của .idw.
+
+---
+
+## Session 2026-08-11AA — Model chưa get về máy: lấy Part Number thẳng từ property Vault
+
+### Chẩn đoán của user (đúng)
+Cả 4 đường tìm model đều trượt vì local CHỈ có .idw — file .ipt/.iam chưa được get từ Vault về.
+Đường 3 và 4 đều yêu cầu `File.Exists(modelPath)` nên không thể ăn; đường 1, 2 không có gì để nạp.
+
+### Hướng xử lý — KHÔNG cần tải model về
+Part Number của model đã được Vault index sẵn (`VaultFileHit.PartNumber`). Chỉ cần hỏi Vault property của
+`.ipt/.iam` cùng tên, không tải file, không cần Inventor mở model.
+
+### Đã làm
+- **`FittingMetadata.ModelNotResolved`** (mới): true khi Inventor không mở được model → property hiện có
+  là của BẢN VẼ. `ProcessSingleIdwFile` set cờ này ngay sau `ExtractIProperties`.
+- **`FillMetadataFromVaultModel(extracted)`** (mới, trong VaultLookup partial): với các bản vẽ có cờ trên,
+  đăng nhập Vault MỘT lần cho cả batch, tra `.ipt/.iam` cùng tên rồi **GHI ĐÈ** PartNumber / Title /
+  Description / Revision / Designer.
+  - Khác `EnrichItemsFromVault` (chỉ điền chỗ trống): ở đây giá trị hiện tại là của .idw và **đã biết là
+    sai**, nên phải ghi đè chứ không phải lấp chỗ trống.
+  - `FindBestHit(..., modelsOnly: true)` — thêm cờ lọc chỉ nhận .ipt/.iam; lấy nhầm .idw lần nữa thì vô nghĩa.
+  - Log từng file: `VAULT MODEL: 'CAS-xxx' → CAS-xxx.ipt | PartNumber '2000066179' → '400xxxxxx'`.
+- **`ExtractAllIdw`**: gọi sau khi đã đóng Inventor (chỉ đọc property Vault, không cần Inventor), có
+  progress `Resolving Part Number from Vault for N drawing(s)...`.
+- `dotnet build -c Release` — 0 Error, 0 Warning.
+
+### Giới hạn đã biết
+Chỉ lấy được 5 field Vault index sẵn (PartNumber/Title/Description/Revision/Author). **Mass, Material và
+ExtraProperties vẫn là của bản vẽ** vì chúng chỉ có trong file model. Muốn đủ thì phải tải model về rồi
+mở bằng Inventor — nặng hơn, và mở .iam thiếu chi tiết con dễ lỗi. Chưa làm, chờ user xác nhận có cần không.
+
+---
+
+## Session 2026-08-11Z — Import from Inventor (add local) vẫn ra Part Number của .idw
+
+### Bằng chứng — không phải "chưa làm", mà là "làm nhưng THẤT BẠI"
+```
+Bước 2/4: Đang trích xuất iProperties từ model...
+  CẢNH BÁO: Không tìm thấy Referenced Model — fallback đọc từ drawing.
+  iProperties: PartNumber='2000066179', Title='Axle'
+```
+`GetReferencedModel()` trả null → rơi về đọc iProperties của chính .idw. Session Y kết luận "Add from
+Inventor đã đúng sẵn" là **dựa vào ý ĐỊNH trong code, không kiểm chứng bằng log** — kết luận đó sai.
+
+### Nguyên nhân
+Hàm cũ chỉ có MỘT đường: `view.ReferencedDocumentDescriptor.ReferencedDocument`. Property này chỉ trả
+document ĐANG ĐƯỢC NẠP. Mở .idw local mà model .ipt/.iam không nằm trong workspace/project của Inventor
+thì Inventor không nạp model → luôn null.
+
+### Đã sửa — `FittingManagementService.IdwImport.Inventor.cs`
+`GetReferencedModel(invApp, drawingDoc, idwPath, openedByUs)` thử LẦN LƯỢT 4 đường, log rõ đường nào ăn:
+1. `drawingDoc.ReferencedDocuments` — model đã nạp sẵn.
+2. `view.ReferencedDocumentDescriptor.ReferencedDocument` — cách cũ, giữ lại.
+3. Lấy đường dẫn từ `ReferencedFileDescriptor.FullFileName` (đọc được KỂ CẢ khi model chưa nạp) → **tự mở**.
+4. File model **CÙNG TÊN** cạnh .idw (`CAS-xxxxxxx.ipt` / `.iam`) → tự mở. Đúng ý user mô tả ban đầu.
+
+- `TryOpenModel` / `SafeFullFileName` / `IsModelFile` (mới); `ModelExtensions = {.ipt, .iam}`.
+- Document nào hàm TỰ MỞ được ghi vào `openedModelDocs` và **đóng ở finally TRƯỚC khi đóng drawing** —
+  đóng drawing trước có thể kéo theo unload model, `Close()` sau đó gọi lên ref đã chết. Không đóng thì
+  Inventor giữ document mở tích luỹ sau mỗi lần import.
+- Cảnh báo fallback nói rõ hậu quả: "Part Number ra sẽ là của .idw, KHÔNG phải của chi tiết."
+- `dotnet build -c Release` — 0 Error, 0 Warning.
+
+### Bài học
+Đã 2 lần trong ngày kết luận sai vì đọc code mà không đọc log (`NOMUTT`, "Inventor đã đúng sẵn").
+Với luồng có sẵn instrumentation thì **đọc plugin.log trước** rồi mới kết luận.
+
+---
+
+## Session 2026-08-11Y — Lấy Part Number từ MODEL (.ipt/.iam) thay vì .idw
+
+### Kiểm tra 2 nguồn — kết luận khác nhau
+- **Add from Inventor: ĐÃ ĐÚNG SẴN, không sửa gì.** `IdwImport.Inventor.cs` (dòng 108-116) gọi
+  `GetReferencedModel(drawingDoc)` để đọc iProperties từ **Referenced Model (IPT/IAM)**, chỉ fallback về
+  drawing khi không tìm thấy model (có ghi CẢNH BÁO vào log). Comment sẵn có ghi rõ:
+  "Drawing iProperties thường rỗng — chỉ fallback khi không tìm thấy model ref".
+- **Add from CAD: SAI, đã sửa.** Phần tra Vault (session X) chỉ tìm `extFilter = ".idw"`.
+
+### Đã sửa — `FittingManagementService.VaultLookup.cs`
+- `FindBestHit`: tìm MỘT lượt với `extFilter = ""` (không lọc đuôi, maxResults 50) rồi tự xếp hạng —
+  rẻ hơn tra riêng từng đuôi.
+- `ExtPriority = { ".ipt", ".iam", ".idw" }` — model trước, bản vẽ sau.
+- **Thứ tự xếp hạng: TÊN trước, ĐUÔI sau**
+  1. Tên (bỏ đuôi) == mã CAS → trong nhóm đó chọn theo ExtPriority.
+  2. Tên bắt đầu bằng mã CAS → cũng theo ExtPriority.
+  3. Không khớp kiểu nào → lấy kết quả đầu.
+  Nếu xếp theo đuôi TRƯỚC thì fitting dạng cụm (`CAS-xxx.iam`) sẽ bị chi tiết con (`CAS-xxx-01.ipt`)
+  chiếm chỗ chỉ vì `.ipt` đứng trước `.iam` — nên tên phải xét trước.
+- Thêm `IsBaseNameEqual`, `PickByExtension`.
+- Log ghi rõ file nào được dùng: `File dùng để lấy thông tin: CAS-0057372→CAS-0057372.ipt, ...`
+  → kiểm chứng được ngay là đang lấy từ model hay từ bản vẽ.
+- `dotnet build -c Release` — 0 Error, 0 Warning.
+
+---
+
 ## Session 2026-08-11X — Add from CAD tự tra Vault theo mã CAS trong tên block
 
 ### Yêu cầu

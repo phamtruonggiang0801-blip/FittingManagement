@@ -42,6 +42,14 @@ namespace MCG_FittingManagement.Models.FittingManagement
         public List<ViewMetadata> Views { get; set; }
 
         /// <summary>
+        /// true = KHÔNG mở được model (.ipt/.iam) nên các property trên đây đọc từ chính BẢN VẼ .idw —
+        /// tức Part Number/Mass là của bản vẽ, KHÔNG phải của chi tiết. Thường xảy ra khi model chưa được
+        /// get từ Vault về máy (local chỉ có .idw). Import pipeline dùng cờ này để tra lại property của
+        /// model trên Vault và ghi đè (xem FillMetadataFromVaultModel).
+        /// </summary>
+        public bool ModelNotResolved { get; set; }
+
+        /// <summary>
         /// Mọi iProperty KHÁC (ngoài 7 field ở trên) đọc được từ Inventor document — duyệt generic qua
         /// toàn bộ PropertySet (bao gồm "User Defined Properties", nơi Vault UDP thường map vào). Phục
         /// vụ Customize Grid ở Fitting Table — xem <see cref="CatalogItem.ExtraProperties"/>.

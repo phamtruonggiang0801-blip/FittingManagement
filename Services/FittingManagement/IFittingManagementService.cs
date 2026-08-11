@@ -35,6 +35,8 @@ namespace MCG_FittingManagement.Services.FittingManagement
         /// <summary>
         /// Tra Vault theo mã CAS trong BlockName để điền sẵn Part Number / Title / Description /
         /// Revision / Designer cho fitting vừa pick từ CAD — user khỏi nhập tay.
+        /// Lấy từ MODEL (.ipt/.iam) cùng tên trước, .idw chỉ là phương án cuối — Part Number/Mass là
+        /// iProperty của model, .idw chỉ là bản vẽ nên property thường rỗng.
         /// CHỈ điền field đang trống (block đã có attribute thì dữ liệu trên block mới đúng).
         /// Vault không kết nối được hoặc không tìm thấy CAS → trả 0, user nhập tay như cũ.
         /// Trả về số item được điền thêm ít nhất 1 field.
