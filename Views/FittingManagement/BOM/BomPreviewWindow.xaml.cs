@@ -114,17 +114,18 @@ namespace MCG_FittingManagement.Views.FittingManagement
         private void InitializeEmptyGrid()
         {
             _bomDataTable = new DataTable();
-            _bomDataTable.Columns.Add("Vault Name", typeof(string));
-            _bomDataTable.Columns.Add("Type", typeof(string));
-            _bomDataTable.Columns.Add("Part ID", typeof(string));
-            _bomDataTable.Columns.Add("XClass", typeof(string));
-            _bomDataTable.Columns.Add("Description", typeof(string));
+            foreach (var h in EquipmentFixedColumns) _bomDataTable.Columns.Add(h, typeof(string));
             GridBomMatrix.ItemsSource = _bomDataTable.DefaultView;
         }
 
         // Cột cố định của form Hull BOM (theo template Excel).
         private static readonly HashSet<string> HullFixedColumns = new HashSet<string>
         { "POS.", "Vault name", "Part ID", "X.Class", "Description" };
+
+        // Equipment dùng ĐÚNG bộ cột thuộc tính như Hull, chỉ bỏ "POS." (Pos của Equipment nằm ở từng cột
+        // "<panel> Pos" theo panel, không phải 1 giá trị chung cho cả dòng).
+        private static readonly string[] EquipmentFixedColumns =
+        { "Vault name", "Part ID", "X.Class", "Description" };
 
         private void GridBomMatrix_AutoGeneratingColumn(object sender, DataGridAutoGeneratingColumnEventArgs e)
         {
@@ -144,41 +145,248 @@ namespace MCG_FittingManagement.Views.FittingManagement
             // ---- Form Hull BOM (POS. | Vault name | Part ID | X.Class | Description | Detail Qty...) ----
             if (_mode == BomMode.Hull)
             {
-                e.Column.IsReadOnly = true; // Pos sửa ở Item Library; grid Hull chỉ hiển thị.
+                e.Column.IsReadOnly = true; // Pos sửa ở Item Library; các cột thông tin chỉ hiển thị.
                 if (e.PropertyName == "Description")
                     e.Column.Width = new DataGridLength(1, DataGridLengthUnitType.Star);
                 else if (!HullFixedColumns.Contains(e.PropertyName))
                 {
-                    // Cột Detail (Qty) — canh giữa, nền xanh nhạt như cột Qty cũ.
-                    var st = new Style(typeof(DataGridCell));
-                    st.Setters.Add(new Setter(BackgroundProperty, new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(240, 248, 255))));
-                    st.Setters.Add(new Setter(ForegroundProperty, System.Windows.Media.Brushes.Black));
-                    e.Column.CellStyle = st;
+                    // Cột Detail (Qty) — nền xanh nhạt, ô đã sửa tay chuyển vàng. Sửa bằng double-click
+                    // (mở QtyInputWindow), KHÔNG mở edit trực tiếp trên grid — xem GridBomMatrix_MouseDoubleClick.
+                    e.Column.CellStyle = BuildQtyCellStyle(e.PropertyName);
                 }
                 return;
             }
 
-            if (e.PropertyName == "Vault Name" || e.PropertyName == "Type" || e.PropertyName == "Part ID" || e.PropertyName == "XClass" || e.PropertyName == "Description")
+            if (EquipmentFixedColumns.Contains(e.PropertyName))
             {
                 e.Column.IsReadOnly = true;
                 if (e.PropertyName == "Description") e.Column.Width = new DataGridLength(1, DataGridLengthUnitType.Star);
-                if (e.PropertyName == "Type") e.Column.Header = "Hierarchy";
             }
             else if (e.PropertyName.EndsWith(" Qty") || e.PropertyName.EndsWith(" Pos"))
             {
                 bool isPosColumn = e.PropertyName.EndsWith(" Pos");
-                // Hull: Pos được sửa trực tiếp ở Item Library (Auto-Assign Pos / Edit Properties) rồi
-                // kéo qua bằng "Sync Pos from Item Lib" — không cho sửa tay trên grid này nữa.
-                e.Column.IsReadOnly = !isPosColumn || _mode == BomMode.Hull;
-                Style cellStyle = new Style(typeof(DataGridCell));
-                var color = e.PropertyName.EndsWith(" Qty")
-                    ? System.Windows.Media.Color.FromRgb(240, 248, 255)
-                    : System.Windows.Media.Color.FromRgb(255, 250, 205);
-                cellStyle.Setters.Add(new Setter(BackgroundProperty, new System.Windows.Media.SolidColorBrush(color)));
-                cellStyle.Setters.Add(new Setter(ForegroundProperty, System.Windows.Media.Brushes.Black));
-                e.Column.CellStyle = cellStyle;
+                if (isPosColumn)
+                {
+                    // Hull: Pos được sửa trực tiếp ở Item Library (Auto-Assign Pos / Edit Properties) rồi
+                    // kéo qua bằng "Sync Pos from Item Lib" — không cho sửa tay trên grid này nữa.
+                    e.Column.IsReadOnly = _mode == BomMode.Hull;
+                    Style posStyle = new Style(typeof(DataGridCell));
+                    posStyle.Setters.Add(new Setter(BackgroundProperty,
+                        new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(255, 250, 205))));
+                    posStyle.Setters.Add(new Setter(ForegroundProperty, System.Windows.Media.Brushes.Black));
+                    e.Column.CellStyle = posStyle;
+                }
+                else
+                {
+                    // Cột Qty — sửa tay bằng double-click (QtyInputWindow), ô đã sửa chuyển vàng.
+                    e.Column.IsReadOnly = true;
+                    e.Column.CellStyle = BuildQtyCellStyle(e.PropertyName);
+                }
             }
         }
+
+        #region Manual quantity editing
+
+        // Ngăn cách giữa khóa dòng và tên cột trong khóa ô — ký tự này không xuất hiện trong tên fitting.
+        private const string CELL_KEY_SEP = "|@|";
+
+        private static readonly System.Windows.Media.Brush QtyNormalBrush =
+            Freeze(new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(240, 248, 255)));
+        // Vàng: dấu hiệu ô đã bị sửa TAY, số không còn khớp với kết quả quét.
+        private static readonly System.Windows.Media.Brush QtyManualBrush =
+            Freeze(new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(255, 224, 102)));
+
+        private static System.Windows.Media.Brush Freeze(System.Windows.Media.SolidColorBrush b)
+        {
+            b.Freeze();
+            return b;
+        }
+
+        /// <summary>Style cho cột số lượng: nền đổi theo việc ô đó đã bị sửa tay hay chưa.</summary>
+        private Style BuildQtyCellStyle(string columnName)
+        {
+            var st = new Style(typeof(DataGridCell));
+            // Binding "." → DataContext của ô chính là DataRowView của dòng; converter tự tra bảng sửa tay.
+            st.Setters.Add(new Setter(BackgroundProperty, new System.Windows.Data.Binding(".")
+            {
+                Converter = new ManualQtyBrushConverter(_mode, columnName)
+            }));
+            st.Setters.Add(new Setter(ForegroundProperty, System.Windows.Media.Brushes.Black));
+            st.Setters.Add(new Setter(ToolTipProperty, "Double-click to edit. Manually edited cells turn yellow."));
+            return st;
+        }
+
+        /// <summary>Trả về nền vàng nếu ô (dòng + cột) đã được user sửa tay.</summary>
+        private class ManualQtyBrushConverter : System.Windows.Data.IValueConverter
+        {
+            private readonly BomMode _mode;
+            private readonly string _column;
+
+            public ManualQtyBrushConverter(BomMode mode, string column)
+            {
+                _mode = mode;
+                _column = column;
+            }
+
+            public object Convert(object value, Type targetType, object parameter, System.Globalization.CultureInfo culture)
+            {
+                var drv = value as System.Data.DataRowView;
+                if (drv == null) return QtyNormalBrush;
+
+                string key = BuildRowKey(drv.Row) + CELL_KEY_SEP + _column;
+                return BomScanCache.GetManualQty(_mode).ContainsKey(key) ? QtyManualBrush : QtyNormalBrush;
+            }
+
+            public object ConvertBack(object value, Type targetType, object parameter, System.Globalization.CultureInfo culture)
+            {
+                throw new NotSupportedException();
+            }
+        }
+
+        /// <summary>
+        /// Khóa nhận dạng 1 dòng fitting, phải BỀN qua các lần scan lại (không dùng chỉ số dòng vì thứ tự
+        /// dòng đổi khi scan thêm khung mới).
+        /// </summary>
+        private static string BuildRowKey(DataRow row)
+        {
+            var cols = row.Table.Columns;
+            string vault = cols.Contains("Vault name") ? System.Convert.ToString(row["Vault name"])
+                         : cols.Contains("Vault Name") ? System.Convert.ToString(row["Vault Name"]) : "";
+            string partId = cols.Contains("Part ID") ? System.Convert.ToString(row["Part ID"]) : "";
+            string type = cols.Contains("Type") ? System.Convert.ToString(row["Type"]) : "";
+            return $"{vault}|{partId}|{type}";
+        }
+
+        /// <summary>
+        /// Tên cột DataTable của 1 cột trên grid. `SortMemberPath` chỉ được gán cho cột có dấu chấm
+        /// (xem GridBomMatrix_AutoGeneratingColumn) nên phải lần thêm binding path rồi Header.
+        /// </summary>
+        private static string GetColumnName(DataGridColumn col)
+        {
+            if (col == null) return null;
+            if (!string.IsNullOrEmpty(col.SortMemberPath)) return col.SortMemberPath;
+
+            var bound = col as DataGridBoundColumn;
+            var binding = bound != null ? bound.Binding as System.Windows.Data.Binding : null;
+            string path = binding != null && binding.Path != null ? binding.Path.Path : null;
+            if (!string.IsNullOrEmpty(path))
+            {
+                // Binding kiểu indexer "[tên cột]" → bóc ngoặc vuông.
+                if (path.StartsWith("[") && path.EndsWith("]")) path = path.Substring(1, path.Length - 2);
+                return path;
+            }
+            return col.Header as string;
+        }
+
+        /// <summary>
+        /// Double-click vào ô số lượng → mở hộp thoại nhập số, tự ghi vào DataTable.
+        ///
+        /// KHÔNG dùng cơ chế edit sẵn có của DataGrid: cột Detail Hull có dấu chấm trong tên nên phải bind
+        /// kiểu indexer "[Det. 1]", lúc DataGrid commit ô thì BindingGroup của dòng ném
+        /// NullReferenceException → AutoCAD tắt (đã gặp thật). Ghi thẳng vào DataRow ngoài edit transaction
+        /// thì không dính lỗi đó.
+        /// Cả thân hàm bọc try/catch: exception lọt ra khỏi event handler WPF là crash cả AutoCAD.
+        /// </summary>
+        private void GridBomMatrix_MouseDoubleClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
+        {
+            try
+            {
+                var cell = FindVisualParent<DataGridCell>(e.OriginalSource as System.Windows.DependencyObject);
+                if (cell == null) return;
+
+                string column = GetColumnName(cell.Column);
+                var drv = cell.DataContext as System.Data.DataRowView;
+                if (drv == null || string.IsNullOrEmpty(column)) return;
+
+                // Chỉ cột số lượng mới sửa được (cột thông tin và cột Pos bỏ qua).
+                if (!_bomDataTable.Columns.Contains(column)) return;
+                if (_bomDataTable.Columns[column].DataType != typeof(int)) return;
+
+                var row = drv.Row;
+                int current = row[column] is int ? (int)row[column] : 0;
+
+                string vault = row.Table.Columns.Contains("Vault name") ? System.Convert.ToString(row["Vault name"])
+                             : row.Table.Columns.Contains("Vault Name") ? System.Convert.ToString(row["Vault Name"]) : "";
+
+                var dlg = new QtyInputWindow($"{vault} — {column}", current) { Owner = this };
+                if (dlg.ShowDialog() != true) return;
+
+                int qty = dlg.Quantity;
+                row[column] = qty > 0 ? (object)qty : System.DBNull.Value;   // 0 → để trống như ô không có số
+
+                string key = BuildRowKey(row) + CELL_KEY_SEP + column;
+                BomScanCache.SetManualQty(_mode, key, qty);
+                Debug.WriteLine($"{LOG_PREFIX} Manual edit: {key} = {qty}");
+
+                // Ép binding nền tính lại (converter tra bảng sửa tay → ra vàng). KHÔNG gán
+                // cell.Background trực tiếp: local value sẽ dính lại khi DataGrid tái dùng container
+                // lúc cuộn, làm ô của dòng khác cũng vàng oan.
+                var bg = System.Windows.Data.BindingOperations.GetBindingExpression(cell, BackgroundProperty);
+                if (bg != null) bg.UpdateTarget();
+                else cell.Background = QtyManualBrush;
+
+                TxtStatus.Text = $"{column} of {vault} set to {qty} manually.";
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"{LOG_PREFIX} MouseDoubleClick error: {ex.Message}");
+                FileLogger.LogException(LOG_PREFIX, "GridBomMatrix_MouseDoubleClick", ex);
+            }
+        }
+
+        /// <summary>Leo ngược visual tree tìm phần tử cha thuộc kiểu T.</summary>
+        private static T FindVisualParent<T>(System.Windows.DependencyObject child) where T : System.Windows.DependencyObject
+        {
+            while (child != null)
+            {
+                var hit = child as T;
+                if (hit != null) return hit;
+                child = System.Windows.Media.VisualTreeHelper.GetParent(child);
+            }
+            return null;
+        }
+
+        /// <summary>Đắp lại các giá trị sửa tay lên bảng vừa dựng từ dữ liệu scan.</summary>
+        private void ApplyManualOverrides()
+        {
+            var manual = BomScanCache.GetManualQty(_mode);
+            if (manual.Count == 0) return;
+
+            int applied = 0;
+            foreach (DataRow row in _bomDataTable.Rows)
+            {
+                string rowKey = BuildRowKey(row);
+                foreach (DataColumn col in _bomDataTable.Columns)
+                {
+                    if (col.DataType != typeof(int)) continue;
+
+                    int qty;
+                    if (!manual.TryGetValue(rowKey + CELL_KEY_SEP + col.ColumnName, out qty)) continue;
+
+                    row[col] = qty > 0 ? (object)qty : System.DBNull.Value;
+                    applied++;
+                }
+            }
+            Debug.WriteLine($"{LOG_PREFIX} Re-applied {applied} manual quantity cell(s).");
+        }
+
+        /// <summary>Bỏ mọi giá trị sửa tay, trả bảng về đúng số quét được.</summary>
+        private void MenuItemResetManualQty_Click(object sender, RoutedEventArgs e)
+        {
+            int count = BomScanCache.GetManualQty(_mode).Count;
+            if (count == 0) { TxtStatus.Text = "No manually edited cell."; return; }
+
+            var answer = MessageBox.Show(
+                $"Discard {count} manually edited quantity cell(s) and show the scanned numbers again?",
+                "Reset Manual Quantities", MessageBoxButton.YesNo, MessageBoxImage.Question);
+            if (answer != MessageBoxResult.Yes) return;
+
+            BomScanCache.ClearManualQty(_mode);
+            if (_lastScanResults != null) RebuildBomTable(_lastScanResults);
+            TxtStatus.Text = $"{count} manual edit(s) discarded.";
+        }
+
+        #endregion
 
         private void BtnScanDrawing_Click(object sender, RoutedEventArgs e)
         {
@@ -255,10 +463,9 @@ namespace MCG_FittingManagement.Views.FittingManagement
 
             // Hull dùng form riêng theo template Excel: POS. | Vault name | Part ID | X.Class | Description
             // | (mỗi Detail = 1 cột Qty). Equipment giữ nguyên form ma trận cũ.
-            if (_mode == BomMode.Hull) { RebuildHullTable(data); return; }
+            if (_mode == BomMode.Hull) { RebuildHullTable(data); ApplyManualOverrides(); return; }
 
-            string[] headers = { "Vault Name", "Type", "Part ID", "XClass", "Description" };
-            foreach (var h in headers) _bomDataTable.Columns.Add(h, typeof(string));
+            foreach (var h in EquipmentFixedColumns) _bomDataTable.Columns.Add(h, typeof(string));
 
             var uniqueContainers = data.Select(r => r.PanelName).Distinct().OrderBy(p => p).ToList();
             foreach (var container in uniqueContainers)
@@ -267,19 +474,22 @@ namespace MCG_FittingManagement.Views.FittingManagement
                 _bomDataTable.Columns.Add($"{container} Pos", typeof(string));
             }
 
+            // Thứ tự dòng bám theo thứ tự fitting trong Fitting Table (CategorySortOrder) để việc đánh POS
+            // trên grid khớp với cây bên đó. Accessory xếp NGAY SAU fitting cha (dùng rank của ParentPartId).
+            var catalogRank = BuildCatalogOrderMap();
             var groupedFittings = data
                 .GroupBy(r => new { r.VaultName, r.ParentPartId, r.IsAccessory })
-                .OrderBy(g => g.Key.IsAccessory ? g.Key.ParentPartId : g.Key.VaultName)
-                .ThenBy(g => g.Key.IsAccessory).ThenBy(g => g.Key.VaultName);
+                .OrderBy(g => RankOf(catalogRank, g.Key.IsAccessory ? g.Key.ParentPartId : g.First().PartId))
+                .ThenBy(g => g.Key.IsAccessory ? 1 : 0)
+                .ThenBy(g => g.Key.VaultName, StringComparer.OrdinalIgnoreCase);
 
             foreach (var group in groupedFittings)
             {
                 DataRow newRow = _bomDataTable.NewRow();
-                newRow["Vault Name"]   = group.Key.VaultName;
-                newRow["Type"]         = group.Key.IsAccessory ? $"  ↳ Acc. of {group.Key.ParentPartId}" : "Main Fitting";
+                newRow["Vault name"]   = group.Key.VaultName;
                 newRow["Part ID"]      = group.First().PartId ?? "";
-                newRow["XClass"]       = group.First().XClass ?? "N/A";
-                newRow["Description"]  = group.First().Description ?? "Harvested from CAD";
+                newRow["X.Class"]      = group.First().XClass ?? "";
+                newRow["Description"]  = group.First().Description ?? "";
 
                 foreach (var container in uniqueContainers)
                 {
@@ -301,8 +511,49 @@ namespace MCG_FittingManagement.Views.FittingManagement
                 _bomDataTable.Rows.Add(newRow);
             }
 
+            ApplyManualOverrides();
+
             GridBomMatrix.ItemsSource = null;
             GridBomMatrix.ItemsSource = _bomDataTable.DefaultView;
+        }
+
+        /// <summary>
+        /// Map Part ID → thứ hạng hiển thị, dựng ĐÚNG cách cây Categories bên Fitting Table sắp xếp
+        /// (xem <see cref="CatalogTreeBuilder"/>): gom theo PartNumber, sort theo
+        /// <c>CategorySortOrder</c> (chưa từng sắp xếp → xuống cuối), tie-break theo PartNumber.
+        /// Nhờ vậy thứ tự dòng trên BOM khớp thứ tự bên Fitting Table, đánh POS đỡ phải dò qua lại.
+        /// </summary>
+        private Dictionary<string, int> BuildCatalogOrderMap()
+        {
+            var map = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            try
+            {
+                var ctx = ActiveProjectContext.Instance;
+                if (!ctx.HasActiveProject) return map;
+
+                var items = CatalogJsonStore.Read<CatalogItem>(ctx.CatalogFilePath);
+                var ordered = items
+                    .Where(i => !string.IsNullOrWhiteSpace(i.PartNumber))
+                    .GroupBy(i => i.PartNumber, StringComparer.OrdinalIgnoreCase)
+                    .OrderBy(g => g.First().CategorySortOrder ?? int.MaxValue)
+                    .ThenBy(g => g.Key, StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+
+                for (int i = 0; i < ordered.Count; i++) map[ordered[i].Key] = i;
+                Debug.WriteLine($"{LOG_PREFIX} BuildCatalogOrderMap: {map.Count} Part ID.");
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"{LOG_PREFIX} BuildCatalogOrderMap error (giữ thứ tự mặc định): {ex.Message}");
+            }
+            return map;
+        }
+
+        /// <summary>Thứ hạng của 1 Part ID; không có trong catalog → xếp cuối.</summary>
+        private static int RankOf(Dictionary<string, int> map, string partId)
+        {
+            int rank;
+            return !string.IsNullOrEmpty(partId) && map.TryGetValue(partId, out rank) ? rank : int.MaxValue;
         }
 
         /// <summary>
@@ -480,14 +731,19 @@ namespace MCG_FittingManagement.Views.FittingManagement
             if (_lastScanResults == null || _lastScanResults.Count == 0) return;
             var uniqueContainers = _lastScanResults.Select(r => r.PanelName).Distinct().ToList();
 
+            // Đánh POS theo ĐÚNG thứ tự dòng đang hiện trên grid (thứ tự Fitting Table) — nếu không, số POS
+            // chạy một đằng, dòng xếp một nẻo.
+            var catalogRank = BuildCatalogOrderMap();
+
             foreach (var container in uniqueContainers)
             {
                 int posCounter = 1;
                 var recordsInContainer = _lastScanResults
                     .Where(r => r.PanelName == container)
-                    .OrderBy(r => r.IsAccessory ? r.ParentPartId : r.VaultName)
-                    .ThenBy(r => r.IsAccessory)
                     .GroupBy(r => new { r.VaultName, r.ParentPartId, r.IsAccessory })
+                    .OrderBy(g => RankOf(catalogRank, g.Key.IsAccessory ? g.Key.ParentPartId : g.First().PartId))
+                    .ThenBy(g => g.Key.IsAccessory ? 1 : 0)
+                    .ThenBy(g => g.Key.VaultName, StringComparer.OrdinalIgnoreCase)
                     .ToList();
 
                 foreach (var group in recordsInContainer)
@@ -495,10 +751,13 @@ namespace MCG_FittingManagement.Views.FittingManagement
                     string finalPos = posCounter.ToString("D3");
                     foreach (var record in group) record.Position = finalPos;
 
+                    // Nhận dạng dòng bằng Vault name + Part ID (cột "Type" cũ đã bỏ để bảng Equipment
+                    // dùng đúng bộ cột như Hull) — Part ID phân biệt được cả accessory lẫn fitting chính.
+                    string partId = group.First().PartId ?? "";
                     foreach (DataRow row in _bomDataTable.Rows)
                     {
-                        if (row["Vault Name"].ToString() == group.Key.VaultName &&
-                            row["Type"].ToString().Contains("Acc.") == group.Key.IsAccessory)
+                        if (row["Vault name"].ToString() == group.Key.VaultName &&
+                            row["Part ID"].ToString() == partId)
                         {
                             row[$"{container} Pos"] = finalPos;
                         }
@@ -640,18 +899,25 @@ namespace MCG_FittingManagement.Views.FittingManagement
             var sheet2 = new List<string[]> { dataHeaders };
             sheet2.AddRange(dataRows);
 
-            var sheets = new List<KeyValuePair<string, List<string[]>>>
+            var sheets = new List<XlsxSheet>
             {
-                new KeyValuePair<string, List<string[]>>(SafeSheetName(matrixSheet), sheet1),
-                new KeyValuePair<string, List<string[]>>(SafeSheetName(dataSheet), sheet2),
+                new XlsxSheet { Name = SafeSheetName(matrixSheet), Rows = sheet1 },
+                new XlsxSheet { Name = SafeSheetName(dataSheet),   Rows = sheet2 },
             };
             WriteXlsx(path, sheets);
+        }
+
+        /// <summary>1 sheet trong file .xlsx sẽ ghi ra.</summary>
+        private class XlsxSheet
+        {
+            public string Name;
+            public List<string[]> Rows;
         }
 
         // =========================================================================================
         // OpenXML .xlsx writer tối giản (inline strings) — không phụ thuộc Excel/COM.
         // =========================================================================================
-        private static void WriteXlsx(string path, List<KeyValuePair<string, List<string[]>>> sheets)
+        private static void WriteXlsx(string path, List<XlsxSheet> sheets)
         {
             if (File.Exists(path)) File.Delete(path);
             using (var fs = new FileStream(path, FileMode.Create))
@@ -662,7 +928,7 @@ namespace MCG_FittingManagement.Views.FittingManagement
                 AddZipEntry(zip, "xl/workbook.xml", WorkbookXml(sheets));
                 AddZipEntry(zip, "xl/_rels/workbook.xml.rels", WorkbookRelsXml(sheets.Count));
                 for (int i = 0; i < sheets.Count; i++)
-                    AddZipEntry(zip, $"xl/worksheets/sheet{i + 1}.xml", SheetXml(sheets[i].Value));
+                    AddZipEntry(zip, $"xl/worksheets/sheet{i + 1}.xml", SheetXml(sheets[i].Rows));
             }
         }
 
@@ -694,13 +960,17 @@ namespace MCG_FittingManagement.Views.FittingManagement
              + "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"xl/workbook.xml\"/>"
              + "</Relationships>";
 
-        private static string WorkbookXml(List<KeyValuePair<string, List<string[]>>> sheets)
+        private static string WorkbookXml(List<XlsxSheet> sheets)
         {
             var sb = new System.Text.StringBuilder();
             sb.Append("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>");
             sb.Append("<workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheets>");
             for (int i = 0; i < sheets.Count; i++)
-                sb.Append("<sheet name=\"").Append(EscAttr(sheets[i].Key)).Append("\" sheetId=\"").Append(i + 1).Append("\" r:id=\"rId").Append(i + 1).Append("\"/>");
+            {
+                sb.Append("<sheet name=\"").Append(EscAttr(sheets[i].Name))
+                  .Append("\" sheetId=\"").Append(i + 1)
+                  .Append("\" r:id=\"rId").Append(i + 1).Append("\"/>");
+            }
             sb.Append("</sheets></workbook>");
             return sb.ToString();
         }

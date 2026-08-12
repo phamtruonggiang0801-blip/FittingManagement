@@ -117,11 +117,14 @@
                       HorizontalGridLinesBrush="#FFEEEEEE"
                       VerticalGridLinesBrush="#FFEEEEEE"
                       AutoGeneratingColumn="GridBomMatrix_AutoGeneratingColumn"
+                      MouseDoubleClick="GridBomMatrix_MouseDoubleClick"
                       BorderThickness="0">
                 <DataGrid.ContextMenu>
                     <ContextMenu>
                         <MenuItem x:Name="MenuItemSyncPosFromItemLib" Header="Sync Pos from Item Library" Click="BtnSyncPosFromItemLib_Click"
                                   ToolTip="Re-read Project Pos Num from Item Library (project catalog) and refresh this table — Pos is edited in Item Library, not here."/>
+                        <MenuItem x:Name="MenuItemResetManualQty" Header="Reset Manual Quantities" Click="MenuItemResetManualQty_Click"
+                                  ToolTip="Discard every manually edited quantity (yellow cells) and show the scanned numbers again."/>
                     </ContextMenu>
                 </DataGrid.ContextMenu>
             </DataGrid>

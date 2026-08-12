@@ -156,8 +156,10 @@ namespace MCG_FittingManagement.Services.FittingManagement
             foreach (var extracted in duplicateMatches.Select(m => m.Item1))
             {
                 if (!toSkip.Contains(extracted)) continue;
-                result.AddError(extracted.SourceIdwName, "Skipped — fitting already exists in Master Library (user chose not to overwrite).");
-                result.FailCount++;
+                // User CHỦ ĐỘNG chọn không overwrite → đây không phải lỗi: chỉ đếm vào SkippedCount, không
+                // đẩy vào Errors (nếu không dialog kết quả sẽ liệt kê dài dòng + đòi mở log).
+                Debug.WriteLine($"{LOG_PREFIX} Bỏ qua (user không overwrite): {extracted.SourceIdwName}");
+                result.SkippedCount++;
             }
 
             return extractedItems.Where(e => !toSkip.Contains(e)).ToList();

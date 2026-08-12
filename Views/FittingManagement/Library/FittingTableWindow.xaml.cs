@@ -812,101 +812,19 @@ namespace MCG_FittingManagement.Views.FittingManagement
             }
         }
 
-        /// <summary>Dialog kết quả import (mirror phiên bản cũ ở TemplateView) — kèm breakdown Vault +
-        /// chi tiết lỗi từng file, nút Yes mở thư mục log.</summary>
+        /// <summary>
+        /// Dialog kết quả import — CHỈ con số, không kèm đường dẫn log, không hỏi mở thư mục log.
+        /// Chi tiết lỗi đã có sẵn trong plugin.log; user thường không cần và trước đây hộp thoại dài
+        /// lê thê rồi còn bật thêm cửa sổ Explorer.
+        /// </summary>
         private void ShowImportResultDialog(string title, ImportResult result)
         {
-            string message = $"{title} complete.\n\n" +
-                             $"✓ Success: {result.SuccessCount}\n" +
-                             $"✗ Failed:  {result.FailCount}";
+            string message = $"Success: {result.SuccessCount}";
+            if (result.SkippedCount > 0) message += $"\nSkipped: {result.SkippedCount} (already in the project)";
+            if (result.FailCount > 0) message += $"\nFailed:  {result.FailCount}";
 
-            string vaultSection = BuildVaultBreakdown(result);
-            if (!string.IsNullOrEmpty(vaultSection))
-                message += "\n\n" + vaultSection;
-
-            if (result.FailCount > 0 && result.Errors.Count > 0)
-            {
-                int maxErrorsToShow = 8;
-                var errorsToShow = result.Errors.Take(maxErrorsToShow).ToList();
-                message += "\n\n── Error details ──\n" + string.Join("\n", errorsToShow);
-
-                if (result.Errors.Count > maxErrorsToShow)
-                    message += $"\n\n... and {result.Errors.Count - maxErrorsToShow} more (see log).";
-
-                message += $"\n\n── Log ──\n{FileLogger.LogPath}" +
-                           "\n\nClick Yes to open the log folder, No to close.";
-
-                var answer = MessageBox.Show(message, $"{title} Result",
-                    MessageBoxButton.YesNo, MessageBoxImage.Warning);
-                if (answer == MessageBoxResult.Yes) OpenLogFolder();
-            }
-            else
-            {
-                MessageBox.Show(message, $"{title} Result",
-                    MessageBoxButton.OK, MessageBoxImage.Information);
-            }
-        }
-
-        /// <summary>Build breakdown trạng thái Vault cho dialog kết quả import (group theo Status).</summary>
-        private string BuildVaultBreakdown(ImportResult result)
-        {
-            if (result.VaultResults == null || result.VaultResults.Count == 0)
-                return null;
-
-            var successGroup = result.VaultResults.Where(r => r.IsSuccess).ToList();
-            var skipNotInVault = result.VaultResults.Where(r => r.Status == VaultRefreshStatus.SkippedNotInVault).ToList();
-            var skipNoAddIn = result.VaultResults.Where(r => r.Status == VaultRefreshStatus.SkippedNoAddIn).ToList();
-            var skipNotLoggedIn = result.VaultResults.Where(r => r.Status == VaultRefreshStatus.SkippedNotLoggedIn).ToList();
-            var failedGroup = result.VaultResults.Where(r => r.Status == VaultRefreshStatus.Failed).ToList();
-
-            var sb = new System.Text.StringBuilder();
-            sb.AppendLine("── Vault status ──");
-
-            if (successGroup.Count > 0)
-            {
-                sb.AppendLine($"✓ Updated to latest: {successGroup.Count} file(s)");
-                foreach (var r in successGroup.Take(5)) sb.AppendLine($"  • {Path.GetFileName(r.FilePath)}");
-                if (successGroup.Count > 5) sb.AppendLine($"  ... and {successGroup.Count - 5} more");
-            }
-            if (skipNotInVault.Count > 0)
-            {
-                sb.AppendLine($"⚠ Not in Vault: {skipNotInVault.Count} file(s) — used local copy");
-                foreach (var r in skipNotInVault.Take(3)) sb.AppendLine($"  • {Path.GetFileName(r.FilePath)}");
-                if (skipNotInVault.Count > 3) sb.AppendLine($"  ... and {skipNotInVault.Count - 3} more");
-            }
-            if (skipNoAddIn.Count > 0)
-            {
-                sb.AppendLine($"⚠ Vault SDK not available: {skipNoAddIn.Count} file(s) — used local copy");
-                sb.AppendLine($"  → Install Autodesk Vault Client to enable Vault refresh.");
-            }
-            if (skipNotLoggedIn.Count > 0)
-            {
-                sb.AppendLine($"⚠ Not signed in to Vault: {skipNotLoggedIn.Count} file(s) — used local copy");
-                sb.AppendLine($"  → Open \"Autodesk Vault\" (Vault Explorer), sign in, then try again.");
-            }
-            if (failedGroup.Count > 0)
-            {
-                sb.AppendLine($"✗ Vault error: {failedGroup.Count} file(s) — used local copy");
-                foreach (var r in failedGroup.Take(3)) sb.AppendLine($"  • {Path.GetFileName(r.FilePath)}: {r.Message}");
-                if (failedGroup.Count > 3) sb.AppendLine($"  ... and {failedGroup.Count - 3} more (see log).");
-            }
-
-            return sb.ToString().TrimEnd();
-        }
-
-        private void OpenLogFolder()
-        {
-            try
-            {
-                if (File.Exists(FileLogger.LogPath))
-                    Process.Start("explorer.exe", $"/select,\"{FileLogger.LogPath}\"");
-                else
-                    Process.Start("explorer.exe", FileLogger.LogDirectory);
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show($"Cannot open log folder: {ex.Message}", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
-            }
+            var icon = result.FailCount > 0 ? MessageBoxImage.Warning : MessageBoxImage.Information;
+            MessageBox.Show(message, $"{title} Result", MessageBoxButton.OK, icon);
         }
 
         // =========================================================

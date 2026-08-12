@@ -4,6 +4,180 @@
 
 ---
 
+## Session 2026-08-12AT — Gỡ Legacy Fitting Table; Equipment BOM dùng bộ cột + thứ tự như Hull/Fitting Table
+
+### 1. Gỡ hẳn Legacy Fitting Table
+- `Views/FittingManagement/BlockUtilitiesView.xaml`: xoá GroupBox "LEGACY FITTING TABLE (verify)"
+  (2 nút: Scan Table → Set Block Attributes, Scan Table → JSON).
+- `BlockUtilitiesView.xaml.cs`: xoá `BtnAttachLegacyTable_Click`, `BtnScanTableJson_Click`.
+- `IFittingManagementService`: xoá `ScanFittingTableToJson()`, `AttachLegacyTableToBlocks()`.
+- **Xoá file** `Services/FittingManagement/TableImport/FittingManagementService.TableScan.cs` (366 dòng —
+  toàn bộ file chỉ phục vụ 2 hàm trên; `ImportTextCell`/`BuildImportTableBlocks` của Import-from-Drawing
+  nằm ở file khác, KHÔNG ảnh hưởng).
+
+### 2. Equipment BOM: bộ cột thuộc tính giống Hull (bỏ POS.)
+- Thêm `EquipmentFixedColumns = { "Vault name", "Part ID", "X.Class", "Description" }`, dùng chung cho
+  `InitializeEmptyGrid`, `RebuildBomTable` và nhánh style trong `GridBomMatrix_AutoGeneratingColumn`.
+- **BỎ cột "Type" (header "Hierarchy")** — Hull không có cột này; accessory giờ hiện thành dòng thường
+  đúng như bên Hull.
+- Kéo theo: `BtnAutoBalloon_Click` không còn dò `row["Type"].Contains("Acc.")` mà nhận dạng dòng bằng
+  **Vault name + Part ID** (chính xác hơn: Part ID phân biệt được accessory với fitting chính).
+- Cột "X.Class" có dấu chấm → tự động đi vào nhánh binding indexer đã có, không cần sửa thêm.
+
+### 3. Equipment BOM: thứ tự dòng bám theo Fitting Table
+- `BuildCatalogOrderMap()` (mới): đọc catalog của Project đang active, gom theo PartNumber, sort theo
+  `CategorySortOrder ?? int.MaxValue` rồi tie-break PartNumber — **ĐÚNG cách `CatalogTreeBuilder` sắp cây
+  Categories**. Trả map PartId → thứ hạng. Lỗi/không có project → map rỗng, giữ thứ tự cũ.
+- `RankOf(map, partId)`: không có trong catalog → `int.MaxValue` (xuống cuối).
+- `RebuildBomTable` (nhánh Equipment) và `BtnAutoBalloon_Click` cùng dùng thứ tự này; accessory xếp NGAY
+  SAU fitting cha nhờ tra rank theo `ParentPartId` rồi `ThenBy(IsAccessory)`.
+
+### Trạng thái
+- Build: **succeeded, 0 error**. Chưa deploy (AutoCAD đang mở).
+
+### Ghi chú
+- Việc bỏ cột "Type" là cách hiểu theo đúng chữ "bộ cột tương tự Hull". Nếu user vẫn muốn thấy quan hệ
+  accessory → fitting cha thì phải thêm lại cột này (hoặc đánh dấu trong Description).
+
+---
+
+## Session 2026-08-11AS — Gỡ ScanLog, bỏ số thứ tự trên cây Category, rút gọn dialog kết quả import
+
+### 1. Bỏ sheet ScanLog (revert AR)
+- `BomPreviewWindow`: xoá `BuildAuditRows()`, `FormatHandles()`, tham số `auditRows` của `WriteExcelFile`,
+  field `XlsxSheet.Hidden` và nhánh `state="hidden"` trong `WorkbookXml`.
+  Giữ lại class `XlsxSheet` (đã thay `KeyValuePair` — vẫn đúng và gọn hơn).
+- `BomScanCache`: xoá `GetScanSummary()` (chỉ phục vụ sheet log).
+- File export trở lại đúng 2 sheet như trước.
+
+### 2. Bỏ đánh số thứ tự trên node Sub Folder (cây Category)
+- `Views/FittingManagement/Library/Shared/CatalogTreeBuilder.cs`:
+  `CategoryName = $"{orderLabel}-{title} ({groupKey})"` → `$"{title} ({groupKey})"`.
+- **`CategorySortOrder` vẫn giữ nguyên** — nó vẫn quyết định THỨ TỰ sắp xếp cho nút ▲/▼, chỉ là không
+  hiện con số ra tên node nữa.
+
+### 3. Import trùng: rút gọn thông báo kết quả
+- `Models/FittingManagement/ImportResult.cs`: thêm `SkippedCount` (bỏ qua có chủ đích ≠ lỗi).
+- `FittingManagementService.IdwImport.ResolveDuplicatesBeforeImport`: fitting user chọn KHÔNG overwrite
+  giờ tính vào `SkippedCount` thay vì `AddError` + `FailCount++` → không còn bị liệt kê như lỗi.
+- `FittingTableWindow.ShowImportResultDialog`: chỉ còn 3 dòng
+  `Success: N` / `Skipped: M (already in the project)` / `Failed: K`.
+  **Bỏ**: breakdown Vault, danh sách chi tiết lỗi, đường dẫn plugin.log, và nút Yes/No mở thư mục log
+  (chính cái popup Explorer mà user thấy thừa).
+- Xoá luôn `BuildVaultBreakdown()` + `OpenLogFolder()` trong file này vì không còn nơi gọi
+  (`BlockUtilitiesView` có bản riêng, không ảnh hưởng).
+
+### Trạng thái
+- Build: **succeeded, 0 error**. Chưa deploy (AutoCAD đang mở).
+
+### Ghi chú
+- Chi tiết lỗi import vẫn ghi đầy đủ trong `%APPDATA%\MCG_FittingManagement\plugin.log`, chỉ là không đẩy
+  lên dialog nữa.
+
+---
+
+## Session 2026-08-11AR — Export Excel: thêm sheet "ScanLog" ẩn để dev kiểm chứng số liệu
+
+### Đã làm
+- **`BomScanCache.GetScanSummary(mode)`** (mới): trả `{ đường dẫn bản vẽ, thời điểm scan, số record }`
+  cho từng lần scan đang cộng dồn.
+- **`BomPreviewWindow`**:
+  - `BuildAuditRows()` (mới) dựng nội dung sheet log, gọi TRÊN UI THREAD trước khi đẩy sang thread ghi file
+    (thread nền không được đụng DataTable/cache).
+    Bố cục: header (thời điểm export, mode, số record) → **SCANNED DRAWINGS** → **HARVESTED RECORDS**
+    (Detail, Vault Name, Part ID, X.Class, Description, Qty, UoM, Is Accessory, Parent Part ID,
+    Parent Block, Is Plan View, Count Plan View Only, Project Pos, Position, Instances,
+    **Handles (hex)**) → **MANUAL QUANTITY OVERRIDES**.
+  - `FormatHandles()`: handle in dạng hex như AutoCAD, cắt sau 50 cái + ghi `(+N more)` để ô không phình.
+    → Dev copy handle, gõ `(handent "xxx")` hoặc select theo handle để đối chiếu đúng đối tượng đã đếm.
+  - Đổi `WriteXlsx` từ `List<KeyValuePair<string, List<string[]>>>` sang class **`XlsxSheet`**
+    { Name, Rows, Hidden }; `WorkbookXml` thêm `state="hidden"` cho sheet ẩn.
+  - Sheet ẩn dạng `hidden` (KHÔNG phải `veryHidden`) ⇒ user/dev chuột phải tab → Unhide là xem được.
+
+### Trạng thái
+- Build: **succeeded, 0 error**. Chưa deploy (AutoCAD đang mở).
+
+### Ghi chú
+- Không mở được Excel trong môi trường sandbox để test file thật; `state="hidden"` là thuộc tính chuẩn
+  của `<sheet>` trong OOXML, phần còn lại của cấu trúc file không đổi. **Cần user mở thử 1 file export**
+  và Unhide sheet ScanLog để xác nhận.
+
+---
+
+## Session 2026-08-11AQ — FIX: sửa số lượng làm VĂNG AutoCAD (NRE trong BindingGroup)
+
+### Lỗi
+Sửa 1 ô số lượng (AP) → hộp thoại "Unhandled exception ... Object reference not set to an instance of an
+object ... at System.Windows.Data.BindingGroup.UpdateValue" → AutoCAD tắt.
+
+### Nguyên nhân
+Cột Detail của Hull BOM có dấu chấm trong tên (`Det. 1`) nên binding phải dùng kiểu **indexer**
+`"[Det. 1]"` (fix cũ cho lỗi ô rỗng). Khi DataGrid commit ô kiểu binding này, `BindingGroup` của DÒNG ném
+`NullReferenceException`. Exception lọt ra khỏi event handler WPF ⇒ AutoCAD chết theo.
+(Phần `Items.Refresh()` trong `CellEditEnding` cũng nguy hiểm tương tự — gọi khi dòng còn đang commit.)
+
+### Đã làm — bỏ hẳn cơ chế edit của DataGrid
+- **`Views/FittingManagement/BOM/QtyInputWindow.cs`** (mới): hộp thoại nhỏ nhập số lượng, dựng bằng code
+  (không XAML). Chỉ cho gõ chữ số, Enter = OK / Esc = Cancel, để trống = 0.
+- **`BomPreviewWindow`**:
+  - **Xoá** `GridBomMatrix_CellEditEnding` + `HighlightManualCell` + `FindVisualChild`; XAML đổi
+    `CellEditEnding` → `MouseDoubleClick`.
+  - Mọi cột trở lại `IsReadOnly = true` ⇒ DataGrid KHÔNG bao giờ mở edit transaction.
+  - `GridBomMatrix_MouseDoubleClick`: hit-test ra `DataGridCell` (`FindVisualParent<T>`), chỉ nhận cột
+    kiểu `int`, mở `QtyInputWindow`, rồi **tự ghi thẳng vào DataRow** — ngoài edit transaction nên không
+    dính lỗi BindingGroup. Toàn bộ bọc try/catch + `FileLogger.LogException`.
+  - Tô vàng bằng `BindingOperations.GetBindingExpression(cell, BackgroundProperty).UpdateTarget()` thay vì
+    gán `cell.Background` — gán local value sẽ DÍNH LẠI khi DataGrid tái dùng container lúc cuộn, làm ô
+    của dòng khác vàng oan.
+
+### Trạng thái
+- Build: **succeeded, 0 error**. Chưa deploy (AutoCAD đang mở).
+
+### Ghi chú API (quan trọng)
+- **Không bao giờ** để exception thoát khỏi event handler WPF trong plugin AutoCAD — mất cả phiên làm việc
+  của user. Handler nào cũng phải try/catch.
+- DataGrid + DataTable có cột tên chứa dấu chấm: **chỉ đọc**. Muốn sửa thì sửa ngoài grid rồi ghi vào
+  DataRow, đừng dùng edit tại chỗ.
+
+---
+
+## Session 2026-08-11AP — Cho sửa TAY số lượng trên grid BOM + tô vàng ô đã sửa
+
+### Đã làm
+- **`BomScanCache`**: thêm kho số lượng sửa tay theo mode — `_manualQty[mode][cellKey] = qty`,
+  API `GetManualQty(mode)` / `SetManualQty(mode, cellKey, qty)` / `ClearManualQty(mode)`.
+  `ClearAll(mode)` xoá luôn phần sửa tay. Tách khỏi `_cache` vì giá trị sửa tay gắn với Ô TRÊN BẢNG
+  (BOM chung nhiều lần scan), không thuộc riêng bản vẽ nào.
+- **`BomPreviewWindow`** — vùng `#region Manual quantity editing`:
+  - Cột số lượng (Hull: cột Detail; Equipment: cột `* Qty`) đổi sang `IsReadOnly = false`.
+  - `BuildQtyCellStyle(col)`: nền bind qua `ManualQtyBrushConverter(mode, col)` → xanh nhạt
+    `#F0F8FF` khi là số quét được, **vàng `#FFE066`** khi ô đã sửa tay. Tooltip nhắc double-click để sửa.
+  - `BuildRowKey(DataRow)` = `Vault name | Part ID | Type` — khóa BỀN qua các lần scan (không dùng chỉ số
+    dòng vì thứ tự dòng đổi khi scan thêm khung).
+  - `GridBomMatrix_CellEditEnding`: validate số nguyên ≥ 0 (sai thì `e.Cancel = true` + báo status),
+    lưu vào cache, rồi `Dispatcher.BeginInvoke` ghi giá trị + `Items.Refresh()` (phải chờ commit xong,
+    nếu không sẽ ném "cannot perform this operation while an edit is in progress"). Ô để trống = 0 → DBNull
+    nên hiện rỗng.
+  - `GetColumnName(column)`: `SortMemberPath` chỉ được gán cho cột có dấu chấm nên phải fallback sang
+    binding path (bóc `[...]`) rồi Header.
+  - `ApplyManualOverrides()` gọi ở cuối cả 2 nhánh dựng bảng ⇒ **scan lại KHÔNG mất số đã sửa tay**.
+  - Context menu thêm **Reset Manual Quantities** (`MenuItemResetManualQty_Click`) — hỏi xác nhận rồi bỏ
+    hết giá trị sửa tay, dựng lại bảng theo số quét.
+
+### Trạng thái
+- Build: **succeeded, 0 error**.
+- **Chưa deploy** vào bundle: AutoCAD vẫn đang mở.
+
+### Bước tiếp theo
+- Test: sửa 1 ô Qty → ô vàng; Scan thêm khung → ô vẫn vàng và giữ số đã sửa; Export Excel lấy số đã sửa.
+
+### Ghi chú
+- Giá trị sửa tay đi vào thẳng `_bomDataTable` nên Export to Excel tự động xuất số đã sửa.
+- Khóa dòng dựa trên Vault name + Part ID + Type: nếu 2 dòng trùng cả 3 giá trị này thì sửa 1 ô sẽ ảnh
+  hưởng dòng kia — thực tế mỗi fitting là 1 dòng duy nhất nên chưa gặp.
+
+---
+
 ## Session 2026-08-11AO — BOM cộng dồn theo TỪNG LẦN SCAN (khung A1), không phải theo file .dwg
 
 ### Làm rõ yêu cầu

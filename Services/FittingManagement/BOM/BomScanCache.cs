@@ -37,6 +37,12 @@ namespace MCG_FittingManagement.Services.FittingManagement
         private static readonly Dictionary<string, BomScanSnapshot> _cache =
             new Dictionary<string, BomScanSnapshot>(StringComparer.OrdinalIgnoreCase);
 
+        // Số lượng user sửa TAY trên grid, theo mode. Key ô = "<row key>|@|<tên cột>" (do View dựng).
+        // Tách khỏi _cache vì bảng là BOM chung của nhiều lần scan/nhiều bản vẽ, còn giá trị sửa tay gắn
+        // với Ô TRÊN BẢNG chứ không thuộc riêng bản vẽ nào; scan lại phải giữ nguyên giá trị đã sửa.
+        private static readonly Dictionary<BomMode, Dictionary<string, int>> _manualQty =
+            new Dictionary<BomMode, Dictionary<string, int>>();
+
         static BomScanCache()
         {
             try
@@ -205,9 +211,38 @@ namespace MCG_FittingManagement.Services.FittingManagement
             return n;
         }
 
+        /// <summary>Bảng số lượng sửa tay của mode (luôn khác null, sửa trực tiếp được).</summary>
+        public static Dictionary<string, int> GetManualQty(BomMode mode)
+        {
+            Dictionary<string, int> map;
+            if (!_manualQty.TryGetValue(mode, out map))
+            {
+                map = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+                _manualQty[mode] = map;
+            }
+            return map;
+        }
+
+        /// <summary>Ghi nhận 1 ô số lượng do user sửa tay.</summary>
+        public static void SetManualQty(BomMode mode, string cellKey, int qty)
+        {
+            if (string.IsNullOrEmpty(cellKey)) return;
+            GetManualQty(mode)[cellKey] = qty;
+            Debug.WriteLine($"{LOG_PREFIX} Manual qty '{cellKey}' = {qty} ({mode}).");
+        }
+
+        /// <summary>Bỏ toàn bộ giá trị sửa tay của mode — bảng trở về đúng số quét được.</summary>
+        public static void ClearManualQty(BomMode mode)
+        {
+            int n = GetManualQty(mode).Count;
+            GetManualQty(mode).Clear();
+            Debug.WriteLine($"{LOG_PREFIX} ClearManualQty({mode}) removed {n} cell(s).");
+        }
+
         /// <summary>Xoá toàn bộ dữ liệu đã cộng dồn của 1 mode (nút "Clear All" trên cửa sổ BOM).</summary>
         public static void ClearAll(BomMode mode)
         {
+            ClearManualQty(mode);
             string suffix = "|" + mode;
             var keys = new List<string>();
             foreach (var kv in _cache)

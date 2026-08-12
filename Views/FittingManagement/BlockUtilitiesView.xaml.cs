@@ -67,56 +67,6 @@ namespace MCG_FittingManagement.Views.FittingManagement
             catch (Exception ex) { MessageBox.Show(ex.Message, "Error", MessageBoxButton.OK, MessageBoxImage.Error); }
         }
 
-        // =========================================================
-        // LEGACY FITTING TABLE (TẠM) — quét bảng fitting cũ → JSON để review/import.
-        // Sẽ được gỡ khỏi Block Utilities sau khi hoàn tất chức năng import.
-        // =========================================================
-        private void BtnAttachLegacyTable_Click(object sender, RoutedEventArgs e)
-        {
-            Autodesk.AutoCAD.Internal.Utils.SetFocusToDwgView();
-            try
-            {
-                string report = _service.AttachLegacyTableToBlocks();
-                if (string.IsNullOrEmpty(report)) return;
-                MessageBox.Show(report, "Legacy Table → Block Attributes", MessageBoxButton.OK, MessageBoxImage.Information);
-            }
-            catch (Exception ex)
-            {
-                FileLogger.LogException("[BlockUtilitiesView]", "BtnAttachLegacyTable_Click", ex);
-                MessageBox.Show(ex.Message, "Error", MessageBoxButton.OK, MessageBoxImage.Error);
-            }
-        }
-
-        private void BtnScanTableJson_Click(object sender, RoutedEventArgs e)
-        {
-            Autodesk.AutoCAD.Internal.Utils.SetFocusToDwgView();
-            try
-            {
-                string json = _service.ScanFittingTableToJson();
-                if (string.IsNullOrEmpty(json)) return;
-
-                var sfd = new SaveFileDialog
-                {
-                    Title = "Save fitting table scan",
-                    Filter = "JSON (*.json)|*.json",
-                    FileName = "FittingTableScan.json"
-                };
-                if (sfd.ShowDialog() != true) return;
-
-                System.IO.File.WriteAllText(sfd.FileName, json);
-
-                var ans = MessageBox.Show(
-                    $"Table scan exported to:\n{sfd.FileName}\n\nOpen the containing folder?",
-                    "Scan Table", MessageBoxButton.YesNo, MessageBoxImage.Information);
-                if (ans == MessageBoxResult.Yes)
-                    Process.Start("explorer.exe", $"/select,\"{sfd.FileName}\"");
-            }
-            catch (Exception ex)
-            {
-                FileLogger.LogException("[BlockUtilitiesView]", "BtnScanTableJson_Click", ex);
-                MessageBox.Show(ex.Message, "Error", MessageBoxButton.OK, MessageBoxImage.Error);
-            }
-        }
 
         // =========================================================
         // DRAWING COLLECTION — gom nhiều .dwg vào bản vẽ hiện hành

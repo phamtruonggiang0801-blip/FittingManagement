@@ -93,13 +93,12 @@ namespace MCG_FittingManagement.Views.FittingManagement
                 {
                     string groupKey = cg.Key;   // Part ID nếu có; else Block Name (File Name)
                     string title = cg.First().Title;
-                    int? sortOrder = cg.First().CategorySortOrder;
-                    string orderLabel = sortOrder.HasValue ? sortOrder.Value.ToString("D3") : "—";
                     string displayTitle = string.IsNullOrWhiteSpace(title) ? "Uncategorized" : title.Trim();
 
+                    // CategorySortOrder vẫn quyết định THỨ TỰ (nút ▲/▼), nhưng KHÔNG hiện số ra tên node nữa.
                     bomNode.Children.Add(new CategoryNode
                     {
-                        CategoryName = $"{orderLabel}-{displayTitle} ({groupKey})",
+                        CategoryName = $"{displayTitle} ({groupKey})",
                         // Sub Folder = ĐÚNG 1 fitting; bên trong là các VIEW của fitting đó, không phải
                         // "fitting(s)" khác nhau — wording phải phản ánh đúng ý nghĩa này.
                         CountLabel = $"({cg.Count()} view(s))",

@@ -128,7 +128,13 @@
       "Bash(perl -i -pe 's|^using MCG_FittingManagement\\\\.Utilities\\\\.FittingManagement;|using MCG_FittingManagement.Utilities;\\\\nusing MCG_FittingManagement.Utilities.FittingManagement;|' Views/FittingManagement/Library/FittingTableWindow.xaml.cs)",
       "Bash(cd \"c:/Users/truonph/Desktop/MCG/AutoCAD/MCG_FittingManagement\" && dotnet build -c Release 2>&1 | grep -E \": error|: warning|Build succeeded|Build FAILED|Warning\\\\\\(s\\\\\\)|Error\\\\\\(s\\\\\\)\" | sort -u | head -5; echo \"--- thu deploy ---\"; if cp bin/Release/MCG_FittingManagement.dll \"/c/ProgramData/Autodesk/ApplicationPlugins/MCG_FittingManagement.bundle/Contents/\" 2>/dev/null; then echo \"DA DEPLOY vao bundle\"; else echo \"AutoCAD dang mo - chua deploy duoc\"; fi)",
       "Bash(git -C '/c/$Recycle.Bin/S-1-5-21-3364472450-260638304-3675286989-21536/$RTWJKL4' show dbf4d61:Services/FittingManagement/BOM/BomScanCache.cs)",
-      "Bash(git -C '/c/$Recycle.Bin/S-1-5-21-3364472450-260638304-3675286989-21536/$RTWJKL4' show dbf4d61 -- Views/FittingManagement/BOM/BomPreviewWindow.xaml.cs)"
+      "Bash(git -C '/c/$Recycle.Bin/S-1-5-21-3364472450-260638304-3675286989-21536/$RTWJKL4' show dbf4d61 -- Views/FittingManagement/BOM/BomPreviewWindow.xaml.cs)",
+      "Bash(powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"mkxlsx.ps1\")",
+      "Bash(command -v python3 python py)",
+      "Bash(grep -rn \"DisplayIndex\\\\|OrderIndex\\\\|Index + 1\\\\|\\\\\"{0}\\\\\\\\. \\\\\"\\\\|DisplayName\" --include=*.cs Views/FittingManagement/Library/FittingTableWindow.xaml.cs)",
+      "Bash(perl -i -ne 'print unless $. >= 873 && $. <= 953' Views/FittingManagement/BOM/BomPreviewWindow.xaml.cs)",
+      "Bash(echo \"exit=$?\")",
+      "Bash(perl -i -ne 'print unless $. >= 830 && $. <= 891' Views/FittingManagement/Library/FittingTableWindow.xaml.cs)"
     ],
     "additionalDirectories": [
       "C:\\Users\\TRANTH\\AppData\\Local\\Temp\\probe4",

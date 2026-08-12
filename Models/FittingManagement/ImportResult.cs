@@ -23,6 +23,12 @@ namespace MCG_FittingManagement.Models.FittingManagement
         /// </summary>
         public List<VaultRefreshResult> VaultResults { get; set; } = new List<VaultRefreshResult>();
 
+        /// <summary>
+        /// So file bi BO QUA co chu dich (vd trung fitting va user chon khong overwrite).
+        /// Tach khoi FailCount vi day khong phai loi — user khong can xem chi tiet hay mo log.
+        /// </summary>
+        public int SkippedCount { get; set; }
+
         /// <summary>Them loi vao danh sach.</summary>
         public void AddError(string fileName, string errorMessage)
         {
