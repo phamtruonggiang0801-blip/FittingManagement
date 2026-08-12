@@ -1,0 +1,158 @@
+<UserControl x:Class="MCG_FittingManagement.Views.FittingManagement.FittingManagerView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Background="#FFF2F2F2"
+             FontSize="11">
+
+    <UserControl.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="FittingStyles.xaml"/>
+            </ResourceDictionary.MergedDictionaries>
+
+            <!-- Tô màu theo kết quả lần gán Position gần nhất (spec mục 4.2):
+                 🔵 Primary = nhóm user chủ động chọn | 🔴 Bumped = dòng bị đẩy số do trùng. -->
+            <Style x:Key="FittingRowStyle" TargetType="DataGridRow">
+                <Style.Triggers>
+                    <DataTrigger Binding="{Binding PositionHighlight}" Value="Primary">
+                        <Setter Property="Foreground" Value="#FF0050C8"/>
+                        <Setter Property="FontWeight" Value="SemiBold"/>
+                    </DataTrigger>
+                    <DataTrigger Binding="{Binding PositionHighlight}" Value="Bumped">
+                        <Setter Property="Foreground" Value="#FFC00000"/>
+                        <Setter Property="FontWeight" Value="SemiBold"/>
+                    </DataTrigger>
+                </Style.Triggers>
+            </Style>
+        </ResourceDictionary>
+    </UserControl.Resources>
+
+    <!-- Bố cục responsive: hàng DataGrid và hàng Properties dùng '*' nên tự co giãn theo chiều
+         cao palette; GridSplitter cho user chỉnh tỉ lệ giữa 2 pane (spec mục 5). -->
+    <Grid Margin="4">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="3*" MinHeight="80"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="2*" MinHeight="60"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- ===== Row 0: Thanh công cụ ===== -->
+        <!-- WrapPanel để nút tự xuống dòng khi user thu hẹp palette. -->
+        <WrapPanel Grid.Row="0" Margin="1,0,1,2">
+            <Button x:Name="BtnAdd" Content="Add  ▾" Style="{StaticResource ToolbarPrimaryButtonStyle}"
+                    Click="BtnAdd_Click" ToolTip="Thêm fitting vào bản vẽ">
+                <Button.ContextMenu>
+                    <ContextMenu>
+                        <MenuItem x:Name="MnuAddFromCad" Header="Add from CAD" Click="MnuAddFromCad_Click"/>
+                        <MenuItem x:Name="MnuAddFromInventor" Header="Add from Inventor" Click="MnuAddFromInventor_Click"/>
+                        <MenuItem x:Name="MnuImportFromDrawing" Header="Import From Drawing" Click="MnuImportFromDrawing_Click"/>
+                    </ContextMenu>
+                </Button.ContextMenu>
+            </Button>
+
+            <Button x:Name="BtnScanFittingTable" Content="Scan Fitting Table" Style="{StaticResource ToolbarButtonStyle}"
+                    Click="BtnScanFittingTable_Click" ToolTip="Quét block fitting trong bản vẽ và nạp lên bảng"/>
+            <Button x:Name="BtnFittingDatabase" Content="Fitting Database" Style="{StaticResource ToolbarButtonStyle}"
+                    Click="BtnFittingDatabase_Click" ToolTip="Mở cửa sổ xem toàn bộ database fitting của bản vẽ"/>
+            <Button x:Name="BtnInsertToCad" Content="Insert to CAD" Style="{StaticResource ToolbarButtonStyle}"
+                    Click="BtnInsertToCad_Click" ToolTip="Đặt fitting đã chọn ra bản vẽ"/>
+            <Button x:Name="BtnInsertFittingTable" Content="Insert Fitting Table" Style="{StaticResource ToolbarButtonStyle}"
+                    Click="BtnInsertFittingTable_Click" ToolTip="Vẽ bảng Fitting Table ra bản vẽ"/>
+        </WrapPanel>
+
+        <!-- ===== Row 1: Bộ lọc =====
+             Dùng CheckBox chứ KHÔNG dùng RadioButton: yêu cầu là "pick cả hai thì show all",
+             điều mà RadioButton (loại trừ lẫn nhau) không làm được. -->
+        <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="2,2,2,4">
+            <CheckBox x:Name="ChkFilterHull" Content="Fittings In Hull" IsChecked="True"
+                      FontWeight="Normal" Margin="0,0,12,0" Checked="Filter_Changed" Unchecked="Filter_Changed"/>
+            <CheckBox x:Name="ChkFilterEquipment" Content="Fittings In Equipment" IsChecked="True"
+                      FontWeight="Normal" Margin="0,0,12,0" Checked="Filter_Changed" Unchecked="Filter_Changed"/>
+            <Button x:Name="BtnAutoNumber" Content="Auto Number" Style="{StaticResource ToolbarButtonStyle}"
+                    Height="20" MinWidth="0" Margin="0" Padding="8,0,8,0" Click="BtnAutoNumber_Click"
+                    ToolTip="Đánh lại Position từ 01 cho toàn bộ fitting đang hiển thị (ghi đè số cũ)"/>
+        </StackPanel>
+
+        <!-- ===== Row 2: Bảng fitting (1 dòng / fitting, gom theo FittingGuid) ===== -->
+        <DataGrid x:Name="GridFittings" Grid.Row="2" Style="{StaticResource FittingDataGridStyle}"
+                  RowStyle="{StaticResource FittingRowStyle}"
+                  SelectionChanged="GridFittings_SelectionChanged"
+                  CellEditEnding="GridFittings_CellEditEnding">
+            <DataGrid.Columns>
+                <DataGridTextColumn Header="File Name" Binding="{Binding FileName}" Width="*" IsReadOnly="True"/>
+                <DataGridTextColumn Header="Part Complete ID" Binding="{Binding PartCompleteId}" Width="110" IsReadOnly="True"/>
+                <DataGridTextColumn Header="Name" Binding="{Binding Name}" Width="*" IsReadOnly="True"/>
+                <!-- Position là cột DUY NHẤT cho sửa tay. Chọn nhiều dòng rồi nhập số vào dòng
+                     đầu ⇒ các dòng sau tự đánh số tiếp (xử lý ở GridFittings_CellEditEnding). -->
+                <DataGridTextColumn x:Name="ColPosition" Header="Pos" Binding="{Binding Position}" Width="50"/>
+                <DataGridTemplateColumn Header="" Width="26">
+                    <DataGridTemplateColumn.CellTemplate>
+                        <DataTemplate>
+                            <Button Content="⌖" Width="20" Height="18" Margin="0" Padding="0" FontSize="12"
+                                    ToolTip="Zoom &amp; highlight fitting này trên bản vẽ"
+                                    Click="BtnZoomToFitting_Click"/>
+                        </DataTemplate>
+                    </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+            </DataGrid.Columns>
+        </DataGrid>
+
+        <GridSplitter Grid.Row="3" Style="{StaticResource PaneGridSplitterStyle}"/>
+
+        <!-- ===== Row 4: Properties pane (collapse/expand được) ===== -->
+        <Expander Grid.Row="4" Header="PROPERTIES" Style="{StaticResource PaneExpanderStyle}">
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <Grid x:Name="PanelProperties">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" MinWidth="90"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+
+                    <TextBlock Grid.Row="0" Grid.Column="0" Text="Part Complete ID" Style="{StaticResource PropertyLabelStyle}"/>
+                    <TextBlock Grid.Row="0" Grid.Column="1" x:Name="TxtPropPartId" Style="{StaticResource PropertyValueStyle}"/>
+
+                    <TextBlock Grid.Row="1" Grid.Column="0" Text="Name" Style="{StaticResource PropertyLabelStyle}"/>
+                    <TextBlock Grid.Row="1" Grid.Column="1" x:Name="TxtPropName" Style="{StaticResource PropertyValueStyle}"/>
+
+                    <TextBlock Grid.Row="2" Grid.Column="0" Text="Description" Style="{StaticResource PropertyLabelStyle}"/>
+                    <TextBlock Grid.Row="2" Grid.Column="1" x:Name="TxtPropDescription" Style="{StaticResource PropertyValueStyle}"/>
+
+                    <TextBlock Grid.Row="3" Grid.Column="0" Text="Mass" Style="{StaticResource PropertyLabelStyle}"/>
+                    <TextBlock Grid.Row="3" Grid.Column="1" x:Name="TxtPropMass" Style="{StaticResource PropertyValueStyle}"/>
+
+                    <TextBlock Grid.Row="4" Grid.Column="0" Text="Material" Style="{StaticResource PropertyLabelStyle}"/>
+                    <TextBlock Grid.Row="4" Grid.Column="1" x:Name="TxtPropMaterial" Style="{StaticResource PropertyValueStyle}"/>
+
+                    <TextBlock Grid.Row="5" Grid.Column="0" Text="Designer" Style="{StaticResource PropertyLabelStyle}"/>
+                    <TextBlock Grid.Row="5" Grid.Column="1" x:Name="TxtPropDesigner" Style="{StaticResource PropertyValueStyle}"/>
+
+                    <TextBlock Grid.Row="6" Grid.Column="0" Text="Revision" Style="{StaticResource PropertyLabelStyle}"/>
+                    <TextBlock Grid.Row="6" Grid.Column="1" x:Name="TxtPropRevision" Style="{StaticResource PropertyValueStyle}"/>
+
+                    <TextBlock Grid.Row="7" Grid.Column="0" Text="UoM" Style="{StaticResource PropertyLabelStyle}"/>
+                    <TextBlock Grid.Row="7" Grid.Column="1" x:Name="TxtPropUoM" Style="{StaticResource PropertyValueStyle}"/>
+
+                    <TextBlock Grid.Row="8" Grid.Column="0" Text="Block Name" Style="{StaticResource PropertyLabelStyle}"/>
+                    <TextBlock Grid.Row="8" Grid.Column="1" x:Name="TxtPropBlockName" Style="{StaticResource PropertyValueStyle}"/>
+
+                    <TextBlock Grid.Row="9" Grid.Column="0" Text="Views" Style="{StaticResource PropertyLabelStyle}"/>
+                    <TextBlock Grid.Row="9" Grid.Column="1" x:Name="TxtPropViews" Style="{StaticResource PropertyValueStyle}"/>
+                </Grid>
+            </ScrollViewer>
+        </Expander>
+
+        <!-- ===== Row 5: Trạng thái ===== -->
+        <TextBlock Grid.Row="5" x:Name="TxtStatus" Style="{StaticResource StatusTextStyle}"
+                   Text="Chưa scan. Bấm Scan Fitting Table để nạp dữ liệu."/>
+    </Grid>
+</UserControl>

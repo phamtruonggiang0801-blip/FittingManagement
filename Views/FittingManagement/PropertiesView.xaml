@@ -1,0 +1,78 @@
+<UserControl x:Class="MCG_FittingManagement.Views.FittingManagement.PropertiesView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Background="#FFF2F2F2"
+             FontSize="11">
+
+    <UserControl.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="FittingStyles.xaml"/>
+            </ResourceDictionary.MergedDictionaries>
+
+            <!-- Dòng cảnh báo (dữ liệu lệch / thiếu) tô đỏ để nổi bật giữa bảng dài. -->
+            <Style x:Key="PropertyRowStyle" TargetType="DataGridRow">
+                <Style.Triggers>
+                    <DataTrigger Binding="{Binding IsWarning}" Value="True">
+                        <Setter Property="Foreground" Value="#FFC00000"/>
+                        <Setter Property="FontWeight" Value="SemiBold"/>
+                    </DataTrigger>
+                </Style.Triggers>
+            </Style>
+        </ResourceDictionary>
+    </UserControl.Resources>
+
+    <Grid Margin="4">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*" MinHeight="100"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- ===== Row 0: Select Object ===== -->
+        <WrapPanel Grid.Row="0" Margin="1,0,1,2">
+            <Button x:Name="BtnSelectObject" Content="Select Object" Style="{StaticResource ToolbarPrimaryButtonStyle}"
+                    Click="BtnSelectObject_Click"
+                    ToolTip="Chọn 1 đối tượng để xem toàn bộ properties và Xrecord (lệnh MCG_GetFittingProperties)"/>
+        </WrapPanel>
+
+        <TextBlock Grid.Row="1" Style="{StaticResource HelperTextStyle}" Margin="2,2,2,6"
+                   Text="Xem properties, Xrecord trên block và entry NOD của đối tượng được chọn. Mục ĐỐI CHIẾU cho biết 2 nơi lưu có lệch nhau không."/>
+
+        <!-- ===== Row 2: Bảng property, gom nhóm theo mục ===== -->
+        <DataGrid x:Name="GridProperties" Grid.Row="2" Style="{StaticResource FittingDataGridStyle}"
+                  IsReadOnly="True" RowHeaderWidth="0"
+                  RowStyle="{StaticResource PropertyRowStyle}">
+            <DataGrid.Columns>
+                <DataGridTextColumn Header="Property" Binding="{Binding Key}" Width="150"/>
+                <DataGridTextColumn Header="Value" Binding="{Binding Value}" Width="*"/>
+            </DataGrid.Columns>
+
+            <DataGrid.GroupStyle>
+                <GroupStyle>
+                    <GroupStyle.ContainerStyle>
+                        <Style TargetType="GroupItem">
+                            <Setter Property="Template">
+                                <Setter.Value>
+                                    <ControlTemplate TargetType="GroupItem">
+                                        <Expander IsExpanded="True" Background="#FFEDEDED" Margin="0,2,0,0">
+                                            <Expander.Header>
+                                                <TextBlock Text="{Binding Name}" FontWeight="SemiBold" Foreground="#FF005E9E"/>
+                                            </Expander.Header>
+                                            <ItemsPresenter/>
+                                        </Expander>
+                                    </ControlTemplate>
+                                </Setter.Value>
+                            </Setter>
+                        </Style>
+                    </GroupStyle.ContainerStyle>
+                </GroupStyle>
+            </DataGrid.GroupStyle>
+        </DataGrid>
+
+        <!-- ===== Row 3: Trạng thái ===== -->
+        <TextBlock Grid.Row="3" x:Name="TxtStatus" Style="{StaticResource StatusTextStyle}"
+                   Text="Chưa chọn đối tượng nào."/>
+    </Grid>
+</UserControl>

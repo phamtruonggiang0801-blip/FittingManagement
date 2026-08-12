@@ -120,8 +120,8 @@ namespace MCG_FittingManagement.Commands
         #region Private Methods
 
         /// <summary>
-        /// Khởi tạo PaletteSet "Fitting Management" với 3 tab:
-        /// Fitting Handle / Fitting Table / Block Utilities.
+        /// Khởi tạo PaletteSet "Fitting Management" với 5 tab:
+        /// Detail Manager / Fitting Manager / Export BOM / Properties / Block Utilities.
         /// Chỉ chạy 1 lần duy nhất trong vòng đời plugin.
         /// </summary>
         private void Initialize()
@@ -131,13 +131,22 @@ namespace MCG_FittingManagement.Commands
             // 1. Tạo PaletteSet với GUID cố định
             _paletteSet = new PaletteSet("Fitting Management", PaletteGuid);
 
-            // 2. Nạp 3 tab — PHẢI thực hiện TRƯỚC khi set Dock/Size
-            //    "Fitting Table" là tab CHÍNH nên đặt ĐẦU TIÊN (index 0).
-            //    LƯU Ý: AutoCAD nhớ thứ tự/vị trí tab theo GUID của PaletteSet. Với user đã mở plugin
-            //    từ bản trước, AutoCAD có thể restore thứ tự tab cũ từ cache GUID — cần Reset Palette
-            //    (hoặc dùng bản cài mới) để thấy thứ tự mới. User mới/máy mới sẽ thấy đúng thứ tự này.
-            _paletteSet.AddVisual("Fitting Table", new TemplateView());
-            _paletteSet.AddVisual("Fitting Handle", new FittingHandleView());
+            // 2. Nạp 5 tab — PHẢI thực hiện TRƯỚC khi set Dock/Size.
+            //
+            //    Cấu trúc tab được thay TOÀN BỘ ở Phase 3 (xem .claude/FITTING_MANAGER_SPEC.md mục 4):
+            //      - BỎ tab "Fitting Handle"  → BOM Export + Ballooning chuyển sang tab "Export BOM"
+            //      - BỎ tab "Fitting Table"   → mở cửa sổ nay là nút "Fitting Database" trong Fitting Manager
+            //      - THÊM Detail Manager / Fitting Manager / Export BOM / Properties
+            //    FittingHandleView.cs và TemplateView.cs được GIỮ LẠI trong repo (không xoá) vì
+            //    Phase 9 còn tái dùng logic BOM/Balloon trong đó — chỉ gỡ khỏi palette.
+            //
+            //    LƯU Ý: AutoCAD nhớ thứ tự/vị trí tab theo GUID của PaletteSet. User đã dùng bản cũ
+            //    PHẢI Reset Palette mới thấy đúng cấu trúc mới — điều này đã được chấp nhận khi chốt
+            //    spec (đổi thứ tự tab sau deploy là ngoại lệ có chủ đích, không phải sơ suất).
+            _paletteSet.AddVisual("Detail Manager", new DetailManagerView());
+            _paletteSet.AddVisual("Fitting Manager", new FittingManagerView());
+            _paletteSet.AddVisual("Export BOM", new ExportBomView());
+            _paletteSet.AddVisual("Properties", new PropertiesView());
             _paletteSet.AddVisual("Block Utilities", new BlockUtilitiesView());
 
             // 3. Thiết lập thuộc tính — SAU AddVisual
@@ -146,7 +155,7 @@ namespace MCG_FittingManagement.Commands
             _paletteSet.Size = new Size(400, 600);
             _paletteSet.KeepFocus = true;
 
-            Debug.WriteLine($"{LOG_PREFIX} PaletteSet khởi tạo THÀNH CÔNG — 3 tab đã đăng ký.");
+            Debug.WriteLine($"{LOG_PREFIX} PaletteSet khởi tạo THÀNH CÔNG — 5 tab đã đăng ký.");
         }
 
         #endregion

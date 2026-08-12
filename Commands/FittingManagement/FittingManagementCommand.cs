@@ -12,13 +12,13 @@ namespace MCG_FittingManagement.Commands.FittingManagement
     {
         private const string LOG_PREFIX = "[FittingCommand]";
 
-        // Kỹ sư chỉ cần gõ 1 lệnh này để mở UI, hoặc dùng lệnh hệ thống MCG_Show
+        // Kỹ sư chỉ cần gõ lệnh này để mở UI
         [CommandMethod("MCG_Fitting", CommandFlags.Modal)]
         public void ShowFittingTools()
         {
             Debug.WriteLine($"{LOG_PREFIX} Kích hoạt lệnh MCG_Fitting...");
-            
-            // Gọi Singleton PaletteManager để bật toàn bộ giao diện (chứa 5 Tab) lên màn hình
+
+            // Gọi Singleton PaletteManager để bật giao diện (3 tab: Fitting Table / Fitting Handle / Block Utilities)
             PaletteManager.Instance.Show();
         }
     }

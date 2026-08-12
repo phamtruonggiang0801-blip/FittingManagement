@@ -1,0 +1,57 @@
+<UserControl x:Class="MCG_FittingManagement.Views.FittingManagement.ExportBomView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Background="#FFF2F2F2"
+             FontSize="11">
+
+    <UserControl.Resources>
+        <ResourceDictionary Source="FittingStyles.xaml"/>
+    </UserControl.Resources>
+
+    <Grid Margin="4">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*" MinHeight="100"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- ===== Row 0: Scan ===== -->
+        <WrapPanel Grid.Row="0" Margin="1,0,1,2">
+            <Button x:Name="BtnScanFittings" Content="Scan Fittings" Style="{StaticResource ToolbarPrimaryButtonStyle}"
+                    Click="BtnScanFittings_Click" ToolTip="Chọn block để quét BOM (A1 = Hull, *_Assy = Equipment)"/>
+        </WrapPanel>
+
+        <!-- ===== Row 1: Bảng BOM =====
+             Cột được dựng ĐỘNG lúc chạy vì header đổi theo tình huống scan (spec mục 4.3):
+               - Block "A1"        → Position | Vault Name | Part ID | X.Class | Description | Detail
+               - Block "9D-04P_Assy" → ... + "<panel>Quantity" + "<panel>Position"
+             Bảng READ-ONLY: dữ liệu chỉ binding từ tab Fitting Manager, không cho sửa tại đây. -->
+        <DataGrid x:Name="GridBom" Grid.Row="1" Style="{StaticResource FittingDataGridStyle}"
+                  IsReadOnly="True" AutoGenerateColumns="False" RowHeaderWidth="0"/>
+
+        <!-- ===== Row 2: Export ===== -->
+        <WrapPanel Grid.Row="2" Margin="1,4,1,2">
+            <Button x:Name="BtnExportBom" Content="Export BOM" Style="{StaticResource ToolbarButtonStyle}"
+                    Click="BtnExportBom_Click"/>
+        </WrapPanel>
+
+        <!-- ===== Row 3: Ballooning =====
+             Automatic / Manual loại trừ lẫn nhau ⇒ RadioButton (khác bộ lọc ở tab Fitting Manager,
+             nơi có thể chọn cả hai nên phải dùng CheckBox).
+             Manual = Place Balloon, Automatic = Mass Auto Balloon (spec mục 4.3). -->
+        <WrapPanel Grid.Row="3" Margin="1,2,1,2" VerticalAlignment="Center">
+            <Button x:Name="BtnPlaceBalloon" Content="Place Balloon" Style="{StaticResource ToolbarButtonStyle}"
+                    Click="BtnPlaceBalloon_Click"/>
+            <RadioButton x:Name="RdoBalloonAuto" Content="Automatic" GroupName="BalloonMode" IsChecked="True"
+                         FontWeight="Normal" VerticalAlignment="Center" Margin="4,0,10,4"/>
+            <RadioButton x:Name="RdoBalloonManual" Content="Manual" GroupName="BalloonMode"
+                         FontWeight="Normal" VerticalAlignment="Center" Margin="0,0,0,4"/>
+        </WrapPanel>
+
+        <!-- ===== Row 4: Trạng thái ===== -->
+        <TextBlock Grid.Row="4" x:Name="TxtStatus" Style="{StaticResource StatusTextStyle}"
+                   Text="Chưa scan BOM."/>
+    </Grid>
+</UserControl>

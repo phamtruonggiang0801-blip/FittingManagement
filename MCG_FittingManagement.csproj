@@ -10,11 +10,20 @@
     <Platforms>x64</Platforms>
     <PluginName>MCG_FittingManagement</PluginName>
 
-    <Timestamp>$([System.DateTime]::Now.ToString("yyyyMMdd_HHmmss"))</Timestamp>
+    <!--
+      AssemblyName phải CỐ ĐỊNH ở mọi cấu hình.
 
-    <!-- Release: tên cố định | Debug: có timestamp -->
-    <AssemblyName Condition="'$(Configuration)' == 'Release'">$(PluginName)</AssemblyName>
-    <AssemblyName Condition="'$(Configuration)' != 'Release'">$(PluginName)_$(Timestamp)</AssemblyName>
+      TRƯỚC ĐÂY Debug dùng $(PluginName)_<timestamp tới giây> ngay tại đây. Điều đó gây lỗi build
+      NGẪU NHIÊN: WPF biên dịch XAML theo 2 pass và sinh ra project phụ *_wpftmp.csproj để dựng
+      assembly tạm — project phụ ĐÁNH GIÁ LẠI property này, nên nếu build vắt qua ranh giới 1 giây
+      thì 2 lần đánh giá ra 2 tên khác nhau. Pass 2 khi đó tìm assembly tạm sai tên và báo
+      "MC3074: The tag '<TênUserControl>' does not exist in XML namespace ..." trỏ vào một file XAML
+      HOÀN TOÀN KHÔNG LIÊN QUAN (thường là FittingTableWindow.xaml / FittingPreviewPane).
+
+      Bản DLL có timestamp (để AutoCAD không khoá file khi NETLOAD nhiều lần) vẫn được tạo — nhưng
+      ở target WriteBuildInfo bên dưới, tức SAU khi build xong và chỉ đánh giá ::Now ĐÚNG MỘT LẦN.
+    -->
+    <AssemblyName>$(PluginName)</AssemblyName>
 
     <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
@@ -26,10 +35,29 @@
     và sync ModuleName trong PackageContents.xml nếu file tồn tại. Dùng XmlPoke (built-in)
     thay cho PowerShell vì PS có thể bị Group Policy chặn (exit 9009) trên một số máy.
   -->
-  <!-- Ghi tên DLL ra file sau mỗi build (dùng bởi build-and-launch.bat) -->
+  <!--
+    Ghi tên DLL ra file sau mỗi build (dùng bởi build-and-launch.bat).
+
+    Debug: copy DLL vừa build sang bản có timestamp rồi ghi TÊN BẢN COPY ra _current_dll_name.txt,
+    để mỗi lần NETLOAD là 1 file mới — AutoCAD đang khoá file cũ vẫn không cản được build kế tiếp.
+    ::Now được đánh giá TRONG target này nên chỉ chạy 1 lần, không còn race với *_wpftmp.csproj
+    (xem giải thích ở PropertyGroup đầu file).
+
+    .pdb KHÔNG cần đổi tên: debug directory nhúng trong DLL vẫn trỏ tới $(PluginName).pdb nằm cùng
+    thư mục, nên breakpoint vẫn hoạt động với bản copy.
+  -->
   <Target Name="WriteBuildInfo" AfterTargets="Build">
-    <WriteLinesToFile File="$(OutputPath)_current_dll_name.txt" Lines="$(AssemblyName)" Overwrite="true" />
-    <Message Text="[Build] $(AssemblyName).dll" Importance="High" />
+    <PropertyGroup>
+      <StampedName Condition="'$(Configuration)' == 'Release'">$(AssemblyName)</StampedName>
+      <StampedName Condition="'$(Configuration)' != 'Release'">$(AssemblyName)_$([System.DateTime]::Now.ToString("yyyyMMdd_HHmmss"))</StampedName>
+    </PropertyGroup>
+
+    <Copy Condition="'$(Configuration)' != 'Release'"
+          SourceFiles="$(OutputPath)$(AssemblyName).dll"
+          DestinationFiles="$(OutputPath)$(StampedName).dll" />
+
+    <WriteLinesToFile File="$(OutputPath)_current_dll_name.txt" Lines="$(StampedName)" Overwrite="true" />
+    <Message Text="[Build] $(StampedName).dll" Importance="High" />
   </Target>
 
   <!-- Release: copy vào C:\CustomTools\Autocad để Install_AutoLoadCadAddin.bat deploy vào bundle -->

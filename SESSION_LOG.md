@@ -4,6 +4,635 @@
 
 ---
 
+## Session 2026-08-12BD — SỬA 3 LỖI phát hiện qua LẦN TEST ĐẦU TIÊN trong AutoCAD
+
+### 🎉 Đây là lần đầu code Phase 1–7a được chạy thật. Kết quả: chạy được, nhưng lộ 3 lỗi.
+Triệu chứng user báo: trên palette chỉ hiện được **File Name**, mọi cột khác trống;
+`CAS-0010334` hiện **3 dòng** thay vì 1; Fitting Database vẫn hiện dữ liệu cũ ở folder cũ.
+
+### Lỗi 1 — BỎ SÓT bước tra Vault (nguyên nhân chính)
+Luồng cũ (`FittingTableWindow.xaml.cs:684-691`) có 3 bước:
+`PickFeaturesFromCad()` → **`EnrichItemsFromVault()`** → ghi catalog.
+Lệnh `MCG_AddFittingFromCad` của Phase 7a **thiếu hẳn bước giữa**.
+
+Vì sao trống sạch: `PickFeaturesFromCad` đọc `PartNumber` từ **attribute `PART_NUMBER` trên block**
+(`VirtualItem.cs:108`), mà block thực tế **không mang sẵn** attribute đó. Bằng chứng: cột `Source`
+trong dữ liệu cũ ghi `Vault` ⇒ toàn bộ Part ID/Name/Originator đều đến TỪ VAULT, không từ block.
+
+**Đã sửa** `Commands/FittingManagement/FittingAddFromCadCommand.cs`: gọi `EnrichItemsFromVault()`
+trước khi ghi, bọc try/catch (Vault hỏng chỉ cảnh báo, KHÔNG chặn luồng), báo số item enriched.
+
+### Lỗi 2 — View không gom nhóm (3 dòng / fitting)
+`FittingRecordWriter` gom view bằng cách so `PartNumber`. PartNumber trống ⇒ không khớp ⇒ mỗi view
+được cấp 1 `FittingGuid` riêng ⇒ 3 dòng. (Properties hiện `Views: 1 (sv)` thay vì `3 (fv, sv, tv)`.)
+
+Vừa là hệ quả của Lỗi 1, vừa là **lỗ hổng thiết kế độc lập**.
+
+**Đã sửa** `FittingRecordWriter`: thay khoá đơn bằng `GroupKeys()` trả **cả hai** khoá
+`pn:<PartID>` và `file:<FileName>`, mỗi record **đăng ký cả hai**, tra theo thứ tự ưu tiên
+Part ID → FileName. Đăng ký cả hai (không phải chỉ khoá đầu) để xử lý trường hợp view đầu tra được
+Vault còn view sau thì không — nếu chỉ lấy 1 khoá, hai bên lệch nhau và fitting lại bị xé đôi.
+`RegisterGroupKeys` KHÔNG ghi đè khoá đã có (fitting đăng ký trước giữ khoá).
+
+### Lỗi 3 (tự phát hiện khi rà) — chưa sync Xrecord → Attribute
+Spec mục 2.3 quy định Attribute là bản sao hiển thị, sync 1 chiều từ nguồn gốc xuống. Phase 7a
+**chưa cài đặt**. Hệ quả: block không hiện đúng thông tin, và **Phase 9 (Export BOM) đọc BOM qua
+attribute** nên sẽ không thấy gì.
+
+**Đã sửa**: thêm `SyncAttributes()` trong `FittingRecordWriter` — tái dùng
+`FittingBlockUtility.EmbedCatalogProperties` + `SyncAttributeReferences` sẵn có.
+Dùng `rec.Position` (giá trị CUỐI CÙNG, có thể giữ từ bản ghi cũ) chứ không dùng giá trị trong item.
+Lỗi ở bước này chỉ log rồi đi tiếp — dữ liệu gốc đã lưu xong, attribute chỉ là bản sao.
+
+### KHÔNG phải lỗi — "Fitting Database vẫn hiện dữ liệu cũ"
+Hai KHO DỮ LIỆU khác nhau: palette đọc **NOD trong bản vẽ**, cửa sổ cũ đọc
+**`FittingCatalog.json` trong Project Folder**. 39 fitting user thấy là dữ liệu cũ của folder cũ.
+Hợp nhất ở **Phase 10**. Đã ghi trong TEST_PROCEDURE mục "đừng báo là bug" nhưng thực tế vẫn rất
+dễ gây hiểu nhầm khi test.
+
+### Trạng thái
+- Build sạch: 0 error, 0 warning. Test hồi quy 17/17 PASS.
+- DLL mới: `MCG_FittingManagement_20260813_061305.dll`
+- ⚠️ **Phải khởi động lại AutoCAD** trước khi NETLOAD bản mới (.NET không unload assembly cũ).
+- `.claude/TEST_PROCEDURE.md` đã cập nhật tên DLL + kỳ vọng mới ở bước 3.
+- Chưa commit.
+
+### Bước tiếp theo
+- Test lại theo `.claude/TEST_PROCEDURE.md`, đặc biệt bước 4 (gom nhóm) và bước 5 (ĐỐI CHIẾU).
+- **Bước 7 (PURGE) vẫn là bài test quyết định, chưa ai chạy.**
+
+---
+
+# 🔴 HAND-OFF — ĐỌC MỤC NÀY TRƯỚC KHI LÀM BẤT CỨ VIỆC GÌ
+*(Chốt lúc 2026-08-12. Xoá mục này khi đã bàn giao xong và công việc tiếp diễn bình thường.)*
+
+## 1. Đang ở đâu
+Dự án đang giữa đợt **tái cấu trúc lớn**: bỏ `FittingCatalog.json`, chuyển sang lưu dữ liệu fitting
+**trong chính bản vẽ** (NOD catalog + Xrecord trên block), đồng thời đổi palette từ 3 tab → 5 tab.
+
+**Spec đầy đủ: `.claude/FITTING_MANAGER_SPEC.md`** — đọc file đó trước, nó là nguồn chuẩn cho toàn
+bộ đợt này (mô hình GUID 2 tầng, schema Xrecord, layout 5 tab, logic Position, lộ trình 12 phase).
+
+| Phase | Nội dung | Trạng thái |
+|---|---|---|
+| 1 | Tầng lưu trữ NOD + Block Xrecord | ✅ code xong, **CHƯA chạy thử** |
+| 2 | Scan Fitting Table (service/cache/command) | ✅ code xong, **CHƯA chạy thử** |
+| 3 | Palette 3 tab → 5 tab + khung UI | ✅ code xong, **CHƯA chạy thử** |
+| 4 | Tab Properties + `MCG_GetFittingProperties` | ✅ code xong, **CHƯA chạy thử** |
+| 5 | Zoom/highlight + hạ tầng binding 2 chiều | ✅ code xong, **CHƯA chạy thử** |
+| 6 | Logic Position | ✅ **17/17 test PASS** (logic thuần) |
+| 7a | Add from CAD ghi Xrecord | ✅ code xong, **CHƯA chạy thử** |
+| 7b | Import Inventor `.idw` + Import từ Drawing | ⬜ CHƯA LÀM |
+| 8–12 | Insert to CAD · Export BOM · FittingTableWindow → viewer · Detail Manager · dọn code chết | ⬜ CHƯA LÀM |
+
+## 2. ⛔ VIỆC CẦN LÀM ĐẦU TIÊN — TEST TRONG AUTOCAD
+**Toàn bộ tầng lưu trữ (Phase 1–5, 7a) chưa từng chạy lần nào.** Không test được ngoài AutoCAD vì
+`Database` cần runtime thật (nuget chỉ là reference assembly). User đã chủ động hoãn việc kiểm chứng
+qua nhiều phase — nay đã đủ công cụ để test, KHÔNG nên xây thêm trước khi test.
+
+```
+1. NETLOAD bin\Debug\MCG_FittingManagement_<timestamp>.dll
+2. MCG_Fitting                    → palette phải hiện đúng 5 tab
+                                    (user cũ phải Reset Palette, AutoCAD cache tab theo GUID)
+3. Fitting Manager → Add ▾ → Add from CAD → chọn block
+                                  → báo "Đã thêm N view block vào catalog của bản vẽ"
+4. Scan Fitting Table             → block vừa thêm phải hiện trên bảng
+5. Properties → Select Object → chọn đúng block đó
+                                  → mục "6. ĐỐI CHIẾU" phải ghi "KHỚP — 2 nơi lưu giống nhau"
+6. ⭐ Chạy lệnh PURGE rồi Scan lại → DỮ LIỆU PHẢI CÒN
+      ↑ BÀI TEST QUYẾT ĐỊNH: toàn bộ lý do tồn tại của tầng NOD là để sống sót qua PURGE.
+        Nếu sai, mô hình template drawing (spec mục 3.1) sụp và phải thiết kế lại.
+7. Copy block sang bản vẽ khác → Scan ở bản vẽ đó → "+N block từ bản vẽ khác" (reconcile)
+8. Position: chọn nhiều dòng, nhập số vào dòng đầu → đánh số tiếp;
+   nhập số đã tồn tại → hỏi renumber, nhóm chọn 🔵 xanh / dòng bị đẩy 🔴 đỏ
+```
+
+## 3. Chưa commit gì — 34 mục đang dirty
+Nhánh `main`, chưa có commit nào cho toàn bộ đợt này.
+- **7 file SỬA**: `CLAUDE.md`(*), `MCG_FittingManagement.csproj`(**), `Commands/PaletteManager.cs`,
+  `Commands/FittingManagement/FittingManagementCommand.cs`, `.claude/PALETTE_GUIDE.md`,
+  `Views/FittingManagement/FittingStyles.xaml`, `SESSION_LOG.md`
+- **~26 file MỚI**: Models(4) · Utilities(5) · Services Scan(4)/Position(2)/Properties(2)/Import(2) ·
+  Commands(3) · Views(8) · `.claude/FITTING_MANAGER_SPEC.md`
+- `Initial Discussion.docx` (tài liệu gốc user gửi) — untracked, cân nhắc có commit hay không.
+- Nên thêm `~$*` vào `.gitignore` (file khoá tạm của Word).
+
+(*) `CLAUDE.md` từng bị cắt cụt do lỡ tay trong IDE (mất dòng cuối mục 13) — **đã khôi phục**.
+    Nếu bạn có ý định sửa thật ở đó thì làm lại.
+
+(**) **`csproj` đã được sửa — user ĐÃ ĐỒNG Ý trước** (CLAUDE.md hạn chế sửa file này).
+    Xem mục 4 bên dưới. Review kỹ phần này khi commit.
+
+## 4. Bẫy đã gặp — đừng mất công điều tra lại
+
+**a) Lỗi `MC3074: The tag 'FittingPreviewPane' does not exist in XML namespace`**
+KHÔNG phải lỗi của `FittingTableWindow.xaml` hay `FittingPreviewPane`. Hai nguyên nhân:
+1. **Race trong csproj (ĐÃ SỬA ở session BA)** — `AssemblyName` Debug chứa timestamp tới giây; WPF
+   sinh project phụ `*_wpftmp.csproj` và **đánh giá lại** property đó, build vắt qua ranh giới 1 giây
+   ⇒ 2 tên khác nhau ⇒ pass 2 tìm sai assembly tạm. Nay `AssemblyName` cố định, DLL timestamp được
+   tạo ở target `WriteBuildInfo` sau build.
+2. **Lỗi C# bất kỳ trong code-behind** ⇒ assembly tạm hỏng ⇒ pass 2 báo MC3074 trỏ vào file XAML
+   không liên quan. ⇒ **Luôn tìm lỗi CS ở ĐẦU output trước**, đừng sửa file XAML bị trỏ tên.
+   Nếu đã hết lỗi CS mà vẫn còn: xoá thư mục `obj` rồi build lại.
+
+**b) `Application` ambiguous (CS0104)** ở mọi file View dùng cả AutoCAD lẫn WPF.
+Giải: `using AcadApp = Autodesk.AutoCAD.ApplicationServices.Application;`
+
+**c) Pick đối tượng từ event handler WPF** nằm ngoài command context của AutoCAD ⇒ dễ vướng
+document lock. Giải: `SetFocusToDwgView()` rồi `doc.SendStringToExecute("MCG_...", true, false, true)`.
+Nếu buộc phải đụng database từ handler thì `doc.LockDocument()`.
+
+**d) Build**: dùng `dotnet build -c Debug --no-incremental`. Test logic thuần:
+`<scratchpad>/PositionTest/` (console net48 tham chiếu thẳng DLL đã build, 17 case).
+⚠️ Harness đang ở scratchpad (tạm) — muốn giữ lâu dài phải chuyển vào repo.
+
+## 5. Quyết định kiến trúc đã CHỐT (đừng mở lại)
+1. Bỏ JSON. **NOD `MCG_FITTING_CATALOG` là nguồn gốc** (sống sót PURGE); Xrecord `MCG_FITTING_DATA`
+   trên BTR là bản tự mô tả (đi theo block khi copy). Ghi **cả hai** qua `FittingCatalogStore.Save`.
+   Lệch nhau ⇒ **NOD thắng**. NOD key = `BlockGuid` (KHÔNG phải FittingGuid).
+2. Attribute (10 tag cũ) = bản sao hiển thị, sync 1 chiều từ Xrecord xuống.
+3. Database = **chỉ bản vẽ đang mở**. Không còn Project Folder, không còn thư viện `.dwg` rời.
+4. Tái dùng fitting giữa dự án = **copy cả file template drawing**, không phải thư viện dùng chung.
+5. Không migrate dữ liệu JSON cũ — bắt đầu lại từ đầu.
+6. Palette 5 tab: `Detail Manager | Fitting Manager | Export BOM | Properties | Block Utilities`.
+   Đã bỏ tab Fitting Handle + Fitting Table. **`FittingHandleView.cs`/`TemplateView.cs` GIỮ LẠI
+   trong repo** (Phase 9 còn tái dùng logic BOM/Balloon), chỉ gỡ khỏi palette.
+7. `FittingTableWindow` → sẽ thành viewer read-only ở Phase 10, mở bằng nút "Fitting Database".
+
+## 6. Điểm CẦN USER XÁC NHẬN (chưa trả lời)
+Spec ghi *"khi filter ở Fittings in Equipment thì sẽ automatic đánh position từ 01"*. Hiện đã cài
+đặt **chỉ điền fitting CHƯA có Position, không ghi đè số user đã gán** — vì ghi đè dữ liệu chỉ do
+một cú tick checkbox là quá rủi ro. Muốn đánh lại toàn bộ thì dùng nút **Auto Number** (có xác nhận).
+→ Nếu user muốn đúng nghĩa đen của spec thì sửa `AutoNumberEquipmentIfNeeded()` thành `onlyEmpty: false`.
+
+## 7. Làm gì tiếp (theo thứ tự)
+1. **Test trong AutoCAD** theo kịch bản mục 2. Sửa bug nếu có.
+2. **Commit** đợt này (review kỹ `csproj`).
+3. **Phase 7b** — trong luồng `.idw`, gọi thêm `FittingRecordWriter.Write()` ngay sau
+   `PublishToCentralLibrary()`. Chỉ THÊM lời gọi, không viết lại (writer đã là đường ghi chung).
+4. Phase 8 → 12 theo lộ trình trong spec mục 8.
+
+---
+
+## Session 2026-08-12BC — PHASE 7a: Add from CAD ghi Xrecord (thay JSON)
+
+### Phạm vi: mới làm 7a, CHƯA làm 7b
+Phase 7 gồm 3 luồng nạp fitting. Đã làm **Add from CAD**; **Import từ Inventor (.idw)** và
+**Import từ Drawing** CHƯA chuyển.
+
+Lý do sắp xếp như vậy: mục tiêu cấp bách nhất của Phase 7 là **có dữ liệu thật để kiểm chứng tầng
+lưu trữ** (6 phase liền chưa chạy thử lần nào). Add from CAD đạt được điều đó mà **không sửa một
+dòng nào của code import đang chạy ổn định** — rủi ro thấp hơn hẳn việc viết lại luồng .idw trước
+khi biết tầng lưu trữ có đúng không.
+
+### Đã làm — 3 file MỚI, 1 file SỬA
+
+- **`Services/FittingManagement/Import/IFittingRecordWriter.cs`** + **`FittingRecordWriter.cs`** —
+  chuyển `CatalogItem` → `FittingRecord` rồi ghi NOD + Xrecord. Đây là ĐƯỜNG GHI CHUNG cho cả 3
+  luồng nạp fitting, nên 7b chỉ cần gọi thêm writer này chứ không phải viết lại.
+- **`Commands/FittingManagement/FittingAddFromCadCommand.cs`** — `MCG_AddFittingFromCad`:
+  gọi `PickFeaturesFromCad()` sẵn có (TÁI DÙNG, không viết lại phần đọc attribute block) → writer.
+- **`Views/FittingManagement/FittingManagerView.xaml.cs`** — menu "Add from CAD" gọi lệnh trên.
+
+### Quy tắc định danh (quan trọng — tránh nhân đôi fitting khi import lại)
+1. Block ĐÃ có record → giữ nguyên `FittingGuid` + `BlockGuid`, chỉ cập nhật thuộc tính.
+2. Cùng `PartNumber` với fitting đã có → dùng lại `FittingGuid` đó ⇒ các view gom về 1 fitting.
+3. Còn lại → sinh mới cả hai.
+Bảng tra được cập nhật NGAY trong vòng lặp, nếu không 3 view của cùng 1 fitting trong cùng 1 lô
+sẽ nhận 3 FittingGuid khác nhau.
+
+**Import lại KHÔNG ghi đè `Position` và `CreatedDate` user đã có** — giữ số đã gán tay.
+
+Ánh xạ field: `PartNumber`→`PartCompleteId`, `Title`→`Name`, `ProjectPosNum`→`Position`.
+
+### Kiểm chứng: 17/17 test PASS (thêm 9 case cho `ParseBlockName`)
+`CAS-0034664_tv`→(CAS-0034664,tv) · `..._tv_1`→(CAS-0034664,tv) — bóc hậu tố trùng tên ·
+`9D-04P_Assy`→(9D-04P,Assy) · `A1`→(A1,"") · rỗng/null an toàn.
+
+⚠️ **GIỚI HẠN ĐÃ BIẾT của `ParseBlockName`**: block tên kiểu `PART_2` (số thật, không phải hậu tố
+trùng) sẽ bị bóc thành `PART`. Chấp nhận được vì hàm này CHỈ là fallback cho block chưa có record —
+record thật luôn lưu `FileName`/`ViewType` tường minh.
+
+### ⛔ TẦNG LƯU TRỮ VẪN CHƯA ĐƯỢC KIỂM CHỨNG
+`Database` của AutoCAD KHÔNG tạo được ngoài AutoCAD (nuget chỉ là reference assembly, không có
+runtime). Nên NOD/Xrecord I/O **bắt buộc phải test trong AutoCAD**. Kịch bản test:
+
+```
+1. NETLOAD bin\Debug\MCG_FittingManagement_<timestamp>.dll
+2. Mở bản vẽ có sẵn vài block  →  lệnh MCG_Fitting  (palette phải hiện 5 tab)
+3. Tab Fitting Manager → Add ▾ → Add from CAD → chọn block
+      ⇒ báo "Đã thêm N view block vào catalog của bản vẽ"
+4. Bấm Scan Fitting Table  ⇒ block vừa thêm phải hiện trên bảng
+5. Tab Properties → Select Object → chọn đúng block đó
+      ⇒ mục "6. ĐỐI CHIẾU" phải ghi "KHỚP — 2 nơi lưu giống nhau"
+6. TEST PURGE (quan trọng nhất): chạy lệnh PURGE xoá block chưa dùng
+      → Scan lại ⇒ dữ liệu PHẢI CÒN (NOD sống sót)
+7. TEST COPY: copy block sang bản vẽ khác → Scan ở bản vẽ đó
+      ⇒ ReconcileFromBlocks phải tự đăng ký lại, báo "+N block từ bản vẽ khác"
+8. TEST POSITION: chọn nhiều dòng, nhập số vào dòng đầu ⇒ đánh số tiếp;
+      nhập số đã tồn tại ⇒ hỏi renumber, nhóm chọn xanh / dòng bị đẩy đỏ
+```
+
+### Trạng thái
+- **Phase 7a XONG.** Build sạch: 0 error, 0 warning. 17/17 test logic thuần PASS.
+- Phase 7b (Import Inventor/.idw + Import từ Drawing) CHƯA làm.
+- Chưa commit. csproj đã sửa ở session BA — cần review khi commit.
+
+### Bước tiếp theo
+- **Nên TEST TRONG AUTOCAD trước khi đi tiếp** (kịch bản ở trên). Nếu tầng lưu trữ có bug, phát
+  hiện bây giờ rẻ hơn nhiều so với sau khi xây thêm Phase 8/9.
+- Sau đó: Phase 7b — gọi `FittingRecordWriter.Write()` ngay sau `PublishToCentralLibrary()`
+  trong luồng .idw (chỉ thêm lời gọi, không viết lại).
+
+---
+
+## Session 2026-08-12BB — PHASE 6: Logic Position (group-fill, duplicate renumber, blue/red)
+
+### ✅ LẦN ĐẦU CÓ KIỂM CHỨNG THẬT — 8/8 test PASS
+Phần `Plan` được thiết kế THUẦN TÍNH TOÁN (không đụng AutoCAD) nên chạy test được ngoài AutoCAD.
+Test harness: `<scratchpad>/PositionTest/` (console net48, tham chiếu thẳng DLL đã build).
+Các case đã phủ: gán tuần tự · giữ số chữ số zero-pad · phát hiện trùng · renumber khi user đồng ý ·
+đẩy số không đẻ ra trùng mới · AutoNumber onlyEmpty · AutoNumber full · input sai.
+⚠️ Harness nằm ở scratchpad (tạm). Muốn giữ lâu dài thì nên chuyển vào repo thành project test.
+
+### Đã làm
+
+**File MỚI (3):**
+- **`Models/FittingManagement/PositionPlan.cs`** — `PositionChangeKind` (None/Primary/Bumped),
+  `PositionChange`, `PositionPlan` (Changes / ConflictPositions / Error).
+- **`Services/FittingManagement/Position/IFittingPositionService.cs`** — interface (CLAUDE.md §6).
+- **`Services/FittingManagement/Position/FittingPositionService.cs`** — `PlanSequential` /
+  `PlanAutoNumber` / `Apply`.
+
+**File SỬA (3):**
+- `Models/FittingManagement/FittingGroup.cs` — thêm `PositionHighlight` (tạm thời, chỉ để hiển thị,
+  KHÔNG lưu xuống Xrecord/NOD).
+- `Views/FittingManagement/FittingManagerView.xaml` — `FittingRowStyle` tô 🔵 Primary / 🔴 Bumped,
+  cột Position có `x:Name="ColPosition"`, `CellEditEnding`, nút **Auto Number**.
+- `Views/FittingManagement/FittingManagerView.xaml.cs` — khối Position: xử lý sửa ô, hỏi khi trùng,
+  auto number Equipment, `CommitPlan`.
+
+### Kiến trúc: TÁCH Plan khỏi Apply
+`Plan*` = tính toán thuần, chưa ghi gì. `Apply` = ghi xuống bản vẽ. Lợi ích:
+(1) hỏi user TRƯỚC khi ghi khi phát hiện trùng, (2) tô màu theo đúng kế hoạch, (3) **test được logic
+mà không cần AutoCAD** — chính nhờ vậy mới có 8 test ở trên.
+
+### Quyết định khi implement
+- **Giữ nguyên số chữ số user nhập**: "005"⇒"006","007" | "01"⇒"02","03". Ảnh Fitting Table dùng
+  3 chữ số còn spec nói Equipment đánh từ "01" (2 chữ số) — cách này thoả cả hai mà không hardcode.
+- **Đánh số từ DÒNG VỪA SỬA trở đi**, không phải từ dòng đầu vùng chọn. User sửa dòng giữa mà tool
+  đổi cả dòng phía trên thì rất bất ngờ; sửa dòng đầu (cách dùng spec mô tả) cho kết quả y hệt.
+- **Đẩy số không đẻ ra trùng mới**: vị trí đích bị fitting KHÔNG đổi chiếm thì nhảy tiếp (test 5).
+- ⚠️ **DIỄN GIẢI SPEC — cần user xác nhận**: spec nói "khi filter ở Fittings in Equipment thì sẽ
+  automatic đánh position từ 01". Đã cài đặt là **CHỈ điền fitting chưa có Position**, KHÔNG ghi đè
+  số user đã gán — vì ghi đè dữ liệu chỉ do một cú tick checkbox là quá rủi ro. Muốn đánh lại toàn
+  bộ thì dùng nút **Auto Number** (có hộp thoại xác nhận).
+- **`_lastHighlight` giữ ngoài `_allGroups`**: `Apply` bắn notifier NGAY trong lúc chạy ⇒ nạp lại xảy
+  ra TRƯỚC khi `Apply` trả về ⇒ FittingGroup bị thay bằng object mới. Không lưu riêng thì màu biến
+  mất ngay. Vì vậy `CommitPlan` ghi `_lastHighlight` TRƯỚC khi gọi `Apply`.
+- **`CellEditEnding` phải hoãn qua `Dispatcher.BeginInvoke`** — lúc sự kiện bắn, binding CHƯA ghi giá
+  trị mới vào object.
+- **Position ghi cho TẤT CẢ view block** của fitting (mọi view chung 1 Position), vào cả NOD lẫn
+  Xrecord. BTR không còn (block bị xoá/đổi tên) thì vẫn ghi NOD — NOD mới là nguồn gốc.
+
+### Trạng thái
+- **Phase 6 XONG.** Build sạch: 0 error, 0 warning.
+- Logic Position ĐÃ kiểm chứng (8/8). Tầng lưu trữ Phase 1+2 vẫn CHƯA (chờ Phase 7 có dữ liệu thật).
+- Chưa commit. csproj đã sửa ở session BA — cần review khi commit.
+
+### Bước tiếp theo
+- Phase 7: chuyển Import từ Inventor/Drawing/CAD sang ghi Xrecord thay JSON.
+  ⚠️ Đây là phase KIỂM CHỨNG toàn bộ tầng lưu trữ. Checklist bắt buộc test:
+  ghi NOD + block Xrecord → đọc lại khớp không · `PURGE` có xoá NOD không ·
+  copy block sang bản vẽ khác → `ReconcileFromBlocks` có nhận ra không · dùng tab Properties
+  (mục ĐỐI CHIẾU) để soi.
+
+---
+
+## Session 2026-08-12BA — PHASE 5: Zoom/highlight + hạ tầng binding 2 chiều — VÀ sửa race trong csproj
+
+### 🔴 QUAN TRỌNG NHẤT: tìm ra nguyên nhân THẬT của lỗi build MC3074
+
+**Hai ghi chú ở session AW và AY đều CHẨN ĐOÁN SAI** ("artifact build cũ", "lỗi C# làm hỏng obj").
+Hai cách đó có vẻ hiệu quả chỉ vì MAY MẮN về thời điểm, không phải vì đúng nguyên nhân.
+
+**Nguyên nhân thật — race condition có sẵn trong `MCG_FittingManagement.csproj` (tồn tại từ trước):**
+```xml
+<Timestamp>$([System.DateTime]::Now.ToString("yyyyMMdd_HHmmss"))</Timestamp>
+<AssemblyName Condition="'$(Configuration)' != 'Release'">$(PluginName)_$(Timestamp)</AssemblyName>
+```
+WPF biên dịch XAML 2 pass, sinh project phụ `*_wpftmp.csproj` để dựng assembly tạm. Project phụ
+**đánh giá lại** property này ⇒ build vắt qua ranh giới 1 giây thì 2 lần đánh giá ra 2 TÊN KHÁC NHAU
+⇒ pass 2 tìm assembly tạm sai tên ⇒ báo `MC3074: The tag 'FittingPreviewPane' does not exist in XML
+namespace ...` trỏ vào file XAML **hoàn toàn không liên quan**.
+
+Vì build hiện mất ~3 giây (dài hơn trước), xác suất vắt qua ranh giới giây gần như 100% ⇒ từ lỗi
+"ngẫu nhiên" chuyển thành lỗi "luôn luôn".
+
+**Kiểm chứng**: `dotnet build -p:AssemblyName=<tên cố định>` ⇒ 0 error ngay lập tức.
+
+### Đã sửa csproj (user ĐỒNG Ý — CLAUDE.md hạn chế sửa file này nên đã hỏi trước)
+- `AssemblyName` nay CỐ ĐỊNH = `$(PluginName)` ở mọi cấu hình ⇒ hết race.
+- Target `WriteBuildInfo` copy DLL sang bản có timestamp SAU khi build xong (`::Now` chỉ đánh giá
+  1 lần, trong target) rồi ghi tên bản copy ra `_current_dll_name.txt`.
+  ⇒ Mục đích ban đầu (mỗi lần NETLOAD 1 file mới, AutoCAD không khoá được build kế tiếp) GIỮ NGUYÊN.
+  ⇒ `.pdb` không cần đổi tên: debug directory trong DLL vẫn trỏ `$(PluginName).pdb` cùng thư mục.
+- **Kiểm chứng: build 4 lần liên tiếp ⇒ 4/4 thành công**, mỗi lần ra 1 DLL timestamp riêng.
+
+### Đã làm (Phase 5)
+
+**File MỚI (3):**
+- **`Utilities/FittingManagement/FittingDataChangedNotifier.cs`** — kênh báo "dữ liệu đổi" cho mọi UI
+  đang mở; nền tảng của **binding 2 chiều**. Có `Batch()` (IDisposable) gộp thông báo cho thao tác
+  hàng loạt — không có nó thì ghi N record bắn N sự kiện ⇒ UI nạp lại N lần, treo máy.
+- **`Services/FittingManagement/Scan/IFittingLocatorService.cs`** — interface + `FittingLocateResult`.
+- **`Services/FittingManagement/Scan/FittingLocatorService.cs`** — zoom & highlight theo BlockGuid.
+
+**File SỬA (2):**
+- `Utilities/FittingManagement/FittingCatalogStore.cs` — `Upsert`/`UpsertMany`/`Remove` nay bắn
+  `FittingDataChangedNotifier`. `UpsertMany` tự bọc trong `Batch()`.
+- `Views/FittingManagement/FittingManagerView.xaml.cs` — nút zoom (bản THẬT, bỏ stub), đăng ký
+  `FittingDataChangedNotifier.Changed` để tự nạp lại, huỷ đăng ký ở `Unloaded`.
+
+### Quyết định khi implement
+- **`GetBlockReferenceIds` thay vì duyệt Model Space** — AutoCAD đã lập chỉ mục sẵn, nhanh hơn nhiều.
+  Lọc `br.OwnerId == modelSpaceId` vì reference lồng trong block khác không có toạ độ tuyệt đối để zoom.
+- **`doc.LockDocument()`** trong locator: hàm được gọi từ event handler WPF (ngoài command context),
+  đụng database mà không lock sẽ ném `eLockViolation`.
+- **"Có definition nhưng 0 reference" là trạng thái HỢP LỆ**, không phải lỗi — sau pivot, Import chỉ
+  tạo definition, fitting chỉ hiện sau khi Insert to CAD. Báo đúng: "Fitting chưa được đặt ra bản vẽ".
+- **Nút zoom lấy fitting từ `DataContext` của nút**, KHÔNG dùng `SelectedItem` — user bấm icon ở dòng
+  chưa được chọn thì vẫn phải đúng dòng đó.
+- **Huỷ đăng ký event static ở `Unloaded`** — quên là rò rỉ bộ nhớ + gọi vào control đã dispose.
+- **`ApplyZoom` giả định plan view thẳng trục WCS** (đúng với bản vẽ fitting 2D của dự án); ở view
+  xoay/3D khung nhìn có thể lệch vì chưa đổi extents sang DCS. Đã ghi chú trong code.
+
+### Trạng thái
+- **Phase 5 XONG.** Build sạch: 0 error, 0 warning, ổn định qua 4 lần build liên tiếp.
+- ⚠️ Vẫn CHƯA chạy thử trong AutoCAD; tầng lưu trữ vẫn chưa có dữ liệu (chờ Phase 7).
+- Chưa commit. **csproj đã bị sửa** — cần review khi commit.
+
+### Bước tiếp theo
+- Phase 6: logic Position (group-fill, duplicate renumber, màu blue/red, auto đánh số cho Equipment).
+
+---
+
+## Session 2026-08-12AZ — PHASE 4: Tab Properties + MCG_GetFittingProperties
+
+### Đã làm
+
+**File MỚI (4):**
+- **`Models/FittingManagement/PropertyEntry.cs`** — dòng name/value kèm `Section` (gom nhóm) và
+  `IsWarning` (View tô đỏ).
+- **`Services/FittingManagement/Properties/IFittingPropertiesService.cs`** — interface (CLAUDE.md §6).
+- **`Services/FittingManagement/Properties/FittingPropertiesService.cs`** — `Inspect(db, entityId)`
+  trả 6 mục: ENTITY / BLOCK / ATTRIBUTES / Xrecord-trên-block / NOD-catalog / **ĐỐI CHIẾU**.
+- **`Commands/FittingManagement/FittingPropertiesCommand.cs`** — `MCG_GetFittingProperties`:
+  pick entity → gọi service → `PropertiesView.PushResult(rows)` + tóm tắt ra command line.
+
+**File SỬA (2):**
+- `Views/FittingManagement/PropertiesView.xaml` — bảng gom nhóm theo Section (GroupStyle + Expander),
+  `PropertyRowStyle` tô đỏ dòng `IsWarning`.
+- `Views/FittingManagement/PropertiesView.xaml.cs` — static `_current` + `PushResult()`; nút
+  Select Object gọi `SetFocusToDwgView()` rồi `SendStringToExecute("MCG_GetFittingProperties ")`.
+
+### Giá trị chính: mục ĐỐI CHIẾU
+So khớp field-by-field giữa Xrecord-trên-block và NOD catalog, kết luận 1 trong 5 trạng thái:
+- Không phải block → không áp dụng
+- Chưa phải fitting (không có dữ liệu ở cả 2 nơi)
+- ⚠️ CHỈ có trong NOD → Xrecord trên block đã MẤT
+- ⚠️ CHỈ có trên block → NOD chưa có entry, cần Scan để reconcile
+- ⚠️ LỆCH n field → liệt kê từng field kèm giá trị 2 bên
+
+Đây là chỗ DUY NHẤT nhìn được 2 nơi lưu có đồng bộ không ⇒ công cụ debug chính cho Phase 7 trở đi.
+
+### Quyết định khi implement
+- **`SendStringToExecute` thay vì gọi thẳng `ed.GetEntity`** trong event handler WPF: pick từ handler
+  nằm NGOÀI command context của AutoCAD, dễ vướng document lock. Cách này đưa việc pick về đúng ngữ
+  cảnh lệnh, đồng thời tái dùng đúng lệnh mà spec yêu cầu.
+- **Dynamic block**: `br.BlockTableRecord` trỏ BTR ẩn danh (`*U…`) không mang Xrecord — `ResolveDefinition`
+  ưu tiên BTR nào thực sự có Xrecord, fallback `DynamicBlockTableRecord`.
+- **Khi block KHÔNG có Xrecord**, vẫn dò NOD theo `BlockName` — để lộ trường hợp "NOD còn dữ liệu
+  nhưng Xrecord trên block đã mất", vốn là dấu hiệu hỏng dữ liệu cần biết chứ không được giấu.
+- **`PropertiesView._current` static** an toàn vì PaletteManager chỉ tạo duy nhất 1 instance.
+  `PushResult` tự marshal về UI thread.
+
+### Trạng thái
+- **Phase 4 XONG.** Build sạch: 0 error, 0 warning.
+- ⚠️ Vẫn CHƯA chạy thử trong AutoCAD. Tầng lưu trữ Phase 1+2 vẫn chưa có dữ liệu để kiểm chứng —
+  nhưng nay ĐÃ CÓ công cụ để kiểm chứng ngay khi Phase 7 ghi được dữ liệu đầu tiên.
+- Chưa commit.
+
+### Bước tiếp theo
+- Phase 5: tab Fitting Manager — hoàn thiện grid, binding 2 chiều với Fitting Database,
+  zoom & highlight theo `BlockGuid`.
+
+---
+
+## Session 2026-08-12AY — PHASE 3: Tái cấu trúc Palette 3 tab → 5 tab
+
+### Đã làm
+
+**Sửa file cũ (2):**
+- **`Commands/PaletteManager.cs`** — `Initialize()` nay đăng ký **5 tab**:
+  `Detail Manager | Fitting Manager | Export BOM | Properties | Block Utilities`.
+  Gỡ `TemplateView` ("Fitting Table") và `FittingHandleView` ("Fitting Handle") khỏi palette.
+  ⚠️ **KHÔNG xoá 2 file view đó** — Phase 9 còn tái dùng logic BOM/Balloon bên trong `FittingHandleView`.
+- **`Views/FittingManagement/FittingStyles.xaml`** — THÊM style cho tab mới (style cũ giữ nguyên để
+  không ảnh hưởng `BlockUtilitiesView`): `ToolbarButtonStyle`, `ToolbarPrimaryButtonStyle`,
+  `PaneExpanderStyle`, `PaneGridSplitterStyle`, `FittingDataGridStyle`, `PropertyLabelStyle`,
+  `PropertyValueStyle`, `StatusTextStyle`.
+
+**File MỚI (8) — 4 tab, mỗi tab .xaml + .xaml.cs:**
+- `DetailManagerView` — Get Detail + grid (No/Detail/Fittings) + Properties pane. Toàn bộ là stub (Phase 11).
+- `FittingManagerView` — tab CHÍNH. Toolbar (Add▾ / Scan Fitting Table / Fitting Database / Insert to CAD /
+  Insert Fitting Table), filter Hull/Equipment, grid 1 dòng/fitting, Properties pane 10 trường.
+- `ExportBomView` — Scan Fittings + grid BOM read-only + Export BOM + Place Balloon (Auto/Manual). Stub (Phase 9).
+- `PropertiesView` — Select Object + bảng Property/Value. Stub (Phase 4).
+
+### Đã đấu nối THẬT (không phải stub)
+- **Scan Fitting Table** → `IFittingScanService` của Phase 2. Đây là lần đầu code Phase 1+2 được gọi từ UI.
+- **Fitting Database** → `FittingTableWindow.ShowOrActivate` (cửa sổ hiện có, Phase 10 sẽ rút thành viewer).
+- **Bộ lọc Hull/Equipment** + **Properties pane** + khôi phục kết quả từ `FittingScanCache` khi mở lại tab.
+
+### Quyết định khi implement
+- **Filter dùng CheckBox, KHÔNG dùng RadioButton** — yêu cầu là "pick cả hai thì show all", RadioButton
+  loại trừ lẫn nhau nên không làm được. Ngược lại Balloon Automatic/Manual thì ĐÚNG là RadioButton.
+  Bỏ tick cả hai = show all (giấu sạch bảng sẽ khiến user tưởng mất dữ liệu).
+- **Pane collapse/expand dùng `Expander` sẵn có của WPF**, không tự viết control mới — ít code, đúng idiom.
+  Resize chiều cao do `GridSplitter` ở Grid cha, không thuộc Expander.
+- **Responsive**: hàng grid/pane dùng `*` + `MinHeight`; toolbar dùng `WrapPanel` để nút tự xuống dòng
+  khi palette bị thu hẹp. Không có Width/Height cứng.
+- **Nút chưa làm KHÔNG im lặng** — hiện MessageBox ghi rõ tên chức năng + phase dự kiến, tránh user
+  tưởng nút hỏng.
+
+### Trạng thái
+- **Phase 3 XONG.** Build sạch: 0 error, 0 warning.
+- ⚠️ Chưa chạy thử trong AutoCAD. Tầng lưu trữ Phase 1+2 vẫn CHƯA kiểm chứng (chưa có gì ghi dữ liệu).
+- Chưa commit.
+
+### Bước tiếp theo
+- Phase 4: tab Properties + lệnh `MCG_GetFittingProperties` — đọc properties + Xrecord của đối tượng
+  được chọn. Đây là công cụ chẩn đoán cho các phase sau.
+
+### Ghi chú API
+- **ĐÍNH CHÍNH ghi chú session AW về lỗi `MC3074`.** Nguyên nhân KHÔNG phải "artifact build cũ".
+  Thực tế: WPF biên dịch XAML 2 pass, giữa 2 pass dựng assembly tạm `*_wpftmp.csproj` từ code-behind.
+  **Bất kỳ lỗi C# nào** trong code-behind ⇒ assembly tạm hỏng ⇒ pass 2 không resolve được type nội bộ
+  ⇒ báo `MC3074` trỏ vào file XAML HOÀN TOÀN KHÔNG LIÊN QUAN (ở đây là `FittingTableWindow.xaml` /
+  `FittingPreviewPane`). **Cách xử lý: tìm lỗi C# thật ở ĐẦU output, đừng sửa file XAML bị trỏ tên.**
+  Nếu đã hết lỗi C# mà vẫn còn ⇒ state hỏng trong `obj/` ⇒ `dotnet clean` + xoá `obj` + build lại.
+- **`Application` bị ambiguous (CS0104)** giữa `Autodesk.AutoCAD.ApplicationServices.Application` và
+  `System.Windows.Application` ở mọi file View dùng cả 2 namespace. Giải bằng alias:
+  `using AcadApp = Autodesk.AutoCAD.ApplicationServices.Application;`
+
+---
+
+## Session 2026-08-12AX — PHASE 2: Scan Fitting Table (service + cache + command)
+
+### Đã làm — 5 file MỚI (không sửa file cũ nào)
+
+- **`Models/FittingManagement/FittingGroup.cs`** — `FittingGroup` (1 fitting logic = N view record
+  cùng `FittingGuid`; có `ViewCount`, `BlockName` đại diện, `ViewTypeSummary`) + `FittingScanResult`
+  (Records / Groups / ReconciledCount / ScannedAt).
+- **`Services/FittingManagement/Scan/IFittingScanService.cs`** — interface theo CLAUDE.md §6.
+- **`Services/FittingManagement/Scan/FittingScanService.cs`** — `Scan(db)` / `ScanActiveDocument()` /
+  `GroupByFitting()`. Thứ tự BẮT BUỘC trong 1 lần scan: reconcile → ReadAll → group.
+- **`Services/FittingManagement/Scan/FittingScanCache.cs`** — cache RAM giữ kết quả scan GẦN NHẤT.
+  Khác `BomScanCache`: CHỈ giữ 1 bản vẽ, không gộp nhiều bản vẽ (sau pivot, database = bản vẽ đang mở
+  nên gộp là sai nghiệp vụ).
+- **`Commands/FittingManagement/FittingScanCommand.cs`** — `MCG_ScanFittingTable`, in kết quả ra
+  command line. Cùng service mà nút "Scan Fitting Table" (phase 5) sẽ gọi.
+
+### Quyết định khi implement
+- **Reconcile phải chạy TRƯỚC ReadAll** — nếu không, block copy từ bản vẽ khác sẽ không hiện ra ở
+  chính lần scan đó. Transaction có Commit vì reconcile ghi vào NOD.
+- **Record thiếu `FittingGuid`** (dữ liệu lỗi) KHÔNG bị bỏ im lặng — cho đứng riêng 1 nhóm với khóa
+  `"orphan:<BlockGuid>"` để user nhìn thấy mà xử lý.
+- **View sắp xếp ổn định** theo (ViewType, BlockName) để "view đại diện" không nhảy giữa 2 lần scan
+  → cột Block Name trên Properties pane mới đứng yên.
+- **Position của nhóm** lấy giá trị đầu tiên KHÁC RỖNG trong các view, không lấy cứng của view đại
+  diện — tránh rơi về rỗng chỉ vì view đại diện chưa được gán.
+
+### Trạng thái
+- **Phase 2 XONG.** Build sạch (`--no-incremental`): 0 error, 0 warning.
+- ⚠️ **CHƯA KIỂM CHỨNG THỰC TẾ.** Chạy `MCG_ScanFittingTable` lúc này luôn ra 0 fitting vì chưa có
+  gì ghi `FittingRecord` vào bản vẽ. User đã CHỌN bỏ qua, kiểm chứng ở Phase 7.
+  ⇒ Toàn bộ tầng lưu trữ Phase 1 + 2 hiện là code chưa từng chạy. Khi làm Phase 7, phải test kỹ:
+  ghi NOD, ghi block Xrecord, đọc lại, gom nhóm, PURGE không xoá NOD, copy block sang bản vẽ khác
+  thì reconcile có nhận ra không.
+- Chưa commit.
+
+### Bước tiếp theo
+- Phase 3: tái cấu trúc `Commands/PaletteManager.cs` → 5 tab
+  (Detail Manager | Fitting Manager | Export BOM | Properties | Block Utilities),
+  dựng khung UserControl rỗng cho 4 tab mới. Bỏ `FittingHandleView` + `TemplateView` khỏi palette.
+
+---
+
+## Session 2026-08-12AW — PHASE 1: Tầng lưu trữ NOD + Block Xrecord
+
+### Đã làm — 5 file MỚI (không sửa file cũ nào)
+
+- **`Models/FittingManagement/FittingRecord.cs`** — model thuần (không import AutoCAD, CLAUDE.md §6).
+  Thay thế `CatalogItem` cho hệ thống mới. Gồm định danh 2 tầng (`FittingGuid` / `BlockGuid` /
+  `ViewType`), `BlockName` + `FileName` (lưu TƯỜNG MINH, không parse ngược), 9 thuộc tính nghiệp vụ
+  cho Properties pane, `ExtraProperties` + `Accessories`.
+- **`Utilities/FittingManagement/FittingIdentity.cs`** — `NewGuid()` (format "N", 32 hex không gạch
+  vì GUID dùng làm KEY trong DBDictionary) + `ParseBlockName()` tách (fileName, viewType).
+  Parse CHỈ là fallback cho block chưa có record.
+- **`Utilities/FittingManagement/FittingXrecordCodec.cs`** (`internal`) — tầng thấp nhất: JSON ↔ Xrecord
+  trong 1 DBDictionary. Dùng chung cho cả NOD lẫn block. Có `GetOrCreateSubDictionary`.
+  `Read` trả null khi hỏng, KHÔNG throw (dữ liệu nằm trong .dwg do user quản lý).
+- **`Utilities/FittingManagement/FittingBlockXrecord.cs`** — đọc/ghi key `MCG_FITTING_DATA` trong
+  ExtensionDictionary của BTR. `ScanAll()` quét BlockTable, bỏ qua `IsLayout`/`IsAnonymous`,
+  đồng bộ lại `BlockName` theo tên block THẬT lúc quét (user có thể đã Rename Block).
+- **`Utilities/FittingManagement/FittingCatalogStore.cs`** — NOD `MCG_FITTING_CATALOG`, NGUỒN GỐC.
+  `ReadAll` / `Read` / `Upsert` / `UpsertMany` / `Remove` / **`Save`** (ghi ĐỒNG THỜI 2 nơi — đường
+  ghi chuẩn) / **`ReconcileFromBlocks`** (đăng ký bổ sung block đến từ bản vẽ khác, KHÔNG ghi đè
+  entry đã có vì NOD thắng khi lệch).
+
+### Sửa spec
+- `.claude/FITTING_MANAGER_SPEC.md` mục 2.2: NOD key là **`BlockGuid`** chứ không phải `FittingGuid`
+  (1 fitting có nhiều view block ⇒ nhiều record). Bản spec đầu ghi sai.
+
+### Trạng thái
+- **Phase 1 XONG.** Build sạch: 0 error, 0 warning.
+- Chưa commit. Phase 2 chưa bắt đầu.
+
+### Bước tiếp theo
+- Phase 2: `Scan Fitting Table` — service đọc NOD + `ReconcileFromBlocks` → in-memory store,
+  gom nhóm theo `FittingGuid`. Cần Interface theo CLAUDE.md §6.
+
+### Ghi chú API
+- **Lỗi `MC3074: The tag 'FittingPreviewPane' does not exist in XML namespace` là LỖI GIẢ / lỗi thứ cấp.**
+  (Ghi chú này đã được đính chính ở session AY — xem thêm ở đó.) WPF biên dịch XAML 2 pass, giữa 2 pass
+  phải dựng 1 assembly tạm `*_wpftmp.csproj` từ code-behind. **Bất kỳ lỗi C# nào** trong code-behind làm
+  hỏng assembly tạm ⇒ pass 2 không resolve được type nội bộ ⇒ báo MC3074 trỏ vào 1 file XAML KHÔNG liên
+  quan. Cách xử lý: tìm lỗi C# THẬT ở đầu output, đừng đi sửa file XAML bị trỏ tên.
+  Nếu đã sửa hết lỗi C# mà MC3074 vẫn còn thì là state hỏng trong `obj/`:
+  `dotnet clean` + xoá thư mục `obj` + build lại.
+- `DBDictionary` không có API upsert sẵn — `SetAt` với key đã tồn tại sẽ tạo object mới và bỏ rơi
+  object cũ, nên phải `Contains()` rồi `GetObject(ForWrite)` để sửa tại chỗ (đã xử lý trong codec).
+- File rác `~$itial Discussion.docx` (Word lock file) đang nằm trong repo — KHÔNG commit, nên thêm
+  `~$*` vào `.gitignore`.
+
+---
+
+## Session 2026-08-12AV — Chốt spec tái cấu trúc Palette + Pivot JSON → Xrecord
+
+### Yêu cầu
+Đọc `Initial Discussion.docx`, làm rõ yêu cầu tái cấu trúc palette và chốt kiến trúc lưu trữ mới.
+
+### Đã làm
+- **`.claude/PALETTE_GUIDE.md`** — VIẾT LẠI TOÀN BỘ. File cũ mô tả kiến trúc 5 tab/5 module
+  (Detail Design, Panel Data, Table of Content, Weight) không tồn tại trong repo; tên lệnh
+  (`MCG_Show`, `MCG_Toggle`…) đều sai. Đã sửa khớp thực tế: 3 tab, GUID thật, `MCG_Fitting`,
+  ghi rõ `MCG_Fitting_Hide` chưa triển khai + lý do kỹ thuật (Singleton ctor private ⇒ CommandMethod phải static).
+- **`Commands/FittingManagement/FittingManagementCommand.cs`** — xóa 2 comment lỗi thời
+  (nhắc `MCG_Show` và "5 Tab" không còn tồn tại).
+- **`.claude/FITTING_MANAGER_SPEC.md`** (MỚI) — spec đầy đủ cho đợt tái cấu trúc, 9 mục:
+  mô hình GUID 2 tầng, schema Xrecord, luồng làm việc, layout 5 tab, logic Position,
+  danh sách code sẽ bỏ, lộ trình 12 phase, điểm còn mở.
+
+### Quyết định kiến trúc đã CHỐT với user
+0. **Lưu 2 nơi**: `NamedObjectsDictionary` → `MCG_FITTING_CATALOG` là **nguồn gốc** (sống sót `PURGE`);
+   block Xrecord giữ bản đầy đủ để **tự mô tả khi copy sang bản vẽ khác**. Scan đọc NOD trước,
+   phát hiện block "lạ" thì tự đăng ký lại vào NOD. Xung đột → NOD thắng.
+0b. **Mô hình tái dùng = template drawing**: dự án đầu Import từ Inventor dựng template;
+   dự án sau copy template; chỉ fitting chưa có mới Import bổ sung. ⇒ template chứa nhiều
+   block chưa Insert ⇒ đây là lý do BẮT BUỘC phải có NOD.
+1. **Bỏ JSON** — `Xrecord` trên `BlockTableRecord` là nguồn dữ liệu gốc duy nhất.
+2. **Attribute = bản sao hiển thị**, sync 1 chiều từ Xrecord xuống (giữ 10 tag cũ cho BOM scan + tương thích Inventor).
+3. **Phạm vi database = chỉ bản vẽ hiện tại** — không còn Project Folder.
+4. **Bỏ thư viện `.dwg` trên đĩa** — Import tạo BlockTableRecord thẳng vào BlockTable bản vẽ
+   (definition có sẵn, chưa đặt ra model space); `Insert to CAD` chỉ đặt BlockReference ra.
+5. **Không migrate** dữ liệu JSON cũ — bắt đầu lại từ đầu.
+6. **Palette 5 tab**: Detail Manager | Fitting Manager | Export BOM | Properties | Block Utilities.
+   Bỏ tab Fitting Handle và Fitting Table. Chấp nhận đổi thứ tự tab (user phải Reset Palette).
+7. `FittingTableWindow` → viewer read-only, mở bằng nút *Fitting Database* trên tab Fitting Manager.
+8. Lệnh mới: **`MCG_GetFittingProperties`** cho nút Select Object ở tab Properties.
+
+### Trạng thái
+- Phase hiện tại: **Spec đã chốt, CHƯA viết code.**
+- Chưa commit. `Initial Discussion.docx` vẫn untracked.
+
+### Bước tiếp theo
+- File: `Models/FittingManagement/` + `Utilities/FittingManagement/FittingXrecordStore.cs` (mới)
+- Mục tiêu: Phase 1 — tầng lưu trữ Xrecord (model + read/write/scan + sinh GUID 2 tầng).
+
+### Ghi chú API
+- **Pattern Xrecord đã có sẵn** trong repo: `SaveRowSnapshot`/`TryReadRowSnapshot` tại
+  `Services/FittingManagement/Library/FittingManagementService.FittingTable.cs:832-865`.
+  Serialize object → JSON (Newtonsoft) → `Xrecord` trong `ExtensionDictionary`, dùng `DxfCode.Text`.
+  Lý do chọn Xrecord thay XData (comment sẵn trong code): XData giới hạn 255 ký tự/chuỗi.
+- Repo cũng đã dùng XData + RegApp `MCG_FITTING_TABLE` để tag identity Fitting Table
+  (GUID/CREATED/POINT) — tham khảo `EnsureRegApp` + `TagTableMetadata` cùng file.
+- **`Initial Discussion.docx` KHÔNG chứa ảnh** — archive không có `word/media/`. Tài liệu tham chiếu
+  4 ảnh mockup nhưng đều đã mất khi lưu file. User gửi lại được 1 ảnh Fitting Table hiện tại.
+
+---
+
 ## Session 2026-08-12AU — Add from CAD: hỗ trợ đầy đủ item KHÔNG phải Block (match BOM theo Layer + Color)
 
 ### Yêu cầu

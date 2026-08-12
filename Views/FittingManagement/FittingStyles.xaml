@@ -64,4 +64,85 @@
         </Style.Triggers>
     </Style>
 
+    <!-- ============================================================
+         Style cho các tab MỚI (Detail Manager / Fitting Manager /
+         Export BOM / Properties). Style cũ phía trên giữ nguyên để
+         không ảnh hưởng BlockUtilitiesView.
+         ============================================================ -->
+
+    <!-- Nút nằm ngang trên thanh công cụ — bỏ Margin đáy của Button mặc định (vốn dành cho
+         nút xếp dọc full-width) và đổi sang margin phải, để đặt trong WrapPanel. -->
+    <Style x:Key="ToolbarButtonStyle" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+        <Setter Property="Margin" Value="0,0,4,4"/>
+        <Setter Property="Padding" Value="10,0,10,0"/>
+        <Setter Property="MinWidth" Value="70"/>
+    </Style>
+
+    <Style x:Key="ToolbarPrimaryButtonStyle" TargetType="Button" BasedOn="{StaticResource PrimaryButtonStyle}">
+        <Setter Property="Margin" Value="0,0,4,4"/>
+        <Setter Property="Padding" Value="10,0,10,0"/>
+        <Setter Property="MinWidth" Value="70"/>
+    </Style>
+
+    <!-- Pane collapse/expand được (spec mục 5). Dùng Expander sẵn có của WPF thay vì tự viết
+         control mới — ít code hơn và đúng idiom. Việc RESIZE chiều cao do GridSplitter ở Grid
+         cha đảm nhiệm, không thuộc về Expander. -->
+    <Style x:Key="PaneExpanderStyle" TargetType="Expander">
+        <Setter Property="Background" Value="#FFFAFAFA"/>
+        <Setter Property="BorderBrush" Value="#FFCCCCCC"/>
+        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="Foreground" Value="#FF222222"/>
+        <Setter Property="FontWeight" Value="SemiBold"/>
+        <Setter Property="Padding" Value="8,6,8,8"/>
+        <Setter Property="IsExpanded" Value="True"/>
+    </Style>
+
+    <Style x:Key="PaneGridSplitterStyle" TargetType="GridSplitter">
+        <Setter Property="Height" Value="5"/>
+        <Setter Property="HorizontalAlignment" Value="Stretch"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
+        <Setter Property="Background" Value="#FFE8E8E8"/>
+        <Setter Property="Cursor" Value="SizeNS"/>
+        <Setter Property="ResizeBehavior" Value="PreviousAndNext"/>
+    </Style>
+
+    <Style x:Key="FittingDataGridStyle" TargetType="DataGrid">
+        <Setter Property="Background" Value="#FFFFFFFF"/>
+        <Setter Property="BorderBrush" Value="#FFCCCCCC"/>
+        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="FontWeight" Value="Normal"/>
+        <Setter Property="AutoGenerateColumns" Value="False"/>
+        <Setter Property="CanUserAddRows" Value="False"/>
+        <Setter Property="CanUserDeleteRows" Value="False"/>
+        <Setter Property="GridLinesVisibility" Value="Horizontal"/>
+        <Setter Property="HorizontalGridLinesBrush" Value="#FFE8E8E8"/>
+        <Setter Property="HeadersVisibility" Value="All"/>
+        <Setter Property="RowHeaderWidth" Value="18"/>
+        <Setter Property="SelectionMode" Value="Extended"/>
+        <Setter Property="SelectionUnit" Value="FullRow"/>
+    </Style>
+
+    <!-- Nhãn / giá trị trên Properties pane — 2 cột nhãn-giá trị. -->
+    <Style x:Key="PropertyLabelStyle" TargetType="TextBlock">
+        <Setter Property="Foreground" Value="#FF666666"/>
+        <Setter Property="FontWeight" Value="Normal"/>
+        <Setter Property="Margin" Value="0,0,8,3"/>
+    </Style>
+
+    <Style x:Key="PropertyValueStyle" TargetType="TextBlock">
+        <Setter Property="Foreground" Value="#FF111111"/>
+        <Setter Property="FontWeight" Value="Normal"/>
+        <Setter Property="TextWrapping" Value="Wrap"/>
+        <Setter Property="Margin" Value="0,0,0,3"/>
+    </Style>
+
+    <!-- Chữ trạng thái nhỏ dưới đáy tab (số fitting, thời điểm scan...). -->
+    <Style x:Key="StatusTextStyle" TargetType="TextBlock">
+        <Setter Property="Foreground" Value="#FF005E9E"/>
+        <Setter Property="FontStyle" Value="Italic"/>
+        <Setter Property="FontWeight" Value="Normal"/>
+        <Setter Property="TextWrapping" Value="Wrap"/>
+        <Setter Property="Margin" Value="5,2,5,4"/>
+    </Style>
+
 </ResourceDictionary>
