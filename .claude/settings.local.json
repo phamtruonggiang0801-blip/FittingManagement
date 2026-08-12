@@ -134,7 +134,8 @@
       "Bash(grep -rn \"DisplayIndex\\\\|OrderIndex\\\\|Index + 1\\\\|\\\\\"{0}\\\\\\\\. \\\\\"\\\\|DisplayName\" --include=*.cs Views/FittingManagement/Library/FittingTableWindow.xaml.cs)",
       "Bash(perl -i -ne 'print unless $. >= 873 && $. <= 953' Views/FittingManagement/BOM/BomPreviewWindow.xaml.cs)",
       "Bash(echo \"exit=$?\")",
-      "Bash(perl -i -ne 'print unless $. >= 830 && $. <= 891' Views/FittingManagement/Library/FittingTableWindow.xaml.cs)"
+      "Bash(perl -i -ne 'print unless $. >= 830 && $. <= 891' Views/FittingManagement/Library/FittingTableWindow.xaml.cs)",
+      "Bash(perl -i -pe 's/else if \\\\\\(ent is Polyline \\\\|\\\\| ent is Line \\\\|\\\\| ent is Circle \\\\|\\\\| ent is Arc\\\\\\) allSpaceGeometries\\\\.Add\\\\\\(ent\\\\\\);/else if \\(FittingGeometryRules.IsCountableGeometry\\(ent\\)\\) allSpaceGeometries.Add\\(ent\\);/; s/bool hasGeoRules = masterCatalog\\\\.Any\\\\\\(c => c\\\\.EntityType != \"Block\" && !string\\\\.IsNullOrEmpty\\\\\\(c\\\\.TriggerLayer\\\\\\)\\\\\\);/bool hasGeoRules = masterCatalog.Any\\(FittingGeometryRules.IsGeometryRule\\);/' Services/FittingManagement/BOM/FittingManagementService.BomInterface.cs)"
     ],
     "additionalDirectories": [
       "C:\\Users\\TRANTH\\AppData\\Local\\Temp\\probe4",

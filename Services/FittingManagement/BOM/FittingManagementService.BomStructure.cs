@@ -68,7 +68,8 @@ namespace MCG_FittingManagement.Services.FittingManagement
 
         private void ExtractStructureItemsRecursive(Transaction tr, BlockTableRecord btr, double currentScale, string panelName, List<CatalogItem> catalog, List<BomHarvestRecord> results, int multiplier = 1)
         {
-            var geoRules = catalog.Where(c => c.EntityType != "Block" && !string.IsNullOrEmpty(c.TriggerLayer)).ToList();
+            var geoRules = catalog.Where(FittingGeometryRules.IsGeometryRule).ToList();
+            var layerTable = (LayerTable)tr.GetObject(HostApplicationServices.WorkingDatabase.LayerTableId, OpenMode.ForRead);
 
             foreach (ObjectId id in btr)
             {
@@ -136,14 +137,15 @@ namespace MCG_FittingManagement.Services.FittingManagement
                         ExtractStructureItemsRecursive(tr, nestedBtr, nextScale, panelName, catalog, results, multiplier * GetInstanceCount(blkRef));
                     }
                 }
-                else if (geoRules.Count > 0 && (ent is Polyline || ent is Line || ent is Arc || ent is Circle))
+                else if (geoRules.Count > 0 && FittingGeometryRules.IsCountableGeometry(ent))
                 {
                     string entType = ent.GetType().Name;
                     string entLayer = ent.Layer;
+                    string entColor = ResolveTriggerColor(tr, layerTable, ent);
 
                     foreach (var rule in geoRules)
                     {
-                        if (rule.EntityType == entType && rule.TriggerLayer == entLayer)
+                        if (FittingGeometryRules.Matches(rule, entType, entLayer, entColor))
                         {
                             double qty = 1.0;
                             if (rule.UoM == "m")
@@ -153,9 +155,12 @@ namespace MCG_FittingManagement.Services.FittingManagement
                                 else if (ent is Arc arc) qty = (arc.Length * currentScale) / 1000.0;
                             }
 
+                            // Part ID có thể còn trống (user chưa nhập tay) → hiện tạm tên định danh của item.
+                            string displayName = !string.IsNullOrEmpty(rule.PartNumber) ? rule.PartNumber : rule.BlockName;
+
                             results.Add(new BomHarvestRecord {
-                                PanelName = panelName, VaultName = rule.PartNumber, ParentBlockName = "Linear Item",
-                                Quantity = (int)Math.Ceiling(qty) * multiplier, UoM = rule.UoM, PartId = rule.PartNumber,
+                                PanelName = panelName, VaultName = displayName, ParentBlockName = "Non-Block Item",
+                                Quantity = (int)Math.Ceiling(qty) * multiplier, UoM = rule.UoM, PartId = rule.PartNumber ?? "",
                                 Description = !string.IsNullOrEmpty(rule.Description) ? rule.Description : "Virtual Item",
                                 XClass = rule.Title ?? "", ProjectPosNum = rule.ProjectPosNum ?? "",
                                 IsAccessory = false, ParentPartId = "",

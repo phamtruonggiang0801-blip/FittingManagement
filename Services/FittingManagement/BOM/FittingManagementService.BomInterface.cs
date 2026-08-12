@@ -56,7 +56,7 @@ namespace MCG_FittingManagement.Services.FittingManagement
                             Entity ent = tr.GetObject(id, OpenMode.ForRead) as Entity;
                             if (ent is BlockReference b) allSpaceBlocks.Add(b);
                             else if (ent is MText || ent is DBText) allSpaceTexts.Add(ent);
-                            else if (ent is Polyline || ent is Line || ent is Circle || ent is Arc) allSpaceGeometries.Add(ent);
+                            else if (FittingGeometryRules.IsCountableGeometry(ent)) allSpaceGeometries.Add(ent);
                         }
 
                         // Gom khung A1 hợp lệ TRƯỚC rồi mới đánh số: số Detail phải suy ra từ VỊ TRÍ trên
@@ -83,7 +83,7 @@ namespace MCG_FittingManagement.Services.FittingManagement
 
                         // Chỉ khi catalog có luật hình học (linear item) mới cần vùng cho geometry — geometry
                         // không có tên block để suy Detail nên bắt buộc phải cắt vùng.
-                        bool hasGeoRules = masterCatalog.Any(c => c.EntityType != "Block" && !string.IsNullOrEmpty(c.TriggerLayer));
+                        bool hasGeoRules = masterCatalog.Any(FittingGeometryRules.IsGeometryRule);
 
                         for (int i = 0; i < a1Frames.Count; i++)
                         {
@@ -915,8 +915,10 @@ namespace MCG_FittingManagement.Services.FittingManagement
 
         private void ExtractGeometricItems(Transaction tr, List<Entity> geometries, Extents3d a1Ext, string detailName, List<CatalogItem> catalog, List<BomHarvestRecord> results)
         {
-            var geoRules = catalog.Where(c => c.EntityType != "Block" && !string.IsNullOrEmpty(c.TriggerLayer)).ToList();
+            var geoRules = catalog.Where(FittingGeometryRules.IsGeometryRule).ToList();
             if (geoRules.Count == 0) return;
+
+            var lt = (LayerTable)tr.GetObject(HostApplicationServices.WorkingDatabase.LayerTableId, OpenMode.ForRead);
 
             foreach (var ent in geometries)
             {
@@ -925,10 +927,11 @@ namespace MCG_FittingManagement.Services.FittingManagement
 
                 string entType = ent.GetType().Name;
                 string entLayer = ent.Layer;
+                string entColor = ResolveTriggerColor(tr, lt, ent);
 
                 foreach (var rule in geoRules)
                 {
-                    if (rule.EntityType == entType && rule.TriggerLayer == entLayer)
+                    if (FittingGeometryRules.Matches(rule, entType, entLayer, entColor))
                     {
                         double qty = 1.0;
                         if (rule.UoM == "m") 
@@ -938,9 +941,13 @@ namespace MCG_FittingManagement.Services.FittingManagement
                             else if (ent is Arc arc) qty = arc.Length / 1000.0;
                         }
 
+                        // Part ID có thể còn trống (user chưa nhập tay) → hiện tạm tên định danh của item
+                        // để dòng không bị trắng trên bảng BOM.
+                        string displayName = !string.IsNullOrEmpty(rule.PartNumber) ? rule.PartNumber : rule.BlockName;
+
                         results.Add(new BomHarvestRecord {
-                            PanelName = detailName, VaultName = rule.PartNumber, ParentBlockName = "Linear Item",
-                            Quantity = (int)Math.Ceiling(qty), UoM = rule.UoM, PartId = rule.PartNumber,
+                            PanelName = detailName, VaultName = displayName, ParentBlockName = "Non-Block Item",
+                            Quantity = (int)Math.Ceiling(qty), UoM = rule.UoM, PartId = rule.PartNumber ?? "",
                             Description = string.IsNullOrEmpty(rule.Description) ? "Virtual Item" : rule.Description,
                             XClass = rule.Title ?? "", ProjectPosNum = rule.ProjectPosNum ?? "",
                             IsAccessory = false, ParentPartId = "",

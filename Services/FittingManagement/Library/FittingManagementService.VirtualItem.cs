@@ -54,7 +54,12 @@ namespace MCG_FittingManagement.Services.FittingManagement
                         // theo BlockName).
                         var blockNames = new List<string>();                 // distinct, giữ thứ tự chọn
                         var repByName = new Dictionary<string, Entity>(StringComparer.OrdinalIgnoreCase);
-                        Entity firstLinear = null;
+
+                        // Đối tượng KHÔNG phải block: gom theo "chữ ký" = EntityType + Layer + Color —
+                        // đúng bộ thuộc tính mà BOM dùng để nhận diện sau này. Chọn 20 đường cùng layer/màu
+                        // → 1 item duy nhất; khác layer hoặc khác màu → item riêng.
+                        var geoSignatures = new List<string>();             // distinct, giữ thứ tự chọn
+                        var geoBySignature = new Dictionary<string, Entity>(StringComparer.OrdinalIgnoreCase);
 
                         foreach (ObjectId id in psr.Value.GetObjectIds())
                         {
@@ -70,9 +75,15 @@ namespace MCG_FittingManagement.Services.FittingManagement
                                     blockNames.Add(blkName);
                                 }
                             }
-                            else if (ent is Line || ent is Polyline || ent is Polyline2d || ent is Polyline3d || ent is Circle || ent is Arc)
+                            else if (FittingGeometryRules.IsCountableGeometry(ent))
                             {
-                                if (firstLinear == null) firstLinear = ent;
+                                string sig = FittingGeometryRules.BuildSignature(
+                                    ent.GetType().Name, ent.Layer, ResolveTriggerColor(tr, lt, ent));
+                                if (!geoBySignature.ContainsKey(sig))
+                                {
+                                    geoBySignature[sig] = ent;
+                                    geoSignatures.Add(sig);
+                                }
                             }
                         }
 
@@ -118,9 +129,11 @@ namespace MCG_FittingManagement.Services.FittingManagement
                             items.Add(item);
                         }
 
-                        // Không có block, chỉ geometry → 1 item Linear (giữ hành vi cũ, tối giản).
-                        if (blockNames.Count == 0 && firstLinear != null)
-                            items.Add(BuildLinearItem(tr, lt, firstLinear));
+                        // Đối tượng non-Block → 1 item cho MỖI chữ ký, kể cả khi trong lựa chọn có block.
+                        // Item loại này chưa có thuộc tính gì (không đọc được attribute) — user nhập tay
+                        // qua Edit Properties, y như block chưa có CAS.
+                        foreach (var sig in geoSignatures)
+                            items.Add(BuildLinearItem(tr, lt, geoBySignature[sig]));
 
                         tr.Commit();
                         Debug.WriteLine($"{LOG_PREFIX} PickFeaturesFromCad THÀNH CÔNG — {items.Count} fitting.");
@@ -172,12 +185,18 @@ namespace MCG_FittingManagement.Services.FittingManagement
         /// <summary>Dựng 1 CatalogItem dạng Linear (Line/Polyline/Arc...) — dùng khi chọn geometry (không block).</summary>
         private CatalogItem BuildLinearItem(Transaction tr, LayerTable lt, Entity ent)
         {
+            string entType = ent.GetType().Name;
+            string color = ResolveTriggerColor(tr, lt, ent);
+
             var item = new CatalogItem
             {
-                EntityType = ent.GetType().Name,
+                EntityType = entType,
                 Source = "CAD-Linear",
                 TriggerLayer = ent.Layer,
-                TriggerColor = ResolveTriggerColor(tr, lt, ent),
+                TriggerColor = color,
+                // BlockName là KHÓA của catalog — item non-Block không có tên block thật nên sinh định danh
+                // theo chữ ký (type/layer/color). Không có tên thì mọi item non-Block sẽ đè lên nhau lúc merge.
+                BlockName = FittingGeometryRules.BuildItemName(entType, ent.Layer, color),
                 BomType = "HULL",
                 Title = "",
                 Mass = "0",

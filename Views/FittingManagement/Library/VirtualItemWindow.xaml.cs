@@ -196,9 +196,10 @@ namespace MCG_FittingManagement.Views.FittingManagement
             }
             else
             {
-                // Non-Block entity (Line, Polyline…): không cần file
-                _draftItem.BlockName = "";
-                _draftItem.FilePath  = "";
+                // Non-Block entity (Line, Polyline, Hatch…): không có file .dwg để export.
+                // GIỮ NGUYÊN BlockName — với item non-Block đó là định danh sinh theo chữ ký
+                // (type/layer/color) và là KHÓA của catalog; xoá đi thì các item non-Block đè nhau khi merge.
+                _draftItem.FilePath = "";
             }
 
             try

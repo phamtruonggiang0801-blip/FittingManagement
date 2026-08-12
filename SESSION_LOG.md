@@ -4,6 +4,49 @@
 
 ---
 
+## Session 2026-08-12AU — Add from CAD: hỗ trợ đầy đủ item KHÔNG phải Block (match BOM theo Layer + Color)
+
+### Yêu cầu
+Vẫn cho add đối tượng non-Block; item loại này user nhập properties tay (như block chưa có CAS); lúc quét
+BOM thì đối tượng nào trùng thuộc tính (Layer, Color, …) là đưa vào BOM.
+
+### Hiện trạng trước khi sửa
+- `PickFeaturesFromCad` chỉ giữ **đúng 1** đối tượng non-Block đầu tiên, và **chỉ khi lựa chọn không có
+  block nào** (`blockNames.Count == 0`). Loại nhận: Line/Polyline/2d/3d/Circle/Arc; còn lại bỏ im lặng.
+- `BuildLinearItem` KHÔNG set `BlockName` — mà `CatalogJsonStore.MergeItems` lấy **BlockName làm KHÓA**
+  ⇒ mọi item non-Block đè lên nhau.
+- `VirtualItemWindow` còn chủ động `BlockName = ""` cho item non-Block.
+- Cả 2 luồng harvest ĐÃ có so khớp geometry nhưng chỉ theo **EntityType + Layer**, KHÔNG xét màu.
+
+### Đã làm
+- **`Utilities/FittingManagement/FittingGeometryRules.cs`** (mới) — định nghĩa dùng chung cho cả 3 nơi:
+  - `IsCountableGeometry(ent)`: Line, Polyline/2d/3d, Circle, Arc, **Ellipse, Spline, Hatch, Solid, Region**.
+    Cố ý loại Text/MText/Dimension/MLeader (ghi chú bản vẽ, đếm vào là rác).
+  - `BuildSignature(type, layer, color)`, `BuildItemName(...)` → `OBJ-<Type>-<Layer>-<Color>`.
+  - `IsGeometryRule(item)`, `Matches(rule, type, layer, color)` — **màu CHỈ xét khi luật có ghi màu**, giữ
+    tương thích với item non-Block tạo từ bản cũ (TriggerColor rỗng → khớp mọi màu).
+- **`PickFeaturesFromCad`**: gom đối tượng non-Block theo chữ ký → 1 item cho MỖI (type, layer, color),
+  chạy song song với block trong cùng 1 lần chọn (bỏ điều kiện `blockNames.Count == 0`).
+- **`BuildLinearItem`**: set `BlockName = FittingGeometryRules.BuildItemName(...)` (khóa catalog).
+- **`VirtualItemWindow`**: bỏ dòng xoá `BlockName` của item non-Block, chỉ để `FilePath = ""`.
+- **`ExtractGeometricItems`** (Hull) + **`ExtractStructureItemsRecursive`** (Equipment): dùng
+  `FittingGeometryRules.Matches` (có màu), loại đối tượng mở rộng theo `IsCountableGeometry`;
+  `VaultName` fallback về BlockName khi chưa nhập Part ID; `ParentBlockName` đổi "Linear Item" →
+  "Non-Block Item".
+- **`FilterByProjectCatalog`**: giữ record khớp Part ID **HOẶC** khớp BlockName trong catalog — trước đây
+  item chưa nhập Part ID bị loại âm thầm khỏi BOM.
+
+### Trạng thái
+- Build: **succeeded, 0 error**. Chưa deploy (AutoCAD đang mở).
+
+### Ghi chú
+- Item non-Block không có .dwg nên không Insert to CAD / Insert Fitting Table được — đúng bản chất, chúng
+  chỉ là LUẬT nhận diện để đếm BOM.
+- Hull harvest chỉ gom geometry ở **top-level** của space (không chui vào trong block); Equipment harvest
+  thì đệ quy vào block con. Khác biệt này có sẵn từ trước, chưa đổi.
+
+---
+
 ## Session 2026-08-12AT — Gỡ Legacy Fitting Table; Equipment BOM dùng bộ cột + thứ tự như Hull/Fitting Table
 
 ### 1. Gỡ hẳn Legacy Fitting Table

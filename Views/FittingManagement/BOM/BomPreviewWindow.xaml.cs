@@ -697,8 +697,15 @@ namespace MCG_FittingManagement.Views.FittingManagement
                     projectItems.Select(p => p.PartNumber).Where(p => !string.IsNullOrEmpty(p)),
                     StringComparer.OrdinalIgnoreCase);
 
+                // Item chưa có Part ID (non-Block vừa add, block chưa nhập CAS) vẫn phải lên BOM — nhận
+                // theo tên định danh (BlockName). Không có nhánh này thì fitting mới add bị loại âm thầm.
+                var validNames = new HashSet<string>(
+                    projectItems.Select(p => p.BlockName).Where(n => !string.IsNullOrEmpty(n)),
+                    StringComparer.OrdinalIgnoreCase);
+
                 var filtered = records
-                    .Where(r => !string.IsNullOrEmpty(r.PartId) && validPartIds.Contains(r.PartId))
+                    .Where(r => (!string.IsNullOrEmpty(r.PartId) && validPartIds.Contains(r.PartId))
+                             || (!string.IsNullOrEmpty(r.VaultName) && validNames.Contains(r.VaultName)))
                     .ToList();
 
                 Debug.WriteLine($"{LOG_PREFIX} FilterByProjectCatalog: {filtered.Count}/{records.Count} records kept.");
