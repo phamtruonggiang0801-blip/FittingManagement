@@ -48,12 +48,29 @@ namespace MCG_FittingManagement.Services.FittingManagement.Scan
 
             try
             {
+                // KHOÁ TÀI LIỆU — bắt buộc dù tên hàm là "Scan": bước reconcile bên dưới có GHI
+                // vào NOD. Palette gọi hàm này từ event handler của WPF, nằm ngoài ngữ cảnh lệnh
+                // AutoCAD nên document chưa được khoá ⇒ ném eLockViolation.
+                //
+                // Lỗi này chỉ lộ ra ở bản vẽ CÓ block cần reconcile (vd vừa paste từ bản vẽ khác);
+                // bản vẽ không có gì để bổ sung thì reconcile không ghi nên chạy lọt.
+                //
+                // Khoá ở ĐÂY chứ không ở nơi gọi: mọi caller đều được bảo vệ, không ai phải nhớ.
+                // GetDocument trả null với side database (không thuộc document nào) — khi đó
+                // không cần khoá, và `using` với null là hợp lệ.
+                Document owner = Application.DocumentManager?.GetDocument(db);
+
+                using (DocumentLock docLock = owner?.LockDocument())
                 using (Transaction tr = db.TransactionManager.StartTransaction())
                 {
                     // 1. Nhận block đến từ bản vẽ khác — phải làm TRƯỚC khi đọc.
                     result.ReconciledCount = FittingCatalogStore.ReconcileFromBlocks(tr, db);
 
-                    // 2. NOD là nguồn gốc.
+                    // 2. Gắn chống purge cho block nào còn thiếu. Đặt ở đây để catalog tự lành dần
+                    //    qua mỗi lần scan, kể cả dữ liệu do bản cũ ghi ra.
+                    result.ProtectedCount = FittingCatalogStore.EnsureBlockProtection(tr, db);
+
+                    // 3. NOD là nguồn gốc.
                     result.Records = FittingCatalogStore.ReadAll(tr, db);
 
                     // Commit vì bước reconcile có ghi vào NOD. Không commit thì block "lạ"
@@ -61,11 +78,12 @@ namespace MCG_FittingManagement.Services.FittingManagement.Scan
                     tr.Commit();
                 }
 
-                // 3. Gom nhóm — thuần bộ nhớ, làm ngoài transaction.
+                // 4. Gom nhóm — thuần bộ nhớ, làm ngoài transaction.
                 result.Groups = GroupByFitting(result.Records);
 
                 Debug.WriteLine($"{LOG_PREFIX} Scan THÀNH CÔNG — {result.Records.Count} record, " +
-                                $"{result.Groups.Count} fitting, {result.ReconciledCount} block bổ sung vào NOD.");
+                                $"{result.Groups.Count} fitting, {result.ReconciledCount} block bổ sung vào NOD, " +
+                                $"{result.ProtectedCount} block vừa được gắn chống purge.");
                 return result;
             }
             catch (Exception ex)

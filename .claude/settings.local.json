@@ -146,5 +146,17 @@
       "c:\\ProgramData\\Autodesk\\ApplicationPlugins\\MCG_Plugin.bundle",
       "C:\\ProgramData\\Autodesk\\ApplicationPlugins\\MCG_FittingManagement.bundle\\Contents\\"
     ]
+  },
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash .claude/hooks/telegram-notify.sh"
+          }
+        ]
+      }
+    ]
   }
 }

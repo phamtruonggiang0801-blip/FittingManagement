@@ -24,6 +24,17 @@ namespace MCG_FittingManagement.Utilities.FittingManagement
         private static readonly Regex DuplicateSuffix = new Regex(@"_\d+$", RegexOptions.Compiled);
 
         /// <summary>
+        /// Hậu tố hình chiếu ở CUỐI tên block, chấp nhận mọi dấu phân cách gặp trong thực tế:
+        /// <c>_fv</c> · <c>-FV</c> · <c> - fv</c> · <c>_TV</c>…
+        ///
+        /// Cố ý CHỈ khớp đúng ba giá trị fv/sv/tv. Cho phép chuỗi tuỳ ý sau dấu gạch ngang sẽ cắt
+        /// bậy những tên vốn đầy gạch ngang như <c>71-54735-Pin 60-OverLift</c>.
+        /// </summary>
+        private static readonly Regex ViewSuffix = new Regex(
+            @"^(?<file>.+?)\s*[-_]\s*(?<vt>fv|sv|tv)$",
+            RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+        /// <summary>
         /// Tách tên block thành (fileName, viewType) — CHỈ dùng làm FALLBACK cho block chưa có
         /// FittingRecord (vd block cũ, hoặc block do người khác tạo). Với block do tool tạo,
         /// luôn ưu tiên đọc <see cref="Models.FittingManagement.FittingRecord.FileName"/> và
@@ -44,6 +55,19 @@ namespace MCG_FittingManagement.Utilities.FittingManagement
 
             // Bóc hậu tố trùng tên trước (nếu có)
             string working = DuplicateSuffix.Replace(blockName, "");
+
+            // Hậu tố hình chiếu đứng TRƯỚC luật gạch dưới chung, vì thực tế bản vẽ dùng ĐỦ KIỂU
+            // dấu phân cách cho cùng một thứ:
+            //     CAS-0034664_tv  ·  CAS-0013965-FV  ·  CAS-0055210 - fv  ·  CAS-0012706-Pin 60-Stowed_fv
+            // Chỉ nhận dấu gạch ngang khi đuôi ĐÚNG là fv/sv/tv — nếu không, tên như
+            // "71-54735-Pin 60-OverLift" sẽ bị cắt bậy ở mọi dấu gạch.
+            Match view = ViewSuffix.Match(working);
+            if (view.Success)
+            {
+                fileName = view.Groups["file"].Value;
+                viewType = view.Groups["vt"].Value.ToLowerInvariant();
+                return;
+            }
 
             int lastUnderscore = working.LastIndexOf('_');
             if (lastUnderscore <= 0 || lastUnderscore == working.Length - 1)

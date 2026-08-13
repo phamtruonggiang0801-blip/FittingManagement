@@ -43,6 +43,43 @@ namespace MCG_FittingManagement.Services.FittingManagement
         private const string FITTING_TABLE_LAYER = "Mechanical-FittingTable";
         private const short FITTING_TABLE_LAYER_COLOR = 3; // Green — phân biệt với hidden(6)/center(4)/label(7)
 
+        /// <summary>Layer cho Title và Header — user chỉ định riêng, khác layer lưới/ô.</summary>
+        private const string AM_LAYER = "Mechanical-AM_5";
+        private const short AM_LAYER_COLOR = 7;
+
+        #region Kích thước bảng — SỐ TUYỆT ĐỐI (mm), user chốt 2026-08-13R
+
+        /// <summary>Chiều cao hàng dữ liệu — là mức TỐI THIỂU, hàng cao hơn khi view không vừa.</summary>
+        private const double ROW_HEIGHT_MIN = 2000.0;
+
+        /// <summary>
+        /// Bề rộng mọi cột. Cột Views cũng lấy mức này làm TỐI THIỂU và nở thêm nếu cụm view rộng
+        /// hơn — cột phải thẳng hàng qua mọi dòng nên không thể để cụm view tràn sang cột bên.
+        /// </summary>
+        private const double COL_WIDTH = 4000.0;
+
+        private const double CELL_TEXT_HEIGHT = 250.0;
+        private const double HEADER_ROW_HEIGHT = 500.0;
+        private const double HEADER_TEXT_HEIGHT = 300.0;
+        private const double TITLE_TEXT_HEIGHT = 1000.0;
+
+        /// <summary>Khoảng hở giữa BOUNDARY của hai view kề nhau trong ô Views.</summary>
+        private const double VIEW_GAP = 100.0;
+
+        /// <summary>Lề trong của ô — dùng cho cả text lẫn cụm view.</summary>
+        private const double CELL_PADDING = 100.0;
+
+        /// <summary>
+        /// Khoảng hở giữa hai bảng vẽ liên tiếp (Hull ↔ Panel) khi chèn trong CÙNG một lượt.
+        /// Public vì lệnh <c>MCG_InsertFittingTable</c> là nơi xếp nhiều bảng cạnh nhau.
+        /// </summary>
+        public const double TABLE_GAP = 4000.0;
+
+        /// <summary>Màu text trong ô dữ liệu (ACI 2 = vàng).</summary>
+        private const short CELL_TEXT_COLOR = 2;
+
+        #endregion
+
         // RegApp dùng để gắn XData (Table ID + Created + điểm chèn GỐC) lên MỌI entity của 1 Fitting
         // Table. Mục đích: khi user muốn UPDATE 1 bảng đã có sẵn (thêm/sửa fitting), tool cần xóa đúng
         // bảng cũ + biết vẽ lại ở đâu — nhận diện qua entity user CLICK CHỌN THỦ CÔNG (không tự động
@@ -64,7 +101,13 @@ namespace MCG_FittingManagement.Services.FittingManagement
         /// "Size audit" truy nguyên view quá khổ), kèm danh sách view quá khổ + kích thước bảng để View
         /// hiển thị cảnh báo. Trả về null nếu user hủy chọn điểm chèn.
         /// </summary>
-        public FittingTableInsertResult InsertFittingTable(IList<CatalogItem> projectItems, string tableTitle = null)
+        /// <param name="fixedInsertPoint">
+        /// Có giá trị ⇒ dùng LUÔN điểm này và **bỏ qua cả hai câu hỏi** (chọn bảng cũ để update,
+        /// chọn điểm chèn). Dùng khi chèn nhiều bảng trong một lượt: user pick MỘT lần cho bảng
+        /// đầu, các bảng sau tự xếp cạnh — bắt pick lại cho từng bảng là phiền vô ích.
+        /// </param>
+        public FittingTableInsertResult InsertFittingTable(IList<CatalogItem> projectItems,
+            string tableTitle = null, Point3d? fixedInsertPoint = null)
         {
             var blockItems = projectItems?
                 .Where(i => i != null && i.EntityType == "Block" && !string.IsNullOrEmpty(i.BlockName) && !string.IsNullOrEmpty(i.PartNumber))
@@ -171,20 +214,26 @@ namespace MCG_FittingManagement.Services.FittingManagement
                 // không — bằng cách CLICK CHỌN Title (hoặc bất kỳ entity nào) của bảng đó (không tự
                 // động quét/đoán cả bản vẽ, tránh xóa nhầm bảng khác). Enter/không chọn gì -> coi như
                 // chèn bảng MỚI (vẫn hỏi điểm chèn như cũ, xem bên dưới).
-                PromptEntityOptions peo = new PromptEntityOptions(
-                    "\nSelect the Fitting Table's Title to update it in place (or press ENTER to insert a new table): ");
-                peo.AllowNone = true;
-                PromptEntityResult per = ed.GetEntity(peo);
-                if (per.Status == PromptStatus.Cancel)
+                // Điểm chèn đã được chỉ định sẵn ⇒ bỏ qua luôn bước hỏi bảng cũ. Hỏi ở đây sẽ phá
+                // đúng cái mà fixedInsertPoint sinh ra để tránh: bắt user thao tác thêm.
+                PromptEntityResult per = null;
+                if (!fixedInsertPoint.HasValue)
                 {
-                    Debug.WriteLine($"{LOG_PREFIX} InsertFittingTable bị hủy (ở bước chọn bảng cũ để update).");
-                    return null;
+                    PromptEntityOptions peo = new PromptEntityOptions(
+                        "\nSelect the Fitting Table's Title to update it in place (or press ENTER to insert a new table): ");
+                    peo.AllowNone = true;
+                    per = ed.GetEntity(peo);
+                    if (per.Status == PromptStatus.Cancel)
+                    {
+                        Debug.WriteLine($"{LOG_PREFIX} InsertFittingTable bị hủy (ở bước chọn bảng cũ để update).");
+                        return null;
+                    }
                 }
 
                 string oldTableGuid = null;
                 string oldCreatedIso = null;
                 Point3d? oldInsertPoint = null;
-                if (per.Status == PromptStatus.OK)
+                if (per != null && per.Status == PromptStatus.OK)
                 {
                     using (var trPeek = db.TransactionManager.StartTransaction())
                     {
@@ -207,7 +256,12 @@ namespace MCG_FittingManagement.Services.FittingManagement
                 // trí đó — KHÔNG hỏi lại điểm chèn mới. Chỉ hỏi điểm chèn khi chèn bảng MỚI hoàn toàn
                 // (hoặc bảng cũ tạo trước khi có tính năng lưu điểm chèn, thiếu dữ liệu này).
                 Point3d insertPoint;
-                if (oldTableGuid != null && oldInsertPoint.HasValue)
+                if (fixedInsertPoint.HasValue)
+                {
+                    insertPoint = fixedInsertPoint.Value;
+                    Debug.WriteLine($"{LOG_PREFIX} Dùng điểm chèn đã chỉ định ({insertPoint.X:F2}, {insertPoint.Y:F2}) — không hỏi.");
+                }
+                else if (oldTableGuid != null && oldInsertPoint.HasValue)
                 {
                     insertPoint = oldInsertPoint.Value;
                     Debug.WriteLine($"{LOG_PREFIX} Update-in-place: dùng lại điểm chèn gốc ({insertPoint.X:F2}, {insertPoint.Y:F2}) — không hỏi lại.");
@@ -230,19 +284,18 @@ namespace MCG_FittingManagement.Services.FittingManagement
                 // thật (median height, "textBasis") để chữ không quá bé/to so với hình chiếu thật —
                 // KHÔNG dùng hằng số mm cố định — nhưng textBasis chỉ dùng để tính cỡ CHỮ, không còn
                 // dùng để ép rowHeight/scale block như trước (bug đã báo — block bị scale ngoài ý muốn). ====
-                var naturalHeights = viewSizes.Values.Select(v => v.height).Where(h => h > 0).OrderBy(h => h).ToList();
-                double refHeight = naturalHeights.Count > 0 ? naturalHeights[naturalHeights.Count / 2] : 200.0; // median
-                double textBasis = Math.Max(refHeight * 1.25, 30.0);
-
-                double textHeight = Clamp(textBasis * 0.07, 2.5, textBasis * 0.18);
-                // Header to hơn HẲN text thường (trước chỉ *1.15, không đủ tương phản) để tự thân
-                // kích thước đã "nổi bật" mà không cần dựa vào mã định dạng bold (xem lý do bỏ \b1; bên dưới).
-                double headerTextHeight = textHeight * 1.4;
-                double cellPad = textHeight * 1.1;
-                double headerHeight = headerTextHeight + cellPad * 2.4;
-                double charW = textHeight * 0.65; // xấp xỉ độ rộng 1 ký tự MText font Standard
-                double viewGap = cellPad * 2; // khoảng cách giữa các view trong cùng 1 ô Views — cố định, không phụ thuộc rowHeight (giờ rowHeight biến thiên theo từng hàng)
-                double titleTextHeight = headerTextHeight * 2.4; // Table Title — nổi bật RÕ RỆT so với header
+                // ==== KÍCH THƯỚC CỐ ĐỊNH (mm) — user chốt 2026-08-13R ====
+                // Trước đây mọi kích thước suy ra từ refHeight = trung vị chiều cao view. Cách đó làm
+                // bảng "co giãn" theo lô fitting: lô toàn hàng nhỏ thì chữ tí xíu, lô có 1 fitting dài
+                // 2300mm thì chữ to đùng. Nay dùng số tuyệt đối nên bảng luôn giống nhau giữa các lần.
+                double refHeight = ROW_HEIGHT_MIN;      // vẫn cần cho báo cáo chẩn đoán bên dưới
+                double textHeight = CELL_TEXT_HEIGHT;
+                double headerTextHeight = HEADER_TEXT_HEIGHT;
+                double headerHeight = HEADER_ROW_HEIGHT;
+                double cellPad = CELL_PADDING;
+                double charW = textHeight * 0.65;       // xấp xỉ độ rộng 1 ký tự MText font Standard
+                double viewGap = VIEW_GAP;              // khoảng hở GIỮA BOUNDARY của 2 view kề nhau
+                double titleTextHeight = TITLE_TEXT_HEIGHT;
                 double titlePad = cellPad * 2;
                 double titleHeight = titleTextHeight + titlePad * 2;
                 double createdTextHeight = textHeight * 0.85; // dòng "Created" cuối bảng — nhỏ, không cần nổi bật
@@ -250,40 +303,34 @@ namespace MCG_FittingManagement.Services.FittingManagement
 
                 // rowHeights[r]: chiều cao THẬT của hàng r = chiều cao view lớn nhất (kích thước gốc,
                 // KHÔNG scale) + padding — mỗi hàng cao thấp khác nhau tuỳ kích thước fitting thật.
+                // Bố trí view TRƯỚC, rồi mới lấy kích thước cụm làm chiều cao hàng / bề rộng cột —
+                // ngược lại (dựng ô trước rồi nhồi view vào) là cách cũ, dẫn tới view tràn ô.
+                var layoutByRow = new ViewLayout[rows.Count];
                 var rowHeights = new double[rows.Count];
-                double viewsColWidth = 0;
+                double viewsColWidth = COL_WIDTH;
+
                 for (int r = 0; r < rows.Count; r++)
                 {
-                    var sizes = rows[r].Where(v => viewSizes.ContainsKey(v)).Select(v => viewSizes[v]).ToList();
-                    double maxH = sizes.Count > 0 ? sizes.Max(s => s.height) : 0;
-                    rowHeights[r] = maxH > 0 ? maxH + cellPad * 2 : Math.Max(textBasis * 0.5, 20.0);
+                    layoutByRow[r] = ArrangeViews(rows[r], viewSizes, viewGap);
 
-                    double totalW = sizes.Sum(s => s.width);
-                    if (sizes.Count > 1) totalW += (sizes.Count - 1) * viewGap;
-                    viewsColWidth = Math.Max(viewsColWidth, totalW);
+                    rowHeights[r] = Math.Max(ROW_HEIGHT_MIN, layoutByRow[r].Height + cellPad * 2);
+                    viewsColWidth = Math.Max(viewsColWidth, layoutByRow[r].Width + cellPad * 2);
                 }
 
                 // Header dùng chữ HOA — độ rộng cột phải đủ cho CHÍNH header đó (biên an toàn 30%) LẪN
                 // độ dài THẬT của dữ liệu trong cột đó (biên an toàn 15%, xem ColWidthFor) — không còn
                 // dùng hằng số ước lượng cố định (bug đã báo: cột không đủ rộng chứa hết chữ thật, chữ
-                // đè lên đường lưới). Cap tối đa (30 ký tự thường, 40 Description) tránh 1 giá trị dữ
-                // liệu dài bất thường kéo cả bảng rộng quá mức — dài hơn cap thì MText tự wrap.
                 // Views là CỘT ĐẦU TIÊN (theo yêu cầu user); Vault name=BlockName, Part ID=PartNumber,
                 // X.Class=Title (khớp đúng ý nghĩa "XClass" đang dùng trong BOM harvest — mainCatItem.Title).
                 string[] headersUpper = { "VIEWS", "POS.", "VAULT NAME", "PART ID", "X.CLASS", "DESCRIPTION", "WEIGHT", "DESIGNER" };
-                int MaxDataLen(Func<CatalogItem, string> sel, int cap) =>
-                    Math.Min(cap, rows.Select(r => (sel(r[0]) ?? "").Length).DefaultIfEmpty(0).Max());
 
-                double colPos      = ColWidthFor(headersUpper[1], MaxDataLen(x => x.ProjectPosNum, 10), charW, cellPad);
-                double colVault    = ColWidthFor(headersUpper[2], MaxDataLen(x => x.BlockName, 30), charW, cellPad);
-                double colPartId   = ColWidthFor(headersUpper[3], MaxDataLen(x => x.PartNumber, 30), charW, cellPad);
-                double colXClass   = ColWidthFor(headersUpper[4], MaxDataLen(x => x.Title, 30), charW, cellPad);
-                double colDesc     = ColWidthFor(headersUpper[5], MaxDataLen(x => x.Description, 40), charW, cellPad);
-                double colWeight   = ColWidthFor(headersUpper[6], MaxDataLen(x => (x.Mass ?? "0") + " kg", 12), charW, cellPad);
-                double colDesigner = ColWidthFor(headersUpper[7], MaxDataLen(x => x.Designer, 24), charW, cellPad);
-                viewsColWidth = Math.Max(viewsColWidth + cellPad * 2, colPos);
-
-                double[] colWidths = { viewsColWidth, colPos, colVault, colPartId, colXClass, colDesc, colWeight, colDesigner };
+                // Mọi cột chữ đều 4000mm cố định (user chốt). Không còn tự co theo độ dài nội dung —
+                // MText đã có Width nên chữ dài tự wrap trong ô, không tràn ra lưới.
+                double[] colWidths =
+                {
+                    viewsColWidth,
+                    COL_WIDTH, COL_WIDTH, COL_WIDTH, COL_WIDTH, COL_WIDTH, COL_WIDTH, COL_WIDTH
+                };
                 double tableWidth = colWidths.Sum();
 
                 using (var tr = db.TransactionManager.StartTransaction())
@@ -291,6 +338,9 @@ namespace MCG_FittingManagement.Services.FittingManagement
                     try
                     {
                         FittingBlockUtility.CheckAndCreateLayer(db, tr, FITTING_TABLE_LAYER, FITTING_TABLE_LAYER_COLOR);
+                        // Layer riêng cho Title/Header — tạo nếu bản vẽ chưa có, nếu không MText sẽ
+                        // rơi về layer 0 và user không lọc/tắt được theo layer như mong muốn.
+                        FittingBlockUtility.CheckAndCreateLayer(db, tr, AM_LAYER, AM_LAYER_COLOR);
                         EnsureRegApp(db, tr, FITTING_TABLE_XDATA_APP);
                         BlockTableRecord ms = (BlockTableRecord)tr.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForWrite);
 
@@ -378,33 +428,66 @@ namespace MCG_FittingManagement.Services.FittingManagement
                             // Chèn view ở TỈ LỆ THẬT 1:1 (không truyền scale — InsertBlockReference mặc
                             // định scale=1.0) — theo yêu cầu user, Scale trong Properties palette phải
                             // luôn = 1.
-                            double vx = cellLeft + cellPad;      // biên trái MONG MUỐN của hàng view
-                            double vyBottom = cellBottom + cellPad; // biên dưới MONG MUỐN của hàng view
-                            foreach (var v in rows[r])
+                            //
+                            // Vị trí đã tính sẵn ở ArrangeViews theo toạ độ TƯƠNG ĐỐI so với góc
+                            // TRÊN-TRÁI của cụm; ở đây chỉ dời cụm vào đúng góc trên-trái của ô.
+                            // CĂN GIỮA cụm view trong ô (user chốt): tâm bounding box của cụm trùng
+                            // tâm ô. Trước đây dán vào góc trên-trái nên hình lệch hẳn so với text
+                            // vốn nằm giữa ô.
+                            ViewLayout layout = layoutByRow[r];
+                            double originX = cellLeft + (colWidths[0] - layout.Width) / 2.0;
+                            double originY = cellTop - (rowHeights[r] - layout.Height) / 2.0;
+
+                            // Khoá hàng dùng cho thẻ ô — trùng khoá gom hàng của bảng.
+                            string rowKey = rep.PartNumber ?? "";
+
+                            foreach (ViewPlacement p in layout.Placements)
                             {
-                                if (!viewSizes.TryGetValue(v, out var sz)) continue;
-                                double insertX = vx - sz.minX;
-                                double insertY = vyBottom - sz.minY;
-                                ObjectId brId = FittingBlockUtility.InsertBlockReference(db, tr, sz.btrId, new Point3d(insertX, insertY, z));
-                                createdViewsByRow[r].Add((v.BlockName, brId));
+                                ObjectId brId = FittingBlockUtility.InsertBlockReference(
+                                    db, tr, p.BtrId, new Point3d(originX + p.InsertX, originY + p.InsertY, z));
+                                createdViewsByRow[r].Add((p.BlockName, brId));
                                 allTableEntityIds.Add(brId);
-                                vx += sz.width + viewGap;
+
+                                // Cả view block cũng mang thẻ — chọn hình trong bảng cũng phải
+                                // truy ra được nó thuộc fitting nào.
+                                FittingTableCellStore.Tag(tr, brId, new FittingTableCellTag
+                                {
+                                    TableGuid = tableGuid,
+                                    TableTitle = tableTitle,
+                                    PartNumber = rowKey,
+                                    Field = "Views",
+                                    Value = p.BlockName ?? ""
+                                });
                             }
                             curX += colWidths[0];
 
-                            allTableEntityIds.Add(AddCellText(tr, ms, rep.ProjectPosNum ?? "", curX + cellPad, rowTop - cellPad, colWidths[1] - cellPad * 2, textHeight, z, rowColor));
-                            curX += colWidths[1];
-                            allTableEntityIds.Add(AddCellText(tr, ms, rep.BlockName ?? "", curX + cellPad, rowTop - cellPad, colWidths[2] - cellPad * 2, textHeight, z, rowColor));
-                            curX += colWidths[2];
-                            allTableEntityIds.Add(AddCellText(tr, ms, rep.PartNumber ?? "", curX + cellPad, rowTop - cellPad, colWidths[3] - cellPad * 2, textHeight, z, rowColor));
-                            curX += colWidths[3];
-                            allTableEntityIds.Add(AddCellText(tr, ms, rep.Title ?? "", curX + cellPad, rowTop - cellPad, colWidths[4] - cellPad * 2, textHeight, z, rowColor));
-                            curX += colWidths[4];
-                            allTableEntityIds.Add(AddCellText(tr, ms, rep.Description ?? "", curX + cellPad, rowTop - cellPad, colWidths[5] - cellPad * 2, textHeight, z, rowColor));
-                            curX += colWidths[5];
-                            allTableEntityIds.Add(AddCellText(tr, ms, (rep.Mass ?? "0") + " kg", curX + cellPad, rowTop - cellPad, colWidths[6] - cellPad * 2, textHeight, z, rowColor));
-                            curX += colWidths[6];
-                            allTableEntityIds.Add(AddCellText(tr, ms, rep.Designer ?? "", curX + cellPad, rowTop - cellPad, colWidths[7] - cellPad * 2, textHeight, z, rowColor));
+                            // Gom việc vẽ ô + gắn thẻ + dời con trỏ cột vào một chỗ. Trước đây ba
+                            // việc này rải ra 14 dòng lặp lại, rất dễ sót một bước khi thêm cột.
+                            void Cell(string field, string value, int col)
+                            {
+                                ObjectId cellId = AddCellText(tr, ms, value, curX, rowBottom,
+                                    colWidths[col], rowHeights[r], textHeight, z, rowColor);
+
+                                FittingTableCellStore.Tag(tr, cellId, new FittingTableCellTag
+                                {
+                                    TableGuid = tableGuid,
+                                    TableTitle = tableTitle,
+                                    PartNumber = rowKey,
+                                    Field = field,
+                                    Value = value ?? ""
+                                });
+
+                                allTableEntityIds.Add(cellId);
+                                curX += colWidths[col];
+                            }
+
+                            Cell("Pos", rep.ProjectPosNum ?? "", 1);
+                            Cell("Vault Name", rep.BlockName ?? "", 2);
+                            Cell("Part ID", rep.PartNumber ?? "", 3);
+                            Cell("X.Class", rep.Title ?? "", 4);
+                            Cell("Description", rep.Description ?? "", 5);
+                            Cell("Weight", (rep.Mass ?? "0") + " kg", 6);
+                            Cell("Designer", rep.Designer ?? "", 7);
 
                             rowTop = rowBottom;
                         }
@@ -416,7 +499,11 @@ namespace MCG_FittingManagement.Services.FittingManagement
                         DateTime createdDisplay = DateTime.TryParse(createdDateIso, CultureInfo.InvariantCulture,
                             DateTimeStyles.RoundtripKind, out DateTime parsedCreated) ? parsedCreated : DateTime.Now;
                         string createdLabel = $"Created: {createdDisplay:yyyy-MM-dd HH:mm}";
-                        allTableEntityIds.Add(AddCellText(tr, ms, createdLabel, left, bottom - createdPad, tableWidth, createdTextHeight, z,
+                        // Dòng "Created" nằm NGOÀI bảng, ngay dưới đáy — dựng một ô ảo cao bằng
+                        // chính dòng chữ để MiddleCenter đặt nó đúng chỗ.
+                        double createdBandH = createdTextHeight + createdPad * 2;
+                        allTableEntityIds.Add(AddCellText(tr, ms, createdLabel,
+                            left, bottom - createdBandH, tableWidth, createdBandH, createdTextHeight, z,
                             Color.FromColorIndex(ColorMethod.ByAci, 8))); // ACI 8 — xám đậm, không nổi bật
 
                         // Gắn metadata (Table ID + Created GỐC + điểm chèn GỐC) lên MỌI entity vừa vẽ —
@@ -431,6 +518,12 @@ namespace MCG_FittingManagement.Services.FittingManagement
                         // Lưu snapshot dữ liệu từng hàng (Xrecord trong Extension Dictionary của
                         // headerBg) — dùng để so sánh tô đỏ ở lần Update TIẾP THEO.
                         SaveRowSnapshot(tr, headerBg, newSnapshot);
+
+                        // Lưu NGUYÊN nội dung bảng (Xrecord riêng) — để Scan sau này so được bảng
+                        // trên giấy với catalog, và palette đồng bộ lại được khi dữ liệu đổi.
+                        // Khác snapshot ở trên: snapshot chỉ là chuỗi băm để tô đỏ hàng thay đổi,
+                        // còn đây là dữ liệu đầy đủ từng ô.
+                        FittingTableStore.Save(tr, headerBg, BuildTableData(tableGuid, tableTitle, createdDateIso, rows));
 
                         // Báo cáo chẩn đoán — đọc lại GeometricExtents THẬT của từng view vừa chèn (còn
                         // trong transaction, trước commit) để kiểm tra có tràn ra khỏi ô/lưới không.
@@ -648,32 +741,16 @@ namespace MCG_FittingManagement.Services.FittingManagement
                                                    out double minX, out double minY, out double maxX, out double maxY,
                                                    out int ignoredDegenerate)
         {
-            minX = double.MaxValue; minY = double.MaxValue;
-            maxX = double.MinValue; maxY = double.MinValue;
             ignoredDegenerate = 0;
 
-            foreach (ObjectId id in btr)
+            // Đo qua FittingExtents — nó TỰ ĐỆ QUY vào block lồng thay vì tin
+            // BlockReference.GeometricExtents, thứ trả về sai tới ~10.000 lần với block bị
+            // gương/xoay (xem ghi chú trong FittingExtents). Phép đo sai ở đây làm hỏng cả chuỗi:
+            // ô Views phình khổng lồ ⇒ bảng giãn, view tràn ra ngoài lưới.
+            if (!FittingExtents.TryGetLocal(tr, btr, out minX, out minY, out maxX, out maxY))
             {
-                try
-                {
-                    if (!(tr.GetObject(id, OpenMode.ForRead) is Entity ent)) continue;
-                    if (ent is AttributeDefinition) continue;
-                    Extents3d ext = ent.GeometricExtents;
-
-                    // Bbox suy biến thành 1 điểm → không đóng góp gì về mặt hiển thị, bỏ qua.
-                    // Line thẳng đứng/ngang KHÔNG rơi vào nhánh này (vẫn có 1 chiều khác 0).
-                    if (ext.MaxPoint.X - ext.MinPoint.X == 0 && ext.MaxPoint.Y - ext.MinPoint.Y == 0)
-                    {
-                        ignoredDegenerate++;
-                        continue;
-                    }
-
-                    if (ext.MinPoint.X < minX) minX = ext.MinPoint.X;
-                    if (ext.MaxPoint.X > maxX) maxX = ext.MaxPoint.X;
-                    if (ext.MinPoint.Y < minY) minY = ext.MinPoint.Y;
-                    if (ext.MaxPoint.Y > maxY) maxY = ext.MaxPoint.Y;
-                }
-                catch { }
+                minX = double.MaxValue; minY = double.MaxValue;
+                maxX = double.MinValue; maxY = double.MinValue;
             }
             return minX < double.MaxValue && maxX > double.MinValue;
         }
@@ -681,18 +758,243 @@ namespace MCG_FittingManagement.Services.FittingManagement
         /// <summary>Chèn 1 ô text (MText) thường — canh top-left, dùng cho các ô dữ liệu.
         /// <paramref name="color"/> null = giữ màu mặc định (ByLayer); truyền màu cụ thể để tô nổi bật
         /// (vd đỏ cho hàng vừa thay đổi khi Update).</summary>
-        private static ObjectId AddCellText(Transaction tr, BlockTableRecord ms, string text, double x, double yTop,
-            double width, double textHeight, double z, Color color = null)
+        /// <summary>
+        /// Dựng bản chụp nội dung bảng để lưu vào Xrecord.
+        ///
+        /// Lấy đúng những giá trị ĐÃ VẼ ra ô (từ <c>rows[r][0]</c> — item đại diện của hàng), không
+        /// đọc lại từ catalog: mục đích của bản chụp là ghi lại "trên giấy đang ghi gì", có vậy so
+        /// với catalog mới có nghĩa.
+        /// </summary>
+        private static FittingTableData BuildTableData(string tableGuid, string tableTitle,
+            string createdIso, List<List<CatalogItem>> rows)
+        {
+            var data = new FittingTableData
+            {
+                TableGuid = tableGuid,
+                Title = string.IsNullOrEmpty(tableTitle) ? "FITTING TABLE" : tableTitle,
+                CreatedIso = createdIso
+            };
+
+            foreach (var row in rows)
+            {
+                CatalogItem rep = row[0];
+                data.Rows.Add(new FittingTableRow
+                {
+                    PartNumber = rep.PartNumber ?? "",
+                    Position = rep.ProjectPosNum ?? "",
+                    VaultName = rep.BlockName ?? "",
+                    Title = rep.Title ?? "",
+                    Description = rep.Description ?? "",
+                    Mass = rep.Mass ?? "",
+                    Designer = rep.Designer ?? "",
+                    ViewBlocks = row.Select(v => v.BlockName ?? "").ToList()
+                });
+            }
+
+            return data;
+        }
+
+        #region Bố trí view trong ô Views
+
+        /// <summary>Một view đã được định vị, toạ độ TƯƠNG ĐỐI so với góc trên-trái của cụm.</summary>
+        private sealed class ViewPlacement
+        {
+            public string BlockName;
+            public ObjectId BtrId;
+
+            /// <summary>Điểm chèn (không phải góc boundary) — lệch so với gốc cụm.</summary>
+            public double InsertX;
+            public double InsertY;
+        }
+
+        /// <summary>Cụm view của một fitting sau khi đã sắp xếp.</summary>
+        private sealed class ViewLayout
+        {
+            public readonly List<ViewPlacement> Placements = new List<ViewPlacement>();
+            public double Width;
+            public double Height;
+        }
+
+        /// <summary>
+        /// Sắp các view của MỘT fitting theo quy ước hình chiếu mà user chốt:
+        ///
+        /// <code>
+        ///   ┌────┐ gap ┌────┐
+        ///   │ fv │◄───►│ sv │   fv và sv: ĐIỂM CHÈN cùng Y
+        ///   └────┘     └────┘
+        ///     ▲ gap
+        ///     ▼
+        ///   ┌────┐              fv và tv: ĐIỂM CHÈN cùng X
+        ///   │ tv │
+        ///   └────┘
+        /// </code>
+        ///
+        /// Khoảng hở <paramref name="gap"/> tính giữa BOUNDARY (bounding box), không phải giữa điểm
+        /// chèn — hai view có origin lệch nhau vẫn phải cách nhau đúng chừng ấy trên bản vẽ.
+        ///
+        /// Căn theo ĐIỂM CHÈN chứ không căn mép boundary: điểm chèn là datum của chi tiết, giữ nó
+        /// thẳng hàng mới đúng quy tắc hình chiếu (xem ảnh mẫu user gửi).
+        ///
+        /// Không nhận ra đủ fv/sv/tv (thiếu hậu tố, trùng loại, hoặc có view lạ) ⇒ xếp MỘT HÀNG
+        /// NGANG, cùng Y điểm chèn. Cố ép vào lưới 2×2 khi không biết view nào là view nào chỉ tạo
+        /// bố cục sai một cách khó hiểu.
+        /// </summary>
+        private static ViewLayout ArrangeViews(
+            List<CatalogItem> views,
+            Dictionary<CatalogItem, (ObjectId btrId, double minX, double minY, double width, double height)> viewSizes,
+            double gap)
+        {
+            var layout = new ViewLayout();
+
+            var usable = views.Where(v => viewSizes.ContainsKey(v)).ToList();
+            if (usable.Count == 0) return layout;
+
+            var byType = new Dictionary<string, CatalogItem>(StringComparer.OrdinalIgnoreCase);
+            bool grid = true;
+
+            foreach (CatalogItem v in usable)
+            {
+                FittingIdentity.ParseBlockName(v.BlockName, out _, out string viewType);
+                viewType = (viewType ?? "").ToLowerInvariant();
+
+                if ((viewType != "fv" && viewType != "sv" && viewType != "tv") || byType.ContainsKey(viewType))
+                {
+                    grid = false;   // có view lạ hoặc trùng loại ⇒ không xếp lưới được
+                    break;
+                }
+                byType[viewType] = v;
+            }
+
+            return grid ? ArrangeAsProjection(byType, viewSizes, gap) : ArrangeAsRow(usable, viewSizes, gap);
+        }
+
+        /// <summary>Lưới hình chiếu 2×2: fv trên-trái, sv phải fv, tv dưới fv.</summary>
+        private static ViewLayout ArrangeAsProjection(
+            Dictionary<string, CatalogItem> byType,
+            Dictionary<CatalogItem, (ObjectId btrId, double minX, double minY, double width, double height)> viewSizes,
+            double gap)
+        {
+            var layout = new ViewLayout();
+
+            // Hàng trên = fv + sv, cột trái = fv + tv. Thiếu view nào thì ô đó bỏ trống, phần còn
+            // lại vẫn giữ đúng quan hệ với nhau.
+            var topRow = new List<CatalogItem>();
+            if (byType.TryGetValue("fv", out CatalogItem fv)) topRow.Add(fv);
+            if (byType.TryGetValue("sv", out CatalogItem sv)) topRow.Add(sv);
+
+            byType.TryGetValue("tv", out CatalogItem tv);
+
+            // Gốc cụm = (0, 0) là góc TRÊN-TRÁI. Y đi xuống là âm.
+            // 1. Hàng trên: mọi view cùng Y điểm chèn, sao cho mép TRÊN cao nhất chạm y = 0.
+            double alignYTop = topRow.Count > 0 ? -topRow.Max(v => viewSizes[v].minY + viewSizes[v].height) : 0;
+
+            // 2. Cột trái: fv và tv cùng X điểm chèn, sao cho mép TRÁI của fv chạm x = 0.
+            double alignXLeft = fv != null ? -viewSizes[fv].minX
+                              : (topRow.Count > 0 ? -viewSizes[topRow[0]].minX : 0);
+
+            double right = 0, bottom = 0;
+
+            foreach (CatalogItem v in topRow)
+            {
+                var sz = viewSizes[v];
+                double insertX;
+
+                if (v == fv || fv == null)
+                {
+                    insertX = alignXLeft;
+                }
+                else
+                {
+                    // sv: mép TRÁI của nó = mép PHẢI của fv + gap.
+                    var f = viewSizes[fv];
+                    insertX = (alignXLeft + f.minX + f.width) + gap - sz.minX;
+                }
+
+                Add(layout, v, sz, insertX, alignYTop, ref right, ref bottom);
+            }
+
+            if (tv != null)
+            {
+                var t = viewSizes[tv];
+
+                // tv: mép TRÊN của nó = mép DƯỚI của fv (hoặc của cả hàng trên) − gap.
+                double topRowBottom = topRow.Count > 0
+                    ? topRow.Min(v => alignYTop + viewSizes[v].minY)
+                    : 0;
+
+                double insertY = (topRowBottom - gap) - (t.minY + t.height);
+                Add(layout, tv, t, alignXLeft, insertY, ref right, ref bottom);
+            }
+
+            layout.Width = right;
+            layout.Height = -bottom;
+            return layout;
+        }
+
+        /// <summary>Một hàng ngang, cùng Y điểm chèn, boundary cách nhau <paramref name="gap"/>.</summary>
+        private static ViewLayout ArrangeAsRow(
+            List<CatalogItem> views,
+            Dictionary<CatalogItem, (ObjectId btrId, double minX, double minY, double width, double height)> viewSizes,
+            double gap)
+        {
+            var layout = new ViewLayout();
+
+            // Thứ tự ổn định theo tên block để hai lần vẽ ra bảng giống nhau.
+            var ordered = views.OrderBy(v => v.BlockName, StringComparer.OrdinalIgnoreCase).ToList();
+
+            double alignY = -ordered.Max(v => viewSizes[v].minY + viewSizes[v].height);
+            double cursorLeft = 0;   // mép TRÁI mong muốn của view kế tiếp
+            double right = 0, bottom = 0;
+
+            foreach (CatalogItem v in ordered)
+            {
+                var sz = viewSizes[v];
+                Add(layout, v, sz, cursorLeft - sz.minX, alignY, ref right, ref bottom);
+                cursorLeft += sz.width + gap;
+            }
+
+            layout.Width = right;
+            layout.Height = -bottom;
+            return layout;
+        }
+
+        /// <summary>Ghi một view vào cụm và mở rộng bao hình của cụm.</summary>
+        private static void Add(ViewLayout layout, CatalogItem v,
+            (ObjectId btrId, double minX, double minY, double width, double height) sz,
+            double insertX, double insertY, ref double right, ref double bottom)
+        {
+            layout.Placements.Add(new ViewPlacement
+            {
+                BlockName = v.BlockName,
+                BtrId = sz.btrId,
+                InsertX = insertX,
+                InsertY = insertY
+            });
+
+            right = Math.Max(right, insertX + sz.minX + sz.width);
+            bottom = Math.Min(bottom, insertY + sz.minY);
+        }
+
+        #endregion
+
+        private static ObjectId AddCellText(Transaction tr, BlockTableRecord ms, string text,
+            double cellLeft, double cellBottom, double cellWidth, double cellHeight,
+            double textHeight, double z, Color color = null)
         {
             MText mt = new MText();
             mt.SetDatabaseDefaults();
-            mt.Location = new Point3d(x, yTop, z);
-            mt.Width = Math.Max(width, 1);
+
+            // MIDDLE-CENTER trong ô (user chốt) — trước đây neo TopLeft nên chữ dính mép trên,
+            // nhìn lệch hẳn so với hình chiếu vốn nằm giữa ô.
+            mt.Location = new Point3d(cellLeft + cellWidth / 2.0, cellBottom + cellHeight / 2.0, z);
+            double usable = Math.Max(cellWidth - CELL_PADDING * 2, 1);
+            mt.Width = usable;
             mt.TextHeight = textHeight;
-            mt.Contents = EscapeMText(text);
-            mt.Attachment = AttachmentPoint.TopLeft;
+            mt.Contents = BreakLongTokens(text, usable, textHeight);
+            mt.Attachment = AttachmentPoint.MiddleCenter;
             mt.Layer = FITTING_TABLE_LAYER;
-            if (color != null) mt.Color = color;
+            // Vàng là màu mặc định của text ô dữ liệu (user chốt); hàng vừa thay đổi truyền đỏ đè lên.
+            mt.Color = color ?? Color.FromColorIndex(ColorMethod.ByAci, CELL_TEXT_COLOR);
             ms.AppendEntity(mt);
             tr.AddNewlyCreatedDBObject(mt, true);
             return mt.ObjectId;
@@ -712,11 +1014,65 @@ namespace MCG_FittingManagement.Services.FittingManagement
             mt.TextHeight = textHeight;
             mt.Contents = EscapeMText(text);
             mt.Attachment = AttachmentPoint.MiddleCenter;
-            mt.Layer = FITTING_TABLE_LAYER;
+            // Header và Title nằm ở layer RIÊNG (user chốt) — khác layer của lưới và text ô.
+            mt.Layer = AM_LAYER;
             mt.Color = color ?? Color.FromRgb(0, 0, 0); // mặc định đen (header) — Title truyền màu riêng
             ms.AppendEntity(mt);
             tr.AddNewlyCreatedDBObject(mt, true);
             return mt.ObjectId;
+        }
+
+        /// <summary>
+        /// Chuẩn bị nội dung MText cho ô, có ngắt dòng cho từ QUÁ DÀI.
+        ///
+        /// **Vì sao cần:** MText chỉ tự xuống dòng ở KHOẢNG TRẮNG. Tên block kiểu
+        /// <c>OBJ-Circle-Mechanical-AM_2-ByLayer__Index__40_</c> không có khoảng trắng nào, nên dù
+        /// đã đặt <c>mt.Width</c> nó vẫn tràn ngang qua các cột bên cạnh (bug user báo).
+        ///
+        /// Cách xử lý: chỉ chèn ngắt dòng <c>\P</c> vào những TỪ dài hơn bề rộng ô; từ bình thường
+        /// để nguyên cho MText tự xuống dòng — nó tính được bề rộng font tỉ lệ chính xác hơn ước
+        /// lượng của mình.
+        ///
+        /// Escape TỪNG mảnh rồi mới nối bằng <c>\P</c>: escape sau khi nối sẽ biến <c>\P</c> thành
+        /// <c>\\P</c> và user nhìn thấy chuỗi đó ngay trên bản vẽ.
+        /// </summary>
+        private static string BreakLongTokens(string text, double usableWidth, double textHeight)
+        {
+            string raw = (text ?? "").Trim();
+            if (raw.Length == 0) return "";
+
+            // charW: ước lượng bề rộng 1 ký tự — cùng hệ số đang dùng ở chỗ khác trong file này.
+            double charW = Math.Max(textHeight * 0.65, 1e-6);
+            int maxChars = Math.Max(4, (int)(usableWidth / charW));
+
+            var outParts = new List<string>();   // mỗi phần tử là một DÒNG đã escape
+            var current = new StringBuilder();   // dòng đang gom (các từ ngắn, nối bằng space)
+
+            foreach (string token in raw.Split(' '))
+            {
+                if (token.Length <= maxChars)
+                {
+                    if (current.Length > 0) current.Append(' ');
+                    current.Append(token);
+                    continue;
+                }
+
+                // Từ dài quá ô: đẩy phần đang gom ra trước, rồi cắt từ đó thành từng khúc.
+                if (current.Length > 0)
+                {
+                    outParts.Add(EscapeMText(current.ToString()));
+                    current.Clear();
+                }
+
+                for (int i = 0; i < token.Length; i += maxChars)
+                {
+                    outParts.Add(EscapeMText(token.Substring(i, Math.Min(maxChars, token.Length - i))));
+                }
+            }
+
+            if (current.Length > 0) outParts.Add(EscapeMText(current.ToString()));
+
+            return string.Join("\\P", outParts);
         }
 
         /// <summary>Escape ký tự đặc biệt MText (\, {, }) trong text người dùng nhập tự do (Description...).</summary>
@@ -1037,7 +1393,16 @@ namespace MCG_FittingManagement.Services.FittingManagement
                 ReportPath = reportPath,
                 OversizedViews = oversizedViews,
                 TableWidth = tableWidth,
-                TableHeight = top - bottom
+                TableHeight = top - bottom,
+
+                // Góc trên-trái THẬT của phần bảng (đã trừ dải Title phía trên) — dùng để zoom tới
+                // đúng bảng vừa vẽ trước khi hỏi điểm chèn của bảng kế tiếp.
+                InsertX = left,
+                InsertY = top,
+
+                InsertPointX = insertPoint.X,
+                InsertPointY = insertPoint.Y,
+                InsertPointZ = insertPoint.Z
             };
         }
     }

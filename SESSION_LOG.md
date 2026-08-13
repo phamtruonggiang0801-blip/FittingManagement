@@ -4,6 +4,1787 @@
 
 ---
 
+# 🟡 VIỆC TIẾP THEO — ĐỌC TRƯỚC TIÊN KHI MỞ SESSION MỚI
+
+> **Test trong AutoCAD.** Code đã xong và build sạch. Còn 3 nhóm CHƯA chạy thử:
+> - **Bước 4** — Scan đọc lại đúng + gom nhóm đúng.
+> - **Bước 8** — copy block sang bản vẽ khác (reconcile). Nay còn kiểm thêm: block mang sẵn
+>   Xrecord phải được Add **không hỏi quét Vault** và **giữ nguyên `FittingGuid` gốc**.
+> - **Bước 16** — palette theo từng bản vẽ, gồm cả tab Properties (làm 2026-08-13).
+>
+> Quy trình chi tiết: `.claude/TEST_PROCEDURE.md` — phần đầu file viết riêng cho các bước này.
+> DLL: `MCG_FittingManagement_20260813_133854.dll`
+>
+> ✅ Đã PASS: **bước 7 (PURGE — bài quyết định của kiến trúc)** và **bước 9–15** (toàn bộ UI
+> tab Fitting Manager), user xác nhận 2026-08-13.
+
+---
+
+## ✅ ĐÃ LÀM XONG — Palette theo TỪNG BẢN VẼ (per-document state)
+
+> Triển khai 2026-08-13. Còn lại chỉ là test (bước 16 trong TEST_PROCEDURE).
+
+### Yêu cầu nguyên văn của user
+> "palette mở ở bản vẽ nào thì chỉ valid cho bản vẽ đó, khi chuyển sang bản vẽ khác sẽ không load
+> lên, khi quay lại bản vẽ đó thì palette vẫn được open nếu trước đó open. khi sang bản vẽ mới mà
+> load palette lên thì đó là palette mới thuộc về bản vẽ mới đó."
+
+### Diễn giải đã thống nhất
+
+| Tình huống | Hành vi đúng |
+|---|---|
+| Mở palette ở bản vẽ A | Palette hiện, mang dữ liệu của A |
+| Chuyển sang bản vẽ B (chưa từng mở palette) | Palette **ẩn đi** — KHÔNG hiện dữ liệu của A |
+| Quay lại A | Palette **tự hiện lại**, đúng dữ liệu và trạng thái của A |
+| Ở B bấm `MCG_Fitting` | Palette hiện với trạng thái **RIÊNG của B** (trống, chưa scan) |
+| Quay lại A lần nữa | Vẫn là trạng thái của A, không lẫn với B |
+
+Nói gọn: **một PaletteSet duy nhất (CLAUDE.md §9 cấm tạo cái thứ 2), nhưng TRẠNG THÁI thì tách
+riêng theo từng document, kèm cả việc nhớ palette có đang mở ở document đó hay không.**
+
+### Đã cài đặt như thế nào
+
+| Thành phần | Vai trò |
+|---|---|
+| `Utilities/FittingManagement/FittingDocumentState.cs` **(mới)** | Gom toàn bộ dữ liệu theo bản vẽ: `ScanResult` · `Highlight` · `ZoomCursor` · `ReAdded` · `PaletteVisible` |
+| `PaletteManager` | Hook `DocumentActivated` + `DocumentToBeDestroyed` + `PaletteSet.StateChanged` |
+| `FittingReAddMarker` | Giữ nguyên API, dữ liệu chuyển vào state của bản vẽ đang hoạt động |
+| `FittingManagerView` | `_lastHighlight`/`_zoomCursor` → property đọc từ state; thêm `RestoreFromDocumentState()` |
+| `Services/.../FittingScanCache.cs` | **ĐÃ XOÁ** — bị `FittingDocumentState` thay thế. Giữ lại hai chỗ cache song song chính là mầm gây lại đúng lỗi này. |
+
+**Bốn quyết định kỹ thuật đáng nhớ:**
+
+1. **Khoá bằng đối tượng `Document`, KHÔNG dùng `Document.Name`** — nhiều bản vẽ chưa lưu trùng
+   tên "Drawing1.dwg", và `SAVEAS` làm đổi tên giữa chừng.
+2. **`ConditionalWeakTable` thay cho `Dictionary`** — khoá giữ yếu, nên dù sót lời gọi `Forget`
+   thì state vẫn được GC thu cùng Document. Không rò rỉ khi user mở hàng chục bản vẽ.
+3. **Cờ `_switchingDocument`** — khi tool tự ẩn palette lúc chuyển bản vẽ thì KHÔNG ghi vào
+   `PaletteVisible`. Thiếu cờ này, thao tác của tool bị hiểu là "user đóng palette", đi một vòng
+   bản vẽ rồi quay lại là trạng thái sai bét.
+4. **Bắt cả `PaletteSet.StateChanged`** — user bấm nút ✕ trên palette KHÔNG đi qua `Hide()`,
+   thiếu event này thì tool tưởng palette vẫn đang mở.
+
+**Ranh giới global vs per-document (theo đúng đề xuất user đã duyệt):**
+
+| Loại | Phạm vi |
+|---|---|
+| Cache scan · màu Position · dấu add lại · con trỏ zoom · palette mở/đóng | **theo bản vẽ**, xoá khi đóng |
+| 2 checkbox lọc · ô tìm kiếm · `FittingAddTarget` | **toàn cục** — thói quen làm việc, không phải dữ liệu bản vẽ |
+
+**Chuyển bản vẽ KHÔNG tự scan lại** — scan là thao tác nặng mà bản vẽ mới có thể user chỉ ghé qua.
+Chưa scan thì bảng trống kèm nhắc *"Chưa scan bản vẽ này. Bấm Scan để nạp dữ liệu."*
+
+### 🐞 Điểm hỏng gốc (đã sửa)
+
+`FittingScanCache` (`Services/FittingManagement/Scan/FittingScanCache.cs`) có sẵn
+`HasResultFor(drawingKey)` **nhưng không ai gọi**. `FittingManagerView` constructor chỉ kiểm tra:
+
+```csharp
+if (FittingScanCache.Current != null)   // ← THIẾU kiểm tra drawingKey
+{
+    _allGroups = FittingScanCache.Current.Groups ?? new List<FittingGroup>();
+```
+
+⇒ Đổi bản vẽ rồi mở lại tab là **thấy dữ liệu của bản vẽ cũ**. Đây chính là triệu chứng user mô tả.
+
+### Những trạng thái đang là GLOBAL, phải tách theo document
+
+| Nơi | Kiểu | Ghi chú |
+|---|---|---|
+| `FittingScanCache` | static, 1 ô | có `_drawingKey` nhưng `Current` không kiểm |
+| `FittingReAddMarker` | static `HashSet` | dấu vàng nút zoom |
+| `FittingAddTarget` | static string | nhóm đích khi Add |
+| `FittingManagerView._lastHighlight` | field | màu xanh/đỏ Position |
+| `FittingManagerView._zoomCursor` | field | vị trí zoom kế tiếp |
+| Ô tìm kiếm + 2 checkbox lọc | UI state | nên nhớ theo document |
+
+Vì UserControl chỉ có MỘT thể hiện (nạp một lần trong `PaletteManager.Initialize`), field của View
+cũng là global trên thực tế.
+
+### Hướng triển khai đề xuất
+
+1. **`FittingDocumentState`** — một lớp gom toàn bộ trạng thái trên, tra theo khoá document.
+   Khoá dùng `Document.Name` hay `Database` object? → **`Document` object làm khoá** an toàn hơn
+   `Name` (bản vẽ chưa lưu có Name trùng nhau, và SAVEAS làm đổi Name).
+2. **`PaletteManager`** đăng ký `DocumentManager.DocumentActivated` +
+   `DocumentCreated` / `DocumentDestroyed`:
+   - `DocumentActivated` → nạp state của document mới vào View; đặt `Visible` theo việc document
+     đó trước đó có mở palette không.
+   - `DocumentDestroyed` → **xoá state** của document đó, nếu không sẽ rò rỉ bộ nhớ khi user mở
+     hàng chục bản vẽ trong một phiên.
+3. **Ghi nhớ "đang mở"** phải phân biệt được *user chủ động đóng palette* với *tool tự ẩn khi đổi
+   document* — nếu không, chuyển bản vẽ một vòng rồi quay lại là palette tự mở dù user đã đóng.
+   Cần một cờ chặn khi chính tool đang đổi `Visible`.
+4. Cân nhắc luôn: `FittingDataChangedNotifier` bắn toàn cục — nên kèm document để View của
+   document khác không nạp lại vô ích.
+
+### ✅ Quyết định của user (2026-08-13, đã chốt)
+
+| Câu hỏi | Trả lời |
+|---|---|
+| Bản vẽ **chưa lưu bao giờ** (Drawing1.dwg)? | **Giữ như bản vẽ thường.** Dùng `Document` object làm khoá nên không lẫn dù trùng tên; state mất khi đóng bản vẽ. |
+| Đóng rồi mở lại **cùng một file**? | **Phương án A — bắt đầu lại từ đầu**, kèm điều chỉnh tách đôi state (global vs per-document) như bảng ở trên. |
+
+Phương án nhớ theo **đường dẫn file** đã cân nhắc và **loại**: cache lỗi thời (file có thể đã đổi
+giữa 2 lần mở) · bản vẽ chưa lưu không có đường dẫn nên vẫn phải có nhánh riêng · `SAVEAS` làm
+state cũ mồ côi · state tích luỹ suốt phiên phải thêm cơ chế dọn.
+
+---
+
+## Session 2026-08-13Y — 🐞 Re-insert xoá cả bảng vẽ lại 1 dòng + tô đỏ dòng lệch trên palette
+
+### 🐞 Lỗi NGHIÊM TRỌNG — vá bảng lại thành xoá bảng
+
+`MnuCheckTable_Click` gọi thẳng `BtnInsert_Click`. Mà `BtnInsert_Click` lấy phạm vi từ **vùng
+chọn** — user vừa chuột phải MỘT dòng để kiểm ⇒ vùng chọn chỉ có dòng đó ⇒ Insert **xoá cả bảng
+cũ rồi vẽ lại đúng một hàng**. Mất sạch bảng.
+
+**Sửa:** tách `RunInsert(bool useSelection)`.
+
+| Lối vào | `useSelection` | Phạm vi |
+|---|---|---|
+| Nút **Insert** | `true` | có chọn dòng ⇒ chỉ vẽ dòng đó (hành vi cũ, giữ nguyên) |
+| **Check Table vs Drawing** → vẽ lại | `false` | **LUÔN** lấy toàn bộ dòng đang hiển thị |
+
+Vá bảng thì phải vá NGUYÊN bảng — đây là ranh giới phải tách bạch, không thể dùng chung một hàm
+với mặc định ngầm.
+
+### Tô ĐỎ dòng lệch trên palette
+
+Hộp thoại liệt kê khác biệt nhưng user không biết chúng nằm ở dòng nào trên grid.
+
+- `FittingGroup.TableDiffers` + DataTrigger tô **nền** `#FFFFE0E0`.
+- Dùng **NỀN** chứ không dùng màu chữ: màu chữ đã dành cho trạng thái Position
+  (xanh/đỏ). Một dòng có thể vừa trùng số vừa lệch bảng — phải thấy được **cả hai**.
+- `SetTableDiffs()` gom khoá lệch rồi `ApplyFilter()` để màu hiện ra ngay.
+- Đối chiếu theo **CẢ** Part ID lẫn File Name — bảng gom hàng theo Part ID nhưng fitting thiếu
+  Part ID thì dùng File Name.
+- Tooltip trên dòng đỏ chỉ luôn việc cần làm.
+
+**Vòng đời màu:** Scan tính lại `CompareDrawnTables`; vá bảng xong thì không còn khác biệt nên
+màu tự hết. Màu còn ⇒ khác biệt còn — đúng ý nghĩa, không phải dấu hiệu tạm cần xoá tay.
+
+### Trạng thái
+- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_133854.dll`
+- Test: **31/31 pass**
+
+---
+
+## Session 2026-08-13X — Phát hiện ô/hình bị XOÁ hoặc SỬA TAY trên bảng đã vẽ
+
+### 🐞 Lỗ hổng: chỉ so bản chụp với CATALOG, chưa so với BẢN VẼ
+
+`CompareDrawnTables` (session T) đọc Xrecord của bảng rồi so với catalog. Nhưng Xrecord ghi
+**"lúc vẽ có gì"**, không phải **"bây giờ còn gì"** — xoá một ô hay một view block khỏi bảng thì
+Xrecord vẫn nguyên ⇒ Scan báo "khớp". Đúng như user phát hiện.
+
+### Sửa — thêm chiều so thứ hai: bản chụp ⟷ thực tế trên bản vẽ
+
+Session V đã gắn thẻ `MCG_FITTING_CELL` lên **từng ô** (7 ô chữ + từng view block). Nay dùng nó:
+
+1. `CollectLiveCells` quét Model Space một lượt, thu về giá trị **hiện tại** của mọi ô còn mang thẻ.
+2. Với mỗi hàng trong bản chụp, đối chiếu **từng ô** đáng lẽ phải có:
+   - không tìm thấy ⇒ `deleted-in-drawing`
+   - còn nhưng giá trị khác ⇒ `edited-in-drawing`
+
+⚠️ **Khoá ô Views phải kèm TÊN BLOCK.** Một hàng có nhiều view cùng `Field="Views"`; không tách ra
+thì xoá một view mà còn view khác sẽ bị coi là "vẫn đủ".
+
+⚠️ **So sau khi bỏ hết khoảng trắng.** `BreakLongTokens` chèn `\P` vào từ dài, nên text đọc lại từ
+MText không giống hệt chuỗi gốc dù nội dung không đổi — so thô là báo "đã sửa" cho mọi ô dài.
+
+### Ba loại hỏng, TÁCH RIÊNG chứ không gộp một con số
+
+Cách xử lý khác hẳn nhau nên gộp lại là user không biết phải làm gì:
+
+| Loại | Nghĩa | Xử lý |
+|---|---|---|
+| `deleted-in-drawing` | ô/hình bị xoá khỏi bản vẽ | vẽ lại để phục hồi |
+| `edited-in-drawing` | ai đó sửa tay trên bảng | vẽ lại sẽ **ghi đè mất** sửa tay đó |
+| `changed` / `extra-in-table` | dữ liệu cũ so với palette | vẽ lại để cập nhật |
+
+Status: `⚠ Drawn table: 3 cell/view DELETED from the drawing, 1 edited by hand, 6 value(s) out of
+date — right-click → Check Table vs Drawing.`
+
+### Menu mới: **Check Table vs Drawing…**
+
+Liệt kê tối đa 15 khác biệt kèm giá trị cũ/mới, rồi mời vẽ lại. Có `deleted`/`edited` thì cảnh báo
+thêm: *"Re-drawing OVERWRITES any hand edits made directly on the table."*
+
+Đồng ý ⇒ gọi thẳng `BtnInsert_Click`. Luồng Insert đã có sẵn bước chọn bảng cũ để dựng lại **đúng
+chỗ** và **tô ĐỎ hàng thay đổi** — viết một đường phục hồi riêng chỉ tạo thêm chỗ để hai bên lệch nhau.
+
+Kiểm **TOÀN BỘ** bảng, không theo vùng chọn (khác Check Data Sync) — bảng là một khối, kiểm nửa
+bảng thì vô nghĩa.
+
+### Trạng thái
+- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_133854.dll`
+- Test: **31/31 pass**
+
+### Còn thiếu
+Chỉ phát hiện được ô mà bảng **đã từng vẽ** (có thẻ). Bảng vẽ bằng bản trước session V không có
+thẻ ⇒ không kiểm được; phải Insert lại một lần để bảng mang thẻ.
+
+---
+
+## Session 2026-08-13W — Chèn 2 bảng bằng MỘT lần pick, cách nhau 4000mm
+
+### Đổi yêu cầu (user chốt sau khi test)
+
+Session U/V làm "vẽ xong bảng nào thì zoom hiện bảng đó rồi pick bảng tiếp". Test thật cho thấy
+preview vẫn không hiện, và quan trọng hơn: **user không muốn pick hai lần**.
+
+Yêu cầu mới: **pick MỘT lần cho bảng đầu; bảng thứ hai tự xếp sang phải, cách 4000mm.**
+
+### Cài đặt
+
+| Thay đổi | Chi tiết |
+|---|---|
+| `FittingManagementService.TABLE_GAP` | `4000.0`, **public** — lệnh là nơi xếp nhiều bảng cạnh nhau |
+| `InsertFittingTable(..., Point3d? fixedInsertPoint)` | Có giá trị ⇒ dùng luôn, **bỏ qua CẢ HAI** câu hỏi (chọn bảng cũ + chọn điểm chèn) |
+| `FittingTableInsertResult` | Thêm `InsertPointX/Y/Z` |
+| `FittingInsertTableCommand` | Bảng đầu `nextPoint = null` (hỏi như thường); bảng sau nhận điểm tính sẵn |
+
+⚠️ Phải bỏ **cả** bước hỏi "chọn bảng cũ để update", không chỉ bước hỏi điểm chèn — hỏi tiếp thì
+phá đúng cái mà `fixedInsertPoint` sinh ra để tránh.
+
+⚠️ Cần `InsertPointX/Y/Z` RIÊNG, không dùng lại `InsertX/InsertY`: hai cái đó là góc **thân bảng**
+(đã trừ dải Title) dùng cho zoom, còn hàm vẽ nhận vào **đỉnh dải Title**. Truyền nhầm là bảng thứ
+hai lệch xuống đúng một chiều cao Title.
+
+**Điểm chèn bảng kế:** `InsertPointX + TableWidth + TABLE_GAP`, giữ nguyên Y ⇒ hai bảng thẳng
+hàng đỉnh, khe hở giữa hai mép đúng 4000mm như user đo trên bản vẽ mẫu.
+
+**ESC ở bảng đầu ⇒ `res == null` ⇒ dừng hẳn**, không vẽ những bảng còn lại ở một chỗ nào đó.
+
+Zoom chuyển thành `ZoomToAll` chạy **sau khi vẽ xong tất cả** — zoom giữa chừng không còn ý nghĩa
+vì user không phải pick nữa.
+
+### Trạng thái
+- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_133854.dll`
+- Test: **31/31 pass**
+
+---
+
+## Session 2026-08-13V — Xrecord cho TỪNG Ô bảng + sửa preview + làm rõ 121 vs 1
+
+### 1. ❓ "Scan báo 121 lệch mà Check Data Sync chỉ ra 1" — không phải bug, là do LỜI NHẮC sai
+
+Hai chỗ có **phạm vi khác nhau**, đúng theo yêu cầu user ở session Q:
+- `DetectDriftAfterScan` (chạy khi Scan) quét **toàn bộ** `_allGroups` ⇒ 121.
+- `MnuCheckSync_Click` chỉ quét **dòng đang chọn** ⇒ bấm phải 1 dòng thì ra 1.
+
+Lỗi nằm ở câu gợi ý: *"— right-click → Check Data Sync"* khiến user tưởng menu sẽ xử lý cả 121.
+
+**Sửa:**
+- Status: *"…— select rows (Ctrl+A for all), then right-click → Check Data Sync."*
+- `DataSyncDialog` nhận thêm `scopeCount`, dòng tóm tắt ghi rõ
+  *"— checked the N fitting(s) you selected, not the whole table"*.
+
+### 2. 🐞 Preview giữa hai bảng không hiện
+
+`ed.Regen()` một mình **không đủ**: lệnh vẫn đang chạy nên AutoCAD chưa vẽ lại màn hình, user không
+thấy bảng vừa vẽ rồi lại bị hỏi điểm chèn tiếp. Thêm **`ed.UpdateScreen()`** để ép vẽ ngay.
+
+### 3. Mỗi Ô của bảng nay MANG Xrecord riêng (user yêu cầu)
+
+Session T mới lưu bản chụp cả bảng trên **một** entity (nền header) — đủ để so bảng với catalog,
+nhưng click vào một dòng chữ trong bảng thì tab Properties báo *"Not a block — it cannot carry
+fitting data"*, tức là không truy được nguồn.
+
+| Thành phần | Vai trò |
+|---|---|
+| `FittingTableCellTag` (model) | `TableGuid` · `TableTitle` · `PartNumber` · `Field` · `Value` |
+| `Utilities/…/FittingTableCellStore.cs` | Ghi/đọc Xrecord `MCG_FITTING_CELL` trên chính entity của ô |
+| `InsertFittingTable` | Gắn thẻ cho **cả 7 ô chữ lẫn từng view block** của mỗi hàng |
+| `FittingPropertiesService.AddTableCellInfo` | Mục mới **"2. FITTING TABLE — cell source"** |
+
+Tab Properties nay chọn một chữ trong bảng sẽ hiện: thuộc bảng nào, hàng nào, field nào, **giá trị
+lúc vẽ**, **giá trị trong catalog HIỆN TẠI**, và kết luận `Up to date.` / `STALE — re-run Insert`.
+
+Không thuộc bảng thì **không thêm mục nào** — bảng property vốn đã dài, thêm "(không có)" cho mọi
+đối tượng chỉ làm nhiễu.
+
+Dọn kèm: gom việc *vẽ ô + gắn thẻ + dời con trỏ cột* vào local function `Cell(field, value, col)`.
+Trước đó ba việc này rải ra 14 dòng lặp lại — thêm cột là chắc chắn sót một bước.
+
+### Trạng thái
+- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_133854.dll`
+- Test: **31/31 pass**
+
+---
+
+## Session 2026-08-13U — Wrap text tràn ô + preview từng bảng trước khi chèn bảng kế
+
+### 1. 🐞 Text tràn ngang qua các cột — MText chỉ ngắt ở KHOẢNG TRẮNG
+
+Tên block kiểu `OBJ-Circle-Mechanical-AM_2-ByLayer__Index__40_` **không có khoảng trắng nào**, nên
+dù đã đặt `mt.Width` MText vẫn không có chỗ để xuống dòng ⇒ chữ tràn qua 3–4 cột bên cạnh
+(ảnh user gửi).
+
+**Sửa — `BreakLongTokens`:** chỉ chèn ngắt dòng `\P` vào những TỪ dài hơn bề rộng ô; từ bình
+thường để nguyên cho MText tự xuống dòng — nó tính bề rộng font tỉ lệ chính xác hơn ước lượng của
+mình (`charW = textHeight * 0.65`, cùng hệ số đang dùng chỗ khác trong file).
+
+⚠️ **Escape TỪNG mảnh rồi mới nối bằng `\P`.** Escape sau khi nối sẽ biến `\P` thành `\\P` và user
+nhìn thấy đúng chuỗi đó trên bản vẽ.
+
+### 2. Vẽ xong bảng nào thì hiện ngay bảng đó
+
+Tick cả Hull lẫn Panel ⇒ hai bảng, mỗi bảng hỏi điểm chèn riêng. Nhưng bảng thứ nhất chưa hiện ra
+thì user chọn chỗ cho bảng thứ hai trong mù mờ, rất dễ đặt chồng lên nhau.
+
+- `FittingTableInsertResult` thêm `InsertX` / `InsertY` (+ `HasBounds`). Dùng `double` chứ không
+  `Point3d` để Model khỏi phải import namespace AutoCAD (CLAUDE.md §6).
+- `FittingInsertTableCommand.ZoomTo` — sau mỗi bảng (trừ bảng cuối) zoom tới bảng vừa vẽ,
+  `Regen`, rồi báo *"'FITTING IN HULL' is drawn — shown above. Now pick the insertion point for
+  the next table."*
+- Khung nhìn **VUÔNG** theo cạnh lớn: đặt rộng/cao riêng theo bảng thì AutoCAD tự co một chiều và
+  bảng bị cắt — đã vấp đúng lỗi này ở `FittingLocatorService`.
+- Zoom hỏng **không** chặn bảng kế tiếp: bảng đã nằm trên bản vẽ rồi.
+
+### Trạng thái
+- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_133854.dll`
+- Test: **31/31 pass**
+
+---
+
+## Session 2026-08-13T — Sửa 3 lỗi gốc + căn giữa ô + Xrecord cho bảng đã vẽ
+
+### 1. 🐞 GỐC RỄ — `BlockReference.GeometricExtents` của AutoCAD trả SAI
+
+Log của user chứng minh:
+```
+BlockReference 'CAS-0012706-Pin 60-part 02_fv'  scale=(-1,1)  rot=270.48°
+  GeometricExtents  →  Y[-3,708 .. 4,411,222]     ← 4,4 TRIỆU
+  nội dung thật     →  entity lớn nhất span 425
+```
+
+Block bị **gương (scale −1) + xoay 270°** ⇒ AutoCAD trả extents sai **~10.000 lần**.
+**Block hoàn toàn bình thường — công cụ đo sai.** (Phiên trước tôi kết luận "block bẩn, đi dọn
+đi" — SAI, đã nói lại với user.)
+
+Sai số này làm hỏng cả dây chuyền vì `TryComputeLocalExtents` vừa dùng để đo vừa dùng để đặt view:
+ô Views phình khổng lồ ⇒ bảng giãn ⇒ view tràn khỏi lưới ⇒ cảnh báo "quá khổ" báo nhầm.
+
+**Sửa:** `Utilities/FittingManagement/FittingExtents.cs` — gặp BlockReference thì **TỰ ĐỆ QUY**
+vào định nghĩa rồi biến đổi bao hình con qua `BlockTransform`, không tin AutoCAD.
+- Lấy **cả 4 GÓC** rồi mới transform — xoay hình chữ nhật thì min/max không còn là min/max.
+- Giới hạn độ sâu 8, chặn block lồng vòng.
+- Bỏ `NaN`/vô cực, bỏ `AttributeDefinition`, bỏ đối tượng suy biến 1 điểm.
+
+`MeasureBlock` (preflight) và `TryComputeLocalExtents` (vẽ bảng) nay dùng CHUNG hàm này — đo và
+bố trí phải cùng một phép tính.
+
+### 2. 🐞 `ParseBlockName` chỉ biết dấu gạch DƯỚI
+
+Log lộ ra bản vẽ thật dùng đủ kiểu dấu phân cách cho cùng một thứ:
+```
+CAS-0013965-FV      CAS-0055210 - fv      CAS-0011935-fv      ..._Stowed_fv
+```
+Chỉ tách theo `_` ⇒ phần lớn view có `viewType = ""` ⇒ **bố cục fv/sv/tv chưa bao giờ chạy**, mọi
+nhóm rơi về "xếp hàng ngang".
+
+**Sửa:** regex `^(?<file>.+?)\s*[-_]\s*(?<vt>fv|sv|tv)$` chạy TRƯỚC luật gạch dưới cũ.
+Chỉ nhận đuôi đúng `fv|sv|tv` — nếu không, tên như `71-54735-Pin 60-OverLift` bị cắt bậy ở mọi
+dấu gạch. Thêm **8 test case**, gồm 2 case "không được cắt bậy". Bộ test: **31/31 pass**.
+
+Lợi thêm: `CAS-0013965-FV` và `-SV` nay gom về **một** fitting thay vì hai dòng.
+
+### 3. ✅ Xác nhận bug POS_NUM
+`POS_NUM 121 lần vd catalog='001' | bản vẽ=''` — đúng y giả thuyết. Bản vá `FittingAttributeSync`
+ở session S xử lý đúng chỗ này.
+
+### 4. Căn giữa ô (user chốt)
+- **Cụm view**: tâm bounding box trùng tâm ô. Trước đây dán góc trên-trái nên lệch hẳn so với text.
+- **Text ô dữ liệu**: `AttachmentPoint.MiddleCenter`, `AddCellText` nay nhận **biên ô**
+  (left/bottom/width/height) thay vì điểm neo + bề rộng.
+- Dòng "Created" nằm ngoài bảng ⇒ dựng một dải ảo cao bằng chính dòng chữ để MiddleCenter đặt đúng.
+
+### 5. Bảng đã vẽ nay MANG DỮ LIỆU của nó (user yêu cầu)
+
+Trước đây vẽ bảng xong là mất dấu: sửa Position trên palette thì bảng cũ vẫn nằm đó với số cũ,
+không ai biết cho tới lúc in.
+
+| Thành phần | Vai trò |
+|---|---|
+| `Models/FittingManagement/FittingTableData.cs` | `FittingTableData` / `FittingTableRow` / `FittingTableDiff` |
+| `Utilities/FittingManagement/FittingTableStore.cs` | Ghi/đọc Xrecord `MCG_FITTING_TABLE_DATA` trên entity nền header; `ReadAll` quét Model Space |
+| `BuildTableData` | Chụp đúng giá trị ĐÃ VẼ ra ô (từ `rows[r][0]`), không đọc lại catalog |
+| `IFittingSyncService.CompareDrawnTables` | So bảng đã vẽ với catalog, trả `FittingTableDiff` |
+| `DetectDriftAfterScan` | Scan xong báo `⚠ Drawn table is STALE: N row(s) differ` |
+
+Khác `MCG_FITTING_TABLE_ROWS` (đã có sẵn): cái cũ chỉ là chuỗi băm để **tô đỏ hàng thay đổi lúc
+Update**; cái mới là **dữ liệu đầy đủ từng ô** để so với catalog bất cứ lúc nào.
+
+Tra fitting theo **CẢ** Part ID lẫn File Name — bảng gom hàng theo Part ID nhưng thiếu Part ID thì
+lấy File Name, không tra cả hai là mọi fitting chưa có Part ID đều bị báo "thừa trong bảng".
+
+Chỉ so những field **thật sự hiện trên bảng** (Pos / Part ID / X.Class / Description / Weight /
+Designer) — báo lệch field không vẽ ra thì user nhìn bảng chẳng thấy gì khác.
+
+Bảng vẽ bằng bản CŨ (chưa có Xrecord) sẽ không xuất hiện trong phép so — không có bản chụp thì
+không so được, đoán bừa còn tệ hơn im lặng.
+
+### Trạng thái
+- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_133854.dll`
+- Test: **31/31 pass**
+- **Chưa test trong AutoCAD.**
+
+### Còn thiếu
+`CompareDrawnTables` mới **báo** lệch, chưa có nút "cập nhật bảng theo catalog" — hiện phải chạy
+lại Insert và chọn bảng cũ để update.
+
+---
+
+## Session 2026-08-13S — Đọc log: tìm ra nguyên nhân oversize + 🐞 bug Position không sync attribute
+
+### 1. ✅ Nguyên nhân "view quá khổ" — BLOCK LỒNG bẩn, không phải chi tiết to
+
+Log của user cho kết quả dứt khoát:
+
+```
+OVERSIZE 'CAS-0012706-Pin 60-Stowed_fv'   size=4,414,930   (median=379.9)
+  bbox X[-435,026 .. 1,081]  Y[-3,708 .. 4,411,222]   entities=9
+    BlockReference  handle=511A  layer=0  X[-435,026 .. 1,050]  Y[-3,708 .. 4,411,222]
+  -> bỏ nhóm trên ra: size còn 1,078.2  (7 entity còn lại)
+```
+
+**Hình học thật chỉ 1.078 units.** Con số 4,4 triệu đến từ **một BlockReference lồng nằm trên
+layer 0** bên trong view block. Block `71-54735-Pin 60-OverLift (-20)_fv` y hệt: 4.411.726 →
+còn **1.088** sau khi bỏ BlockReference `handle=5900`.
+
+👉 Hai fitting này **KHÔNG hề quá khổ**. Chọn "Leave the oversized views out" là **SAI** — sẽ mất
+chúng khỏi bảng. Phải dọn block, không phải loại fitting.
+
+**Đã bổ sung `LogNestedBlock`** — đi sâu MỘT cấp vào BlockReference thủ phạm, in ra: tên block
+(giải cả tên thật của dynamic block, vì `Name` khi đó chỉ là `*U12`), position, scale, rotation,
+và top 6 entity bên trong theo cỡ giảm dần. Đủ để chỉ đích danh thứ cần xoá.
+
+⚠️ Nhận xét về heuristic: `Polyline handle=5118` cũng bị liệt kê vì nó chạm mép **maxX** — nhưng
+nó chỉ rộng 1.070, hoàn toàn bình thường. Tiêu chí "chạm mép bbox" có nhiễu; dòng
+`-> bỏ nhóm trên ra` mới là kết luận đáng tin.
+
+### 2. 🐞 BUG THẬT — gán Position KHÔNG đẩy xuống attribute
+
+Log: `[FittingSyncService] Dò lệch xong — 124 instance, 121 fitting lệch`.
+**121/121 lệch** — con số đó tự nó đã là dấu hiệu báo nhầm hệ thống, không phải user sửa tay.
+
+**Nguyên nhân:** `FittingPositionService.Apply` chỉ gọi `FittingCatalogStore.Save` (NOD + Xrecord)
+mà **KHÔNG** đẩy xuống attribute. Trong khi `FittingRecordWriter.Write` thì có
+(`SyncAttributes`). Hệ quả: gán Position xong, NOD mang số mới còn `POS_NUM` trên bản vẽ vẫn số
+cũ ⇒ mọi fitting đã đánh số đều bị coi là "lệch", che mất các trường hợp lệch thật.
+
+**Sửa:** tách `Utilities/FittingManagement/FittingAttributeSync.cs` làm chỗ DUY NHẤT đẩy record
+xuống attribute, và `FittingPositionService.Apply` gọi nó sau mỗi lần `Save`.
+
+> 📌 Bài học: `SyncAttributes` bị lặp ở 3 nơi (`RecordWriter`, `SyncService`, và **thiếu** ở
+> `PositionService`). Logic lặp ở nhiều chỗ thì kiểu gì cũng có chỗ quên — đó chính là điều đã xảy ra.
+
+### 3. Log thống kê field lệch
+
+Thêm `LogDriftBreakdown`: đếm mỗi field lệch bao nhiêu lần, kèm ví dụ giá trị hai bên.
+Con số "121 fitting lệch" tự nó vô dụng — biết field nào chiếm đa số mới ra được nguyên nhân.
+Chạy lại sau bản vá sẽ thấy ngay POS_NUM có còn dẫn đầu nữa không.
+
+### Trạng thái
+- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_133854.dll`
+- Test: **23/23 pass**
+
+### Việc user cần làm
+1. Dọn 2 block bẩn: xoá BlockReference `511A` (trong `CAS-0012706-Pin 60-Stowed_fv`) và `5900`
+   (trong `71-54735-Pin 60-OverLift (-20)_fv`) — xem log mới để biết chúng là block gì.
+2. Chạy lại Scan → xem `LogDriftBreakdown` để xác nhận POS_NUM đã hết lệch.
+3. Cân nhắc xoá 3 dòng `OBJ-*` khỏi catalog (không phải fitting, không có block definition).
+
+---
+
+## Session 2026-08-13R — Bảng kích thước cố định + bố trí view fv/sv/tv + log chẩn đoán quá khổ
+
+### 1. Kích thước bảng — SỐ TUYỆT ĐỐI, bỏ cách suy ra từ view
+
+User chốt. Trước đây mọi kích thước tính từ `refHeight` = trung vị chiều cao view ⇒ bảng co giãn
+theo lô fitting, lô này chữ tí xíu, lô kia chữ to đùng.
+
+| Hằng số | Giá trị | Ghi chú |
+|---|---|---|
+| `ROW_HEIGHT_MIN` | 2000 mm | **tối thiểu**, hàng nở cao hơn khi view không vừa |
+| `COL_WIDTH` | 4000 mm | áp cho **cả 8 cột** |
+| `CELL_TEXT_HEIGHT` | 250 mm | màu **vàng** (ACI 2) |
+| `HEADER_ROW_HEIGHT` | 500 mm | |
+| `HEADER_TEXT_HEIGHT` | 300 mm | layer `Mechanical-AM_5` |
+| `TITLE_TEXT_HEIGHT` | 1000 mm | layer `Mechanical-AM_5`, middle-center trên bảng |
+| `VIEW_GAP` / `CELL_PADDING` | 100 mm | |
+
+Lưới + text ô giữ layer `Mechanical-FittingTable`; **chỉ** header và title sang `Mechanical-AM_5`
+(user chốt). Tạo layer `Mechanical-AM_5` nếu bản vẽ chưa có — thiếu bước này MText rơi về layer 0.
+
+**Suy luận tự áp (cần user xác nhận khi test):** cột Views cũng lấy 4000 làm **tối thiểu** và nở
+thêm nếu cụm view rộng hơn. Cột phải thẳng hàng qua mọi dòng nên giữ cứng 4000 là cụm view tràn
+sang cột bên. Đối xứng với luật "2000 là tối thiểu" của hàng.
+
+Bỏ `ColWidthFor` / `MaxDataLen` — không còn tự co cột theo độ dài nội dung.
+
+### 2. Bố trí view trong ô — `ArrangeViews`
+
+```
+fv ──100── sv        fv & sv: ĐIỂM CHÈN cùng Y
+│
+100
+│
+tv                   fv & tv: ĐIỂM CHÈN cùng X
+```
+
+- Khoảng hở 100 mm tính giữa **BOUNDARY**, không phải giữa điểm chèn — hai view có origin lệch
+  nhau vẫn phải cách đúng 100 mm trên bản vẽ.
+- Căn theo **ĐIỂM CHÈN** (datum của chi tiết), không căn mép boundary — đúng quy tắc hình chiếu,
+  khớp ảnh mẫu user gửi.
+- Cụm đặt vào **góc trên-trái** của ô.
+- Thiếu view nào thì ô đó bỏ trống, phần còn lại vẫn giữ đúng quan hệ.
+
+**Rơi về hàng ngang khi:** có view hậu tố lạ, **trùng loại** (2 view cùng `_fv`), hoặc thiếu hậu
+tố. Cố ép lưới 2×2 lúc không chắc view nào là view nào cho bố cục sai khó hiểu hơn là xếp ngang.
+
+Tách hẳn thành `ArrangeViews` / `ArrangeAsProjection` / `ArrangeAsRow`, trả về `ViewLayout` với
+toạ độ TƯƠNG ĐỐI. Vòng vẽ chỉ việc dời cụm vào ô ⇒ tính bố cục và vẽ tách bạch, sửa một bên không
+đụng bên kia.
+
+### 3. Log chẩn đoán "view quá khổ"
+
+Hộp thoại báo `CAS-0012706-Pin 60-Stowed_fv` = **4.414.930 units** trong khi trung vị chỉ **380**
+(11620×). Con số đó vô lý — chi tiết không thể dài 4,4 km. Gần như chắc chắn block chứa **đối
+tượng lạc ở rất xa** (hình tạo từ toạ độ thật của bản vẽ mà không dời về gốc — bản vẽ này đang
+làm việc ở vùng toạ độ ~2.600.000).
+
+Thêm hai lớp log:
+
+1. **Phân bố kích thước** mỗi lần preflight: nhỏ nhất / trung vị / lớn nhất / ngưỡng, kèm top 8
+   block lớn nhất và tỉ lệ của từng cái.
+2. **`LogOversizeDiagnostics`** cho từng block bị gắn cờ — liệt kê **đích danh entity chạm mép
+   bounding box** kèm `handle`, `layer`, extents; rồi tính lại kích thước **nếu bỏ nhóm đó ra**.
+
+Chênh lệch giữa "size hiện tại" và "size sau khi bỏ" trả lời dứt điểm: vài đối tượng lạc, hay
+chi tiết to thật. Có `handle` là user gõ thẳng vào AutoCAD để xem đó là cái gì.
+
+Luật loại trừ trong log **giống hệt** `MeasureBlock` (bỏ AttributeDefinition, bỏ entity suy biến
+1 điểm) — khác đi thì danh sách in ra không khớp con số đã cảnh báo.
+
+### Trạng thái
+- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_133854.dll`
+- **Chưa test trong AutoCAD.**
+
+---
+
+## Session 2026-08-13Q — Toàn bộ UI sang tiếng Anh + thu hẹp phạm vi menu + sửa phép đo view
+
+### 1. Check Data Sync / Sync from Vault chỉ áp cho dòng ĐANG CHỌN
+
+Trước: `MnuCheckSync_Click` dùng `_allGroups` (cả bảng); `MnuSyncVault_Click` dùng vùng chọn,
+không có thì lấy toàn bộ đang hiển thị. Cả hai đều sai ý user.
+
+Nay **cả hai chỉ xử lý `SelectedGroupsInDisplayOrder()`**. Không chọn gì ⇒ báo
+*"Select one or more fittings first."* chứ không tự làm cả bảng.
+
+Menu chuột phải luôn bảo đảm có ít nhất dòng vừa bấm (nhờ
+`GridFittings_PreviewMouseRightButtonDown` đã làm ở session C), nên đường vào từ menu luôn có
+vùng chọn hợp lệ.
+
+### 2. Toàn bộ văn bản hiển thị chuyển sang TIẾNG ANH
+
+Theo yêu cầu user (khác CLAUDE.md §5 vốn cho phép thông báo lỗi tiếng Việt).
+
+| Phạm vi | Xử lý |
+|---|---|
+| Nút, tooltip, header cột, tiêu đề hộp thoại, status bar, thông báo dòng lệnh | **→ English** |
+| Comment và XML doc trong code | **giữ tiếng Việt** (CLAUDE.md §5) |
+| `Debug.WriteLine` / FileLogger | **giữ nguyên** — không ai ngoài lập trình viên đọc |
+
+Đã chuyển ~130 chuỗi ở: `FittingManagerView` (.xaml + .cs) · `PropertiesView` ·
+`DataSyncDialog` · `PositionConflictDialog` · `SetPositionDialog` · `DetailManagerView` ·
+`ExportBomView` · `BlockUtilitiesView` · 4 Command · `FittingErrorText` ·
+`FittingPropertiesService` (tên mục + kết luận ĐỐI CHIẾU → RECONCILIATION / Verdict) ·
+`FittingLocatorService` · `FittingPositionService` · `FittingTableExportService` · `FittingDrift`.
+
+**Chưa chuyển:** `BomPreviewWindow` và các cửa sổ Library cũ — chúng thuộc luồng cũ, không nằm
+trong 5 tab đang dùng. Cần thì làm sau.
+
+### 🐞 Sự cố trong lúc chuyển — GHI LẠI ĐỂ KHÔNG LẶP
+
+Script PowerShell dùng hashtable `tên file → mảng các cặp (cũ, mới)`. Với file chỉ có **ĐÚNG MỘT**
+cặp, PowerShell **làm phẳng** `@( @('a','b') )` thành `@('a','b')` ⇒ vòng lặp nhận `$p = 'a'`,
+rồi `$p[0]` trả về **ký tự đầu tiên** `'C'`. Kết quả: thay mọi chữ `C` thành `a` trong
+`FittingDrift.cs` (`Collections`→`aollections`, `AutoCAD`→`AutoaAD`…).
+
+Đã viết lại file. Đã rà toàn repo bằng
+`grep "aatalog\|aount\|aanPull\|AutoaAD\|aLAUDE"` ⇒ **sạch**, và build + 23/23 test xác nhận.
+
+👉 **Luật cho lần sau:** mảng cặp phải có `>= 2` phần tử, hoặc thêm chốt
+`if ($p -isnot [array]) { báo lỗi; continue }` — đã thêm vào các script sau.
+
+### 3. 🐞 Phép đo "view quá khổ" LỆCH với phép đo thật của bảng
+
+`MeasureBlock` (session P) union extents của **mọi** entity trong block. Nhưng
+`FittingManagementService.TryComputeLocalExtents` — phép đo THẬT quyết định kích thước hàng/cột —
+lại bỏ qua hai loại:
+
+```csharp
+if (ent is AttributeDefinition) continue;                      // dòng 660
+if (ext.Max.X - ext.Min.X == 0 && ext.Max.Y - ext.Min.Y == 0)  // dòng 665
+    continue;                                                   // đối tượng suy biến 1 điểm
+```
+
+⇒ Block có **AttributeDefinition đặt lệch ra xa** hình học (rất phổ biến) sẽ bị tôi báo "quá khổ"
+trong khi bảng vẽ ra hoàn toàn bình thường — **báo động giả**.
+
+Đã sao chép đúng hai luật đó vào `MeasureBlock`. Nhãn cảnh báo cũng ghi **số đo thật**
+(`CAS-xxxx: 123,456 units (47.2× the median of 2,617)`) chứ không chỉ tỉ lệ, để user tự phán đoán
+được nguyên nhân.
+
+### Trạng thái
+- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_133854.dll`
+- Test: **23/23 pass**
+
+---
+
+## Session 2026-08-13P — Tách bảng Hull/Panel + chặn view quá khổ làm giãn bảng
+
+### 🐞 Vấn đề 1 — tick cả hai nhóm mà chỉ ra MỘT bảng
+
+Hull và Panel là **hai bảng riêng** trên bản vẽ (đúng như bản vẽ mẫu của user đang có), nhưng
+`BtnInsert_Click` gộp tất cả thành một danh sách rồi gọi `InsertFittingTable` đúng một lần.
+
+**Sửa:** `BuildBatches` chia fitting theo `BomType` thành nhiều **batch**, mỗi batch một tiêu đề:
+
+| Nhóm | Tiêu đề bảng |
+|---|---|
+| HULL | `FITTING IN HULL` |
+| EQUIPMENT/PANEL | `FITTING IN PANEL` |
+| chưa phân loại | `FITTING TABLE` |
+
+Thứ tự cố định Hull → Panel → chưa phân loại, **không** phụ thuộc thứ tự dòng trên grid.
+Fitting chưa phân loại gom thành bảng thứ ba thay vì lặng lẽ biến mất.
+
+`FittingInsertRequest` đổi từ **một** yêu cầu sang **danh sách batch**; lệnh
+`MCG_InsertFittingTable` lặp qua từng batch, mỗi bảng hỏi điểm chèn riêng.
+Một bảng lỗi **không** chặn bảng còn lại — user đã chọn điểm chèn cho bảng trước rồi, bắt làm lại
+từ đầu là mất công vô ích.
+
+### 🐞 Vấn đề 2 — hàng trong bảng chỗ quá to, chỗ quá nhỏ
+
+**Nguyên nhân:** một view có hình học lớn gấp hàng chục lần phần còn lại sẽ **ép chiều rộng cột và
+chiều cao hàng của CẢ BẢNG** theo nó. Bảng 46 fitting kéo dài thành một dải xanh.
+
+Đây không phải lỗi thuật toán vẽ — nó lấy view to nhất làm chuẩn là đúng. Vấn đề là **lô đầu vào
+lẫn những thứ không phải view fitting** (`OBJ-Circle-Mechanical`, `71-54735-Pin 60-C`…) mà bản vá
+"lấy File Name làm Part ID dự phòng" đã cho lọt vào.
+
+**Sửa — `RunPreflight` đo và cảnh báo trước khi vẽ:**
+- Đo cạnh lớn nhất hình học của từng block định nghĩa.
+- So với **TRUNG VỊ** của cả lô, không phải trung bình — một view khổng lồ kéo trung bình lên theo
+  nó rồi chính nó lại không bị phát hiện.
+- Vượt `OVERSIZE_FACTOR = 8×` ⇒ đánh dấu quá khổ.
+- Dưới 3 mẫu thì bỏ qua, trung vị không có ý nghĩa.
+
+Hộp thoại nay **3 lựa chọn** (thay vì Yes/No): *Bỏ view quá khổ rồi vẽ (khuyến nghị)* /
+*Vẫn vẽ đủ* / *Huỷ*. Vẫn gộp CHUNG một hộp thoại với hai cảnh báo cũ (thiếu Part ID, mất định
+nghĩa block) — bật ba hộp liên tiếp cho một cú bấm nút là quấy rầy.
+
+### Dọn kèm
+Bỏ `BuildTableTitle` — đã bị `TitleFor` thay thế, để lại chỉ thành mã chết.
+
+### Trạng thái
+- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_133854.dll`
+
+### ⚠️ Còn hạn chế
+Việc "view quá khổ kéo giãn bảng" chỉ được **cảnh báo và cho loại ra**, chưa sửa tận gốc trong
+thuật toán vẽ (co giãn từng view theo ô, hoặc giới hạn tỉ lệ). Nếu user cần vẽ CẢ những view lớn
+mà bảng vẫn đẹp thì phải sửa `FittingManagementService.FittingTable` — việc lớn hơn hẳn, chưa làm.
+
+---
+
+## Session 2026-08-13O — Đồng bộ dữ liệu catalog ⇄ bản vẽ + Sync from Vault
+
+### Quyết định của user
+| Câu hỏi | Chốt |
+|---|---|
+| User sửa tay attribute | **Phát hiện lệch, hỏi hướng** — nhưng CHỈ khi bấm Scan, **không real-time** (sợ chậm bản vẽ nặng) |
+| Làm mới dữ liệu Vault | Nút **Sync from Vault** thủ công |
+| Insert khi mất định nghĩa block | Đã chống purge rồi thì phải insert được ⇒ **không thêm FilePath**, giữ pre-check làm lưới an toàn |
+
+### Quy ước chủ sở hữu dữ liệu (nền của cả tính năng)
+
+| Nhóm field | Chủ | Sửa ở đâu |
+|---|---|---|
+| Position, BOM Type, GUID | **Tool** | qua palette; attribute chỉ là bản sao |
+| Part ID, Name, Description, Mass, Material, Designer, Revision, UoM | **Vault** | nút Sync from Vault |
+| User sửa tay attribute | **không ai** | coi là *lệch* ⇒ hỏi Push hay Pull |
+
+### Hiệu năng — điểm mấu chốt của thiết kế
+
+User lo dò lệch làm chậm bản vẽ nặng. Bốn biện pháp:
+
+1. **Không duyệt model space.** Dùng chỉ mục `btr.GetBlockReferenceIds()` của AutoCAD ⇒ chi phí tỉ
+   lệ với số instance **của fitting**, KHÔNG phụ thuộc bản vẽ có bao nhiêu đối tượng khác.
+2. **Bỏ block không có attribute** ngay từ đầu (`btr.HasAttributeDefinitions`).
+3. **Ngưỡng `DRIFT_SCAN_INSTANCE_LIMIT = 1500`** — vượt thì bỏ qua dò tự động, báo trên status.
+   Menu *Check Data Sync* vẫn dò được không giới hạn (user chủ động thì chấp nhận chờ).
+4. **Đếm tổng trước, dò sau** — biết chi phí rồi mới quyết định làm hay bỏ, không đọc nửa chừng.
+
+`FittingDriftReport` mang `InstancesScanned` + `ElapsedMs`, ghi vào log ⇒ đo được chi phí thật
+trên bản vẽ của user thay vì đoán.
+
+### Push / Pull
+
+`Services/FittingManagement/Sync/FittingSyncService.cs`:
+- **Push** — tin catalog, ghi đè attribute.
+- **Pull** — tin bản vẽ, cập nhật catalog rồi **đẩy ngược xuống mọi instance** để tất cả thống
+  nhất; không có bước cuối này thì lần dò sau vẫn báo lệch.
+- Cả hai gọi chung một lõi, khác đúng một bước.
+
+⚠️ **Nhiều instance của cùng block mang giá trị KHÁC NHAU** ⇒ `InstancesDisagree = true`, **không
+Pull được** (không biết giá trị nào là ý user). Hộp thoại nêu rõ ở cột "Pull được?", và bấm Pull
+sẽ tự loại các dòng đó thay vì âm thầm bỏ qua.
+
+So sánh giá trị **bỏ khoảng trắng đầu/cuối, không phân biệt hoa thường** — AutoCAD hay tự thêm
+space, báo "lệch" vì một dấu cách là user mất niềm tin ngay.
+
+⚠️ `FIELD_MAP` (10 tag) phải khớp CHÍNH XÁC `FittingBlockUtility.BuildCatalogPropDict` — lệch một
+tag là dò ra lệch giả suốt ngày.
+
+### UI
+- **Sau mỗi lần Scan:** chỉ nối cảnh báo vào status (`⚠ N fitting LỆCH dữ liệu…`).
+  Cố ý KHÔNG bật hộp thoại — user vừa bấm Scan để xem bảng, chặn bằng dialog là quấy rầy.
+- **Chuột phải → Check Data Sync…** mở `DataSyncDialog`: mỗi dòng mở rộng được để xem đúng field
+  nào lệch và hai giá trị đang là gì; có checkbox chọn từng dòng; hai nút PUSH / PULL.
+- **Chuột phải → Sync from Vault…** — tra Vault cho vùng chọn (không chọn thì toàn bộ đang hiển
+  thị), ghi đè field do Vault làm chủ. Hộp xác nhận nói rõ **Position và nhóm Hull/Panel KHÔNG bị
+  đụng tới**.
+
+### Trạng thái
+- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_133854.dll`
+- Test: **23/23 pass**
+
+---
+
+## Session 2026-08-13N — CHỐNG PURGE cho block đã vào catalog
+
+### Đổi quyết định kiến trúc
+
+Session M phát hiện: NOD giữ được **dữ liệu** nhưng **không giữ hình học** ⇒ purge xong Insert
+không vẽ lại được view. User chốt hướng mới:
+
+> **Block đã được Add thì XOÁ được nhưng KHÔNG được PURGE.**
+
+Kiến trúc nay có **hai lớp phòng vệ**, mỗi lớp giữ một thứ:
+
+| Lớp | Cơ chế | Giữ được |
+|---|---|---|
+| 1 | Hard pointer (DXF **340**) trong entry NOD trỏ tới BlockTableRecord | **HÌNH HỌC** — block không purge được |
+| 2 | Xrecord JSON trong NOD | **DỮ LIỆU** — sống kể cả khi block mất bằng đường khác |
+
+### Cơ chế chống purge
+
+`PURGE` chỉ xoá đối tượng **không còn ai tham chiếu**. Một hard pointer nằm trong Xrecord chính là
+một tham chiếu ⇒ block được trỏ tới trở thành "không purge được".
+
+⚠️ Phải dùng **340 (hard pointer)**, KHÔNG dùng 330 (soft pointer) — soft pointer không ngăn purge.
+Lưu bằng mã pointer chứ không lưu handle dạng chuỗi: AutoCAD tự dịch pointer sang handle khi ghi
+file và giải ngược khi mở, còn ObjectId thô không sống qua phiên làm việc.
+
+**JSON luôn ở phần tử `[0]`**, pointer thêm vào sau ⇒ tương thích hai chiều với dữ liệu bản cũ.
+
+### "Nằm trong catalog" ⇔ "được bảo vệ"
+
+Gỡ bảo vệ = xoá entry Xrecord, mà `Remove` đã làm đúng thế ⇒ **Delete from Catalog tự động trả
+block về trạng thái purge được**. Không có đường gỡ thì bản vẽ phình mãi không dọn được.
+
+### Ba nơi gắn pointer
+
+| Nơi | Khi nào |
+|---|---|
+| `FittingCatalogStore.Save` | mỗi lần ghi record có kèm BTR (Add, gán Position, Re-assign) |
+| `EnsureBlockProtection` **(mới)** | mỗi lần **Scan** — tự vá cho entry còn thiếu |
+| — | Reconcile đi qua `UpsertMany` (chưa có BTR) ⇒ dựa vào bước tự vá ngay sau đó |
+
+Bước tự vá **chỉ ghi lại entry thật sự thiếu pointer**, không ghi đè cả catalog mỗi lần scan.
+Nó gọi thẳng codec chứ không qua `Upsert` — `Upsert` bắn sự kiện Changed, mà đây chỉ là vá kỹ
+thuật, bắn ra sẽ khiến UI nạp lại ngay giữa lúc đang scan (đệ quy).
+
+### 🔴 BƯỚC 7 PHẢI CHẠY LẠI
+Lần chạy trước PASS theo tiêu chí **cũ** ("mất block cũng được, miễn dữ liệu còn"). Tiêu chí mới
+chặt hơn nên kết quả cũ không còn giá trị. `.claude/TEST_PROCEDURE.md` bước 7 đã viết lại:
+7.4 (không purge được) · 7.5 (dữ liệu vẫn sống) · 7.5b (Delete xong purge được trở lại).
+
+⚠️ **Rủi ro chưa kiểm chứng:** hard pointer ngăn purge là hành vi tôi tin là đúng nhưng **chưa
+chạy thử trên AutoCAD 2023**. Nếu bước 7.4 fail thì phải đổi sang cách khác — giữ một
+BlockReference ẩn trên layer khoá/không in.
+
+### Trạng thái
+- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_133854.dll`
+
+---
+
+## Session 2026-08-13M — Sửa Insert: prompt bị huỷ + bảng thiếu dòng không báo
+
+### 🐞 Vấn đề 1 — "màn hình nháy rồi lệnh mất, phải bấm 3 lần"
+
+**Nguyên nhân:** `InsertFittingTable` có **hỏi tương tác** trên dòng lệnh —
+`ed.GetEntity` (chọn bảng cũ để update) ở dòng 177 và `ed.GetPoint` (chọn điểm chèn) ở dòng 219.
+Nút Insert gọi thẳng service từ event handler WPF ⇒ chạy NGOÀI ngữ cảnh lệnh AutoCAD ⇒ prompt bị
+huỷ ngay. Log của user thấy rõ chuỗi `*Cancel*` lặp lại.
+
+**Sửa:** đưa về lệnh, đúng khuôn mẫu đã dùng cho Add from CAD và Select Object.
+
+| File | Vai trò |
+|---|---|
+| `Utilities/FittingManagement/FittingInsertRequest.cs` **(mới)** | Chỗ static trung gian chuyển danh sách item + title từ View sang lệnh |
+| `Commands/FittingManagement/FittingInsertTableCommand.cs` **(mới)** | `MCG_InsertFittingTable` — lấy yêu cầu, gọi service |
+| `FittingManagerView.BtnInsert_Click` | Đặt yêu cầu rồi `SendStringToExecute` |
+
+`TryTake` **xoá yêu cầu ngay khi lấy** — user gõ lại lệnh bằng tay sẽ không vô tình vẽ lại lô cũ.
+
+> 📌 Quy tắc: hàm service nào có `ed.GetEntity` / `ed.GetPoint` / `GetString` thì **bắt buộc**
+> phải chạy trong ngữ cảnh lệnh. Nút trên palette phải bắn lệnh, không gọi thẳng.
+
+### 🐞 Vấn đề 2 — bảng insert ra thiếu fitting, không báo gì
+
+User: grid hiện 26 fitting nhưng bảng vẽ ra chỉ có 20.
+
+**Nguyên nhân:** `InsertFittingTable` bỏ qua **trong im lặng** mọi view mà
+`ResolveOrLoadBlockDefinition` không lấy được:
+
+```csharp
+if (bt.Has(blockName)) return bt[blockName];                       // còn định nghĩa → OK
+if (string.IsNullOrEmpty(filePath) || !File.Exists(filePath))
+    return ObjectId.Null;                                          // → bị bỏ qua
+```
+
+Luồng Insert mới **không set `FilePath`**, nên fitting nào không còn định nghĩa block trong bản vẽ
+là mất khỏi bảng. Danh sách bị bỏ chỉ nằm trong file chẩn đoán, user không thấy.
+
+**Điều này phơi ra một giới hạn thật của kiến trúc:**
+> **NOD lưu DỮ LIỆU (chữ), KHÔNG lưu HÌNH HỌC.** Hình nằm trong BlockTableRecord — `PURGE` xoá là
+> mất. Sau purge, Scan vẫn ra đủ dữ liệu nhưng Insert **không vẽ lại được** view đó.
+
+**Sửa:** `FindFittingsWithoutBlockDefinition()` kiểm `bt.Has` cho mọi view TRƯỚC khi vẽ, và
+`ConfirmInsert()` gộp mọi cảnh báo vào **một** hộp thoại (trước đây thiếu Part ID hỏi riêng một
+hộp), nêu đích danh fitting nào sẽ không được vẽ.
+
+Chỉ tính fitting mất **toàn bộ** view — mất một phần thì hàng vẫn vẽ được, chỉ thiếu hình chiếu.
+
+⚠️ **Còn sót:** block có định nghĩa nhưng hình học suy biến (`TryComputeLocalExtents` fail) vẫn bị
+bỏ qua âm thầm. Pre-check chỉ bắt được trường hợp mất định nghĩa.
+
+### Việc CHƯA làm — chờ user quyết
+Muốn Insert vẽ được cả sau khi purge sạch thì phải lưu **đường dẫn file .dwg nguồn** vào
+`FittingRecord` để nạp lại hình. Hiện chưa làm.
+
+### Trạng thái
+- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_133854.dll`
+
+---
+
+## Session 2026-08-13L — Sửa `eLockViolation` khi Scan + thông báo lỗi dễ hiểu
+
+### 🐞 `eLockViolation` khi Scan ở bản vẽ mới
+
+**Triệu chứng:** paste block sang bản vẽ mới → mở palette → **Scan** → hộp thoại *"Lỗi khi scan:
+eLockViolation"*.
+
+**Nguyên nhân:** `FittingScanService.Scan` mang tên "Scan" nhưng **CÓ GHI** — bước
+`ReconcileFromBlocks` đăng ký block lạ vào NOD. Palette gọi hàm này từ event handler WPF, ngoài
+ngữ cảnh lệnh AutoCAD nên document chưa khoá.
+
+**Vì sao mãi tới giờ mới lộ:** bản vẽ không có gì để reconcile thì hàm **không ghi** nên chạy lọt.
+Chỉ bản vẽ vừa paste block từ nơi khác mới thực sự ghi. Bài test bước 8 chính là thứ moi ra được.
+
+**Sửa:** khoá document **bên trong `Scan(db)`**, không phải ở nơi gọi — mọi caller được bảo vệ,
+không ai phải nhớ. Lấy Document qua `DocumentManager.GetDocument(db)`; trả null với side database
+thì không cần khoá (`using` với null là hợp lệ).
+
+Đã rà lại **toàn bộ** đường ghi: `RecordWriter` (chạy trong command) · `CatalogEditService` ·
+`PositionService` · `InsertFittingTable` · `LocatorService` đều đã khoá đúng.
+**`Scan` là chỗ duy nhất còn sót.**
+
+> 📌 Quy tắc rút ra: hàm ở tầng Service mà **có thể ghi** thì phải **tự khoá**, kể cả khi tên hàm
+> nghe như chỉ đọc. Trông cậy vào nơi gọi là kiểu gì cũng sót một chỗ.
+
+### Thông báo lỗi dễ hiểu — `FittingErrorText`
+
+User phản ánh đúng: bật nguyên chuỗi `"eLockViolation"` lên hộp thoại thì không ai hiểu gì, cũng
+không biết phải làm gì tiếp. AutoCAD ném `Autodesk.AutoCAD.Runtime.Exception` với `Message` đúng
+bằng **tên hằng số**, nên `ex.Message` vô dụng với user.
+
+`Utilities/FittingManagement/FittingErrorText.cs` dịch sang tiếng Việt kèm **hướng xử lý**:
+
+| Mã | Thông báo |
+|---|---|
+| `LockViolation` | "AutoCAD đang bận… Nhấn Esc vài lần để thoát lệnh đang chạy, rồi thử lại." |
+| `NotOpenForWrite` | "Lỗi nội bộ… không phải do bạn thao tác sai. Vui lòng báo lại." |
+| `WasErased` / `KeyNotFound` | "Đối tượng đã bị xoá… Bấm Scan để nạp lại." |
+| khác | nêu mã gốc + gợi ý, để vẫn tra được khi debug |
+
+Áp dụng cho **toàn bộ** hộp thoại lỗi của palette (11 chỗ) + dòng lệnh của 3 command.
+`DescribeShort()` dùng cho thanh trạng thái (cắt còn một dòng).
+
+Chi tiết kỹ thuật **không mất** — `Describe()` vẫn ghi đủ type + message + stack trace vào Debug log.
+
+### Trạng thái
+- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_133854.dll`
+- Test: **23/23 pass**
+
+---
+
+## Session 2026-08-13K — ✅ BƯỚC 7 (PURGE) PASS + sửa 3 vấn đề từ lần test
+
+### 🎉 BƯỚC 7 — PURGE: **PASS**
+
+> Đây là bài test quyết định của toàn bộ kiến trúc. **Kiến trúc NOD đứng vững.**
+
+User báo: netload → scan → xoá hết block fitting → PURGE (có xác nhận đã purge) →
+**palette vẫn còn nguyên fitting table** → Insert vẫn vẽ được bảng bình thường →
+Properties vẫn đủ dữ liệu, mục ĐỐI CHIẾU kết luận *"CHỈ có trong NOD — Xrecord trên block đã MẤT"*
+⇒ **đúng y như thiết kế**.
+
+Mô hình template drawing (spec mục 3.1) được xác nhận khả thi. Không phải thiết kế lại.
+
+### 1. Wrap text cho cột Value ở tab Properties
+
+Câu kết luận ĐỐI CHIẾU dài cả dòng, thu hẹp palette là mất chữ phía sau — mà đó lại là câu quan
+trọng nhất của tab chẩn đoán.
+
+`DataGridTextColumn` **không** đặt được `TextWrapping`, phải đổi sang `DataGridTemplateColumn` với
+`TextBlock TextWrapping="Wrap"`. Kèm theo bắt buộc phải
+`ScrollViewer.HorizontalScrollBarVisibility="Disabled"` trên DataGrid: còn cuộn ngang thì WPF cho
+cột nở vô hạn và chữ **không bao giờ** xuống dòng.
+
+### 2. 🐞 Tab Properties không theo bản vẽ
+
+Session J chỉ đấu `ActiveDocumentChanged` cho `FittingManagerView`; `PropertiesView` bị bỏ sót nên
+đổi bản vẽ vẫn trưng kết quả của bản vẽ cũ.
+
+**Sửa:** `PropertiesView` đăng ký `ActiveDocumentChanged` → **dọn sạch bảng**, báo
+*"Đã chuyển bản vẽ — chọn lại đối tượng để xem properties."*
+
+Cố ý **KHÔNG** lưu kết quả theo từng bản vẽ như tab Fitting Manager: đối tượng đã chọn có thể đã bị
+xoá/sửa trong lúc user đi làm việc khác, mà tab này tồn tại để nói SỰ THẬT hiện tại — trưng lại
+ảnh chụp cũ còn tệ hơn là để trống. Đây là công cụ chẩn đoán, user tin nó để kết luận đúng/sai.
+
+### 3. 🐞 Block copy sang bản vẽ mới bị coi là "chưa có metadata"
+
+**Triệu chứng:** copy block đã có Xrecord sang bản vẽ mới → Add from CAD → hỏi *"block chưa có
+metadata, quét Vault?"* dù Properties cho thấy Xrecord đầy đủ.
+
+**Nguyên nhân:** `Classify` chỉ đọc **NOD catalog**. Ở bản vẽ mới NOD chưa có gì (Reconcile chỉ
+chạy lúc Scan), nên block bị xếp vào "mới".
+
+**Sửa — thêm nhóm thứ BA `CarriedItems`:**
+
+| Nhóm | Điều kiện | Xử lý |
+|---|---|---|
+| `ExistingItems` | có trong NOD + có Part ID | hỏi add lại / bỏ qua / huỷ |
+| `CarriedItems` **(mới)** | **không** có trong NOD nhưng **block mang Xrecord** có Part ID | ghi thẳng, **KHÔNG hỏi gì** |
+| `NewItems` | không có ở cả hai nơi | hỏi quét Vault |
+
+Ba hệ quả phải xử lý kèm, nếu không sẽ hỏng theo cách khác:
+
+1. **`BuildRecord` tái dùng định danh từ Xrecord** khi NOD chưa có. Sinh GUID mới thì cùng một
+   fitting mang hai `FittingGuid` khác nhau ở hai bản vẽ ⇒ phá mô hình template drawing. Đây đúng
+   là điều Reconcile vẫn làm lúc Scan; Add phải làm giống hệt.
+2. **Không hỏi "thêm vào nhóm nào"** khi lô chỉ toàn `CarriedItems` — nhóm đã đi theo Xrecord rồi,
+   hỏi lại vừa thừa vừa dễ đổi nhầm. `ResolveBomTarget()` nay chạy SAU `Classify` và chỉ khi có
+   `NewItems`/`ExistingItems`.
+3. **`BomType` rỗng thì giữ nhóm cũ** thay vì ghi đè bằng chuỗi rỗng — xoá trắng nhóm là fitting
+   rơi khỏi cả hai bộ lọc và biến mất khỏi bảng.
+
+> Ghi chú: khi user bấm **No** (không quét Vault) mà dữ liệu vẫn đầy đủ — đó là vì
+> `PickFeaturesFromCad` đọc **attribute trên block**, mà attribute đã được `SyncAttributes` ghi ở
+> bản vẽ gốc và đi theo block. Không phải lỗi.
+
+### Trạng thái
+- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_133854.dll`
+- Test: **23/23 pass**
+- Còn phải test: **bước 4**, **bước 8**, **bước 16** (bước 7 đã PASS)
+
+---
+
+## Session 2026-08-13J — Palette theo từng bản vẽ + quy trình test cho bước 4/7/8
+
+### Bối cảnh
+User báo **bước 9–15 test OK**, còn **4/7/8 chưa test**, và chốt **phương án A + điều chỉnh** cho
+câu hỏi "đóng rồi mở lại cùng file".
+
+### 1. Quy trình test chi tiết cho bước 4 / 7 / 8
+`.claude/TEST_PROCEDURE.md` thêm hẳn một phần ở ĐẦU FILE, chi tiết hoá đúng 3 bước còn thiếu —
+phần cũ chỉ mô tả sơ, không đủ để kết luận pass/fail cho bài test kiến trúc.
+
+Ba chỗ dễ làm sai đã ghi rõ:
+- **Bước 7:** phải xoá **HẾT** instance trước khi PURGE, kể cả các vị trí phụ (dùng nút ⌖ bấm lặp
+  để duyệt). Không xoá hết thì PURGE không đụng gì và bài test **vô nghĩa nhưng trông như PASS**.
+- **Bước 7 kiểm sâu:** so `[FittingBlockXrecord] ScanAll: K` (phải GIẢM) với
+  `[FittingCatalogStore] ReadAll: N` (phải GIỮ NGUYÊN). Đó mới là bằng chứng NOD nuôi bảng.
+- **Bước 8.5:** scan lần hai KHÔNG được báo `+N` nữa; báo mãi nghĩa là ghi NOD lúc reconcile hỏng.
+
+### 2. Palette theo từng bản vẽ
+Xem mục **✅ ĐÃ LÀM XONG** ở đầu file cho thiết kế và 4 quyết định kỹ thuật.
+Thêm **bước 16** vào TEST_PROCEDURE (6 kịch bản, gồm cả 2 bản vẽ chưa lưu trùng tên).
+
+### Trạng thái
+- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_133854.dll`
+- Test: **23/23 pass** (không hồi quy sau khi xoá `FittingScanCache`)
+
+---
+
+## Session 2026-08-13 — HANDOFF (chốt phiên)
+
+### Tình trạng cuối phiên
+- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_074642.dll`
+- Test: **23/23 pass** — `scratchpad/PositionTest` (chạy: `dotnet run --project <đường dẫn>`)
+- Commit gần nhất: `9fb76a1` (Phase 1–7a). **Mọi thay đổi từ session 13A→13I CHƯA COMMIT.**
+
+### Đã làm trong phiên (9 session con, A→I)
+| | Nội dung |
+|---|---|
+| A | Sửa fatal `eNotOpenForWrite` — `GetOrCreateSubDictionary` mở ForRead khi caller định ghi |
+| B | Hỏi trước khi quét Vault · nút Delete · sửa `eLockViolation` · dấu add lại |
+| C | Menu chuột phải Set Position · sort theo Position · Scan xoá màu |
+| D | Nhóm Hull/Panel · Re-assign · bỏ nút Delete khỏi toolbar · Copy/Export CSV |
+| E | Sửa zoom ra chấm nhỏ · gộp nút Insert · bỏ Auto Number |
+| F | Bộ lọc tick/untick đúng nghĩa · đánh số theo nhóm · ô tìm kiếm |
+| G | Cho phép đánh số chung một lượt qua 2 nhóm |
+| H | Chuyển chia nhóm xuống Service (test được) · dialog cảnh báo trùng có danh sách |
+| I | Quy ước màu ĐỎ = đang trùng / XANH = vừa đánh số mới |
+
+### Việc còn nợ
+1. **Palette theo từng bản vẽ** — xem mục 🔴 ở ĐẦU FILE. Đây là việc tiếp theo user đã chốt.
+2. **Chưa test trong AutoCAD** từ session C trở đi — mới chỉ build sạch + unit test.
+   → `.claude/TEST_PROCEDURE.md` **đã viết lại** cho bản `20260813_074642`: cập nhật tên nút mới
+   (Scan / Database / Insert), bỏ Auto Number, thêm bước 9–15 phủ toàn bộ phần UI làm ở 13B→13I,
+   sửa quy ước màu (bumped nay XANH, đỏ chỉ dành cho dòng CÒN trùng).
+3. **Bước PURGE** trong `.claude/TEST_PROCEDURE.md` vẫn chưa chạy (bài test quyết định cho kiến
+   trúc NOD vs Xrecord).
+4. **Dữ liệu cũ gom nhóm sai** — 12 record đầu ghi trước bản vá gom nhóm, mỗi view mang
+   `FittingGuid` riêng. Khắc phục: Delete rồi Add lại (xem session B).
+5. `IFittingPositionService.PlanAutoNumber` còn test phủ nhưng **không còn nơi gọi** (đã bỏ nút
+   Auto Number ở session E). Giữ lại cho Phase 8/9.
+6. `AutoNumberEquipmentIfNeeded` đã **xoá** — lệch so với spec mục 4.2, chờ user xác nhận.
+
+---
+
+## Session 2026-08-13I — Quy ước màu: ĐỎ = đang trùng, XANH = vừa đánh số mới
+
+### Lỗ hổng đang có
+
+Chọn **"Để trùng, sửa sau"** thì các dòng còn trùng **không được đánh dấu gì cả** — nhìn vào bảng
+không biết dòng nào còn hỏng. Status có nhắc nhưng nó mất ngay khi làm thao tác tiếp theo.
+
+### Đổi quy ước màu
+
+| Trước | Sau |
+|---|---|
+| 🔵 Primary = nhóm user chọn | 🔵 = **vừa được đánh số mới** |
+| 🔴 Bumped = dòng bị đẩy số | 🔵 (bumped cũng vừa nhận số mới, **hết trùng rồi**) |
+| — | 🔴 **Duplicated = ĐANG còn trùng số, chưa xử lý** |
+
+Nguyên tắc: **màu nói về TRẠNG THÁI HIỆN TẠI của dòng, không phải việc tool đã làm gì với nó.**
+Đỏ nghĩa là "chỗ này còn hỏng, phải dọn". Bản cũ dùng đỏ cho dòng bị đẩy số là lẫn hai nghĩa —
+"bị đổi" và "đang hỏng" khác hẳn nhau, mà dòng bị đẩy số thì đã hết trùng.
+
+Thêm `PositionChangeKind.Duplicated`. Nó **không phải một thay đổi** — Position giữ nguyên, chỉ là
+dấu cảnh báo trên grid; vì vậy không nằm trong `plan.Changes` mà lấy từ `plan.ConflictGroups`.
+
+### Thứ tự tô màu trong `CommitPlan` — quan trọng
+
+```csharp
+1. foreach (ConflictGroups)  → Duplicated  (ĐỎ)
+2. foreach (Changes)         → c.Kind      (XANH, ghi đè lên trên)
+```
+
+Dòng vừa bị đẩy số nằm trong **CẢ HAI** danh sách. Chạy đúng thứ tự này thì nó thành xanh (đã hết
+trùng); còn dòng trùng mà user chọn "để sửa sau" không có thay đổi nào nên **giữ nguyên đỏ**.
+Đảo thứ tự là mọi dòng từng trùng đều đỏ, kể cả những dòng đã sửa xong.
+
+Màu sống qua lần nạp lại nhờ `_lastHighlight` (khoá theo `FittingGuid`), và mất khi user bấm
+**Scan** — như các dấu hiệu tạm khác.
+
+### Sửa kèm
+- `CommitPlan`: bỏ chữ "(tô đỏ)" ở thông báo dòng bị đẩy số — nay chúng xanh.
+- `ReportOutcome`: `"CÒN N dòng trùng số chưa xử lý (tô ĐỎ)"`.
+- `PositionConflictDialog`: chú thích cuối hộp thoại nói rõ quy ước hai màu.
+
+### Trạng thái
+- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_074642.dll`
+- Test: **23/23 pass** (không hồi quy sau khi thêm enum)
+
+---
+
+## Session 2026-08-13H — Kiểm chứng numbering + hộp thoại cảnh báo trùng số có DANH SÁCH
+
+### 0. Trả lời "đã sửa numbering ok chưa?" — đo, không đoán
+
+Chạy lại bộ test: **17/17 pass** ⇒ logic service nguyên vẹn. **NHƯNG** phần chia nhóm BOM thêm ở
+session G nằm trong **View**, tức là **không có test nào phủ** — không thể trả lời "ok" một cách
+có căn cứ.
+
+👉 Đã **chuyển phần chia nhóm xuống Service** (`PlanSequentialAcrossGroups`) — vừa đúng CLAUDE.md
+§6 (View không chứa business logic), vừa test được. Bộ test nay **23/23 pass** với 6 case mới:
+
+| Test | Phủ điều gì |
+|---|---|
+| 10 | `ConflictGroups` liệt kê ĐÚNG đối tượng bị trùng (để dialog hiện File Name/Part ID/Name) |
+| 11 | `LeaveDuplicates` vẫn đánh số vùng chọn, KHÔNG đụng dòng trùng |
+| 12 | Chọn lẫn 2 nhóm ⇒ mỗi nhóm chạy dãy riêng từ 005 |
+| 13 | **Hull 005 KHÔNG đụng Panel 005** — hai dãy độc lập |
+| 14 | Gộp 2 nhóm ⇒ thấy cả 2 dòng trùng; renumber đẩy số riêng trong từng nhóm |
+| 15 | `"PANEL"` và `"EQUIPMENT"` gom CHUNG một dãy, không tách đôi |
+
+Test 13 và 15 là hai case dễ hỏng nhất và trước đây hoàn toàn không được kiểm.
+
+### 1. Đổi hợp đồng: `bool renumberDuplicates` → `enum DuplicateHandling`
+
+```csharp
+enum DuplicateHandling { LeaveDuplicates, Renumber }
+```
+
+Hợp đồng CŨ: có trùng + `false` ⇒ trả kế hoạch **rỗng**.
+Hợp đồng MỚI: kế hoạch **luôn** gồm phần đánh số cho vùng chọn, kể cả khi có trùng.
+
+Bắt buộc phải đổi vì hộp thoại mới cần liệt kê "sẽ đổi thành số gì" — dữ liệu đó chỉ có trong
+`Changes`. Việc có ghi xuống bản vẽ hay không nay do View quyết định sau khi hỏi user.
+Test 3 đã cập nhật theo hợp đồng mới.
+
+`PositionPlan` bổ sung:
+- `ConflictGroups` — **đối tượng** bị trùng, không chỉ dãy số. Nhìn "006" trần thì user không đi
+  tìm được fitting nào; phải có File Name / Part ID / Name.
+- `PrimaryChanges` — lọc sẵn phần tô xanh, dùng cho bảng trên của dialog.
+- `HasConflict` nay dựa trên `ConflictGroups`.
+
+### 2. `PositionConflictDialog` — cửa sổ riêng, hai bảng 5 cột
+
+MessageBox không trình bày nổi hai bảng 5 cột, mà thiếu chúng thì user chỉ thấy vài con số trần
+và không biết mình đang đồng ý đổi cái gì.
+
+```
+Dải số bạn vừa nhập đụng vào N fitting đang có trên bản vẽ (số trùng: 006, 007).
+
+▸ 3 fitting sẽ được đánh số:            (xanh)
+  File Name | Part Complete ID | Name | Group | New Pos
+▸ 2 fitting đang giữ số bị trùng:       (đỏ)
+  File Name | Part Complete ID | Name | Group | Current Pos
+
+     [Huỷ]  [Để trùng, sửa sau]  [Đánh số lại các dòng trùng]
+```
+
+Cột **Group** (Hull/Panel) có mặt vì vùng chọn có thể trải cả hai nhóm — không có nó thì hai dòng
+cùng số 006 trông như mâu thuẫn.
+
+**Ba lựa chọn** thay cho Yes/No cũ (trước đây "No" = huỷ sạch, không có đường "cứ làm đi, tôi dọn
+sau"):
+
+| Nút | Kết quả |
+|---|---|
+| Đánh số lại các dòng trùng | `DuplicateHandling.Renumber` — đẩy dòng trùng sang số kế tiếp còn trống |
+| Để trùng, sửa sau | `LeaveDuplicates` — chỉ đánh số vùng chọn, **chấp nhận còn số trùng** |
+| Huỷ | không ghi gì |
+
+Chọn "Để trùng" ⇒ status cảnh báo `"CÒN N dòng trùng số chưa xử lý"`. Không nói ra thì user quên
+mất là bảng đang có số trùng.
+
+### 3. View gọn hẳn
+
+Bỏ `PositionBucket` / `SplitByBomType` / `PlanAll` / `DescribeConflicts` (đã xuống service).
+`AssignSequential` giờ chỉ còn: gọi service → có trùng thì `AskConflict` → gọi lại với lựa chọn
+của user → `CommitPlan` → `ReportOutcome`.
+
+### Trạng thái
+- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_073643.dll`
+- Test: **23/23 pass** (`scratchpad/PositionTest`)
+
+### Bước tiếp theo
+Test trong AutoCAD: tạo trùng số ở CẢ HAI nhóm → kiểm dialog liệt kê đủ 2 bảng kèm cột Group →
+thử cả 3 nút → kiểm status khi chọn "Để trùng".
+Xong thì tiếp bước PURGE trong `.claude/TEST_PROCEDURE.md`.
+
+---
+
+## Session 2026-08-13G — Cho phép đánh số CHUNG MỘT LƯỢT qua cả hai nhóm
+
+### Đổi quyết định so với session F
+
+Session F **chặn** khi vùng chọn gồm cả Hull lẫn Panel. User bác lại, và đúng: **chính vì là hai
+dãy số độc lập nên hoàn toàn đánh chung một lượt được** — mỗi nhóm chạy dãy riêng. Chặn lại chỉ
+bắt user phải tick lọc rồi thao tác hai lần cho một việc.
+
+### Giải pháp — chia nhóm, lập kế hoạch song song, ghi một lần
+
+```
+vùng chọn ──chia theo BomType──► Hull:  [rows] + peers Hull  ──► PlanSequential(start)
+                                 Panel: [rows] + peers Panel ──► PlanSequential(start)
+                                                                        │
+                                            gộp Changes ──► CommitPlon (1 transaction)
+```
+
+`PositionBucket` giữ 3 thứ cho mỗi nhóm: `Kind` (BomType chuẩn hoá), `Rows` (dòng đang chọn thuộc
+nhóm, theo thứ tự hiển thị), `Peers` (mọi fitting cùng nhóm trên bản vẽ = phạm vi dò trùng).
+
+Mỗi nhóm bắt đầu từ **cùng một số**. Chọn 3 Hull + 2 Panel rồi nhập `005`:
+Hull → 005,006,007 · Panel → 005,006. Hai dòng cùng mang 005 là **đúng**, không phải lỗi.
+
+Nhóm `Kind` rỗng (fitting chưa phân loại) cũng là một bucket — cách chia tổng quát nên không cần
+xử lý riêng.
+
+### Bốn chi tiết phải làm cho đúng
+
+1. **Hỏi trùng số MỘT lần cho mọi nhóm** — bật hai hộp thoại liên tiếp cho cùng một thao tác là
+   quấy rầy. `DescribeConflicts` ghi kèm tên nhóm khi có nhiều nhóm
+   (`"Hull: 006; Panel: 005"`); một nhóm thì giữ nguyên dãy số trần như cũ.
+2. **Gộp về MỘT `PositionPlan`** trước khi `CommitPlan` — ghi trong một transaction, bắn một sự
+   kiện. Ghi từng nhóm riêng thì UI nạp lại nhiều lần và undo bị tách thành nhiều bước.
+3. **Nói rõ trên status khi đánh nhiều nhóm**:
+   `"… Hull và Panel được đánh số RIÊNG, mỗi nhóm bắt đầu từ 005."`
+   Không nói thì user thấy hai dòng cùng số 005 và tưởng tool đánh trùng.
+4. **Lập kế hoạch lại cho TẤT CẢ nhóm** khi user đồng ý renumber, không chỉ nhóm bị trùng.
+
+### 🐞 Sửa kèm — thông báo của CommitPlan chưa bao giờ hiện ra
+
+`CommitPlan` gọi `SetStatus(...)` **rồi mới** `ReloadFromDrawing(silent: true)`, mà hàm nạp lại
+cũng ghi status ⇒ thông báo bị xoá ngay lập tức. Câu
+*"…{bumped} dòng bị đẩy số do trùng (tô đỏ)"* — thứ duy nhất giải thích vì sao có dòng đỏ — user
+chưa từng đọc được. Đã chuyển `SetStatus` xuống **sau** `ReloadFromDrawing`.
+
+### Trạng thái
+- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_072549.dll`
+
+### Bước tiếp theo
+Test: chọn lẫn Hull + Panel → Set Position `005` → mỗi nhóm phải chạy dãy riêng từ 005, status
+giải thích rõ · tạo trùng số trong CẢ HAI nhóm → chỉ hiện MỘT hộp thoại, liệt kê theo tên nhóm ·
+kiểm status sau khi gán vẫn còn (không bị nạp lại xoá mất).
+Xong thì tiếp bước PURGE trong `.claude/TEST_PROCEDURE.md`.
+
+---
+
+## Session 2026-08-13F — Sửa ngữ nghĩa bộ lọc, đánh số theo nhóm, thêm ô tìm kiếm
+
+### 1. Bộ lọc: tick = hiện, bỏ tick = ẩn
+
+**Sai trước đó:** logic là `hull ^ panel` — chỉ lọc khi tick ĐÚNG MỘT ô; bỏ tick cả hai lại rơi
+vào nhánh "hiện tất cả". Kết quả: bỏ tick mà fitting vẫn còn nguyên trên bảng, checkbox coi như
+không có tác dụng.
+
+**Đúng:**
+
+| Hull | Panel | Bảng hiện |
+|---|---|---|
+| ✔ | ✔ | tất cả (kể cả fitting **chưa phân loại**) |
+| ✔ | ✘ | chỉ Hull |
+| ✘ | ✔ | chỉ Panel |
+| ✘ | ✘ | **trống** |
+
+Fitting có `BomType` rỗng chỉ nhìn thấy được ở trạng thái tick-cả-hai. Cố ý giữ như vậy: không có
+lối đó thì chúng **vô hình vĩnh viễn** và user không bao giờ biết để Re-assign.
+
+Bỏ tick cả hai làm bảng trống trơn ⇒ status phải nói rõ
+`"Chưa tick nhóm nào — bảng đang ẩn hết."`, nếu không user tưởng dữ liệu bay mất.
+
+### 2. Đánh số Position giới hạn TRONG NHÓM
+
+Position của Hull và Panel là **hai dãy số độc lập** — Hull 01,02,03 và Panel 01,02,03 tồn tại
+song song, trùng số giữa hai nhóm **không phải** xung đột.
+
+Trước đây `PlanSequential(target, _allGroups, …)` dò trùng trên **toàn bộ** bản vẽ ⇒ đánh Hull 05
+sẽ bị coi là đụng Panel 05 và tool đi đẩy số của nhóm không liên quan.
+
+Nay dựng `peers` = các fitting **cùng nhóm** với vùng chọn rồi mới dò trùng.
+
+Vùng chọn gồm **cả hai nhóm** ⇒ chặn, báo user tick riêng một nhóm rồi làm lại. Không cố xử lý
+thông minh: đánh số liên tục qua hai dãy độc lập không có nghĩa gì.
+
+### 3. Ô tìm kiếm (🔍)
+
+Đặt ở **hàng riêng** dưới bộ lọc, không ghép cùng hàng — palette hẹp, hai checkbox đã chiếm gần
+hết bề ngang.
+
+Tìm trên **File Name + Part Complete ID + Name**. Ba luật:
+
+| Gõ | Nghĩa |
+|---|---|
+| `stopper` | tìm **chuỗi con**, ăn cả "Semi-Auto Stopper" |
+| `CAS-0012*` / `*Stopper` | có `*` hoặc `?` ⇒ khớp **cả ô** (neo `^…$`) |
+| `CAS-001* eye` | nhiều từ cách nhau bởi dấu cách ⇒ phải khớp **TẤT CẢ** (AND) |
+
+Hai kiểu khớp khác nhau là cố ý — người gõ ký tự đại diện đang mô tả cả ô, người gõ chữ trơn chỉ
+muốn tìm nhanh; bắt gõ `*stopper*` cho mọi lần tìm là thừa.
+
+⚠️ Trong `BuildTermRegex` phải `Regex.Escape` **TRƯỚC** rồi mới mở lại `\*`→`.*` và `\?`→`.` —
+nếu không, ký tự regex có sẵn trong từ khoá (dấu chấm, ngoặc, dấu `+`, mà mã CAS/Part ID đầy
+những thứ đó) sẽ bị diễn giải thành cú pháp và cho kết quả sai.
+
+### 4. Status bám theo những gì đang thấy
+
+`UpdateFilterStatus()` báo `"{đang hiện} / {tổng} fitting (đang lọc)"`. `ReloadFromDrawing` cũng
+gọi lại nó khi `IsNarrowing()` — không thì scan xong status báo "13 fitting" trong khi bảng chỉ
+hiện 2 dòng do đang tìm kiếm.
+
+### Bố cục hàng mới của FittingManagerView
+```
+0  thanh công cụ (Add / Scan / Database / Insert)
+1  bộ lọc nhóm (Hull / Panel)
+2  ô tìm kiếm            ← MỚI, các hàng dưới đều dịch xuống 1
+3  DataGrid
+4  GridSplitter
+5  Expander PROPERTIES
+6  status
+```
+
+### Trạng thái
+- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_071819.dll`
+
+### Bước tiếp theo
+Test: bỏ tick cả hai → bảng trống + status báo · tick riêng Hull → chỉ Hull ·
+đánh số Hull 05 khi Panel đã có 05 → KHÔNG được báo trùng · chọn lẫn 2 nhóm rồi Set Position →
+phải bị chặn · gõ `CAS-0012*`, `stopper`, `CAS-001* eye` vào ô tìm kiếm.
+Xong thì tiếp bước PURGE trong `.claude/TEST_PROCEDURE.md`.
+
+---
+
+## Session 2026-08-13E — Sửa zoom, gộp nút Insert, bỏ Auto Number
+
+### 1. 🐞 Zoom ra chấm nhỏ — nguyên nhân và cách sửa
+
+**Triệu chứng:** bấm ⌖ thì khung nhìn nhảy về gần gốc toạ độ, fitting chỉ còn một chấm.
+Status báo "Đã zoom tới 3 đối tượng".
+
+**Nguyên nhân:** `ComputeExtents` GỘP bounding box của **tất cả** BlockReference tìm được rồi
+zoom vào khối gộp đó. Một view block thường được chèn ở **nhiều nơi** — trong Fitting Table và
+ngoài bản vẽ — nên khối gộp trải rộng gần cả bản vẽ, và fitting thật teo lại thành chấm.
+
+**Sửa — zoom từng đối tượng một, bấm lại để duyệt:**
+
+- `ZoomAndHighlight(doc, group, occurrenceIndex)` zoom vào **đúng một** đối tượng, nhưng vẫn
+  `SetImpliedSelection` **tất cả** để user thấy fitting còn xuất hiện ở đâu nữa.
+- View giữ `_zoomCursor` theo `FittingGuid`, tăng dần mỗi lần bấm lại cùng dòng ⇒ duyệt vòng qua
+  mọi vị trí. Không có cơ chế này thì các vị trí khác **không có cách nào tới được**.
+- `SortByPosition` sắp theo toạ độ (trên→dưới, trái→phải) để trật tự duyệt cố định giữa các lần
+  scan, không nhảy lung tung.
+- Status báo rõ `"Đã zoom tới vị trí 2/3 — bấm lại để sang vị trí kế tiếp."`
+
+**Sửa thêm trong `ApplyZoom`:** trước đây đặt `view.Width`/`view.Height` riêng theo bounding box.
+Tỉ lệ khung nhìn do viewport quyết định, đặt lệch tỉ lệ thì AutoCAD tự co theo một chiều và đối
+tượng bị cắt. Nay dùng **cạnh lớn cho cả hai chiều** (khung vuông) — luôn lọt, đổi lại hơi thừa
+chỗ với đối tượng dài dẹt.
+
+### 2. Đổi tên nút + gộp Insert
+
+| Cũ | Mới |
+|---|---|
+| Scan Fitting Table | **Scan** |
+| Fitting Database | **Database** |
+| Insert to CAD *+* Insert Fitting Table | **Insert** (một nút) |
+
+**Insert phân nhánh theo vùng chọn:**
+
+| Vùng chọn | Phạm vi bảng |
+|---|---|
+| không chọn dòng nào | toàn bộ fitting **đang hiển thị** (theo bộ lọc) |
+| có chọn dòng | **chỉ** các fitting đó |
+
+Cả hai ra cùng một dạng bảng, chỉ khác số hàng — nên dùng chung một nút và một đường code.
+
+**Tái dùng `FittingManagementService.InsertFittingTable(items, title)` đã có** (bố cục lưới, cập
+nhật bảng cũ, báo cáo chẩn đoán). Việc duy nhất phải viết mới là `BuildInsertItems`:
+`FittingGroup` → `CatalogItem`, mỗi **view block** một item (hàm kia tự gom hàng theo `PartNumber`).
+
+⚠️ Hàm kia **loại** item có `PartNumber` rỗng. Fitting chưa có Part Complete ID sẽ biến mất khỏi
+bảng không lời giải thích, nên `BuildInsertItems` **tạm lấy File Name làm khoá gom** (vẫn duy nhất
+theo fitting) và View **hỏi user trước** khi vẽ nếu có trường hợp này.
+
+Tiêu đề bảng suy từ bộ lọc: lọc riêng một nhóm ⇒ `"FITTING IN HULL"` / `"FITTING IN PANEL"`,
+khớp với tiêu đề bảng có sẵn trên bản vẽ.
+
+Nhớ `SetFocusToDwgView()` trước khi gọi — hàm đó hỏi điểm chèn trên bản vẽ (CLAUDE.md §9).
+
+### 3. Bỏ Auto Number
+
+Xoá nút `BtnAutoNumber` và handler `BtnAutoNumber_Click`.
+
+⚠️ **Xoá LUÔN `AutoNumberEquipmentIfNeeded()`** — hàm tự đánh số khi user chuyển bộ lọc sang riêng
+Panel (spec mục 4.2). Lý do: yêu cầu mới là "user đánh trực tiếp vào datagrid", mà giữ lại việc tự
+ghi số **im lặng** khi tick checkbox thì nó sẽ tranh chấp với số user vừa gõ — bỏ nút bấm tường
+minh nhưng để lại hành vi ngầm là kết hợp tệ nhất.
+👉 **Đây là thay đổi so với spec 4.2 — nếu vẫn muốn tự đánh số cho Panel thì báo để khôi phục.**
+
+`IFittingPositionService.PlanAutoNumber` **giữ nguyên** (còn test phủ, Phase 8/9 có thể dùng lại),
+hiện chưa có nơi gọi.
+
+Dọn kèm: bỏ field `_applyingPosition` — nó chỉ tồn tại để chặn đệ quy cho
+`AutoNumberEquipmentIfNeeded`, giờ thành cờ ghi mà không ai đọc (warning CS0414).
+
+### Trạng thái
+- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_071145.dll`
+
+### Bước tiếp theo
+Test: bấm ⌖ nhiều lần trên fitting có nhiều vị trí → kiểm duyệt vòng và nhìn rõ ·
+Insert không chọn dòng → bảng đầy đủ · Insert có chọn dòng → bảng rút gọn ·
+kiểm bảng vẽ ra đúng tiêu đề nhóm.
+Xong thì tiếp bước PURGE trong `.claude/TEST_PROCEDURE.md`.
+
+---
+
+## Session 2026-08-13D — Nhóm Hull/Panel, re-assign, bỏ nút Delete, Copy/Export CSV
+
+### 0. ⚠️ QUYẾT ĐỊNH NỀN: "Panel" chỉ là NHÃN, giá trị lưu vẫn là `"EQUIPMENT"`
+
+Giao diện đổi từ *Fittings In Equipment* → **Fittings In Panel**, nhưng
+**giá trị ghi xuống bản vẽ KHÔNG đổi**. Lý do — repo đã coi hai chuỗi này là đồng nghĩa từ trước:
+
+| Nơi | Hành vi sẵn có |
+|---|---|
+| `CatalogTreeBuilder.cs:65` | `if (type == "PANEL" \|\| type == "EQUIPMENT")` |
+| `FittingManagementService.BomStructure.cs:91` | `if (bomType == "EQUIPMENT" \|\| bomType == "PANEL")` |
+| `DrawingTableImport.cs:648` | đọc tiêu đề bảng "…PANEL" → **lưu ra `"EQUIPMENT"`** |
+
+Đổi giá trị lưu sang `"PANEL"` sẽ làm **mọi fitting cũ rơi khỏi bộ lọc và khỏi BOM**.
+
+Gom quy tắc vào `Utilities/FittingManagement/FittingBomType.cs`:
+`Hull` / `Equipment` (giá trị chuẩn để GHI) · `Matches()` (nhận cả 2 chuỗi khi ĐỌC) ·
+`Normalize()` · `DisplayName()`.
+**Từ nay không so chuỗi BomType trực tiếp ở bất kỳ đâu nữa.** Bộ lọc của grid đã chuyển sang
+`Matches()` — trước đó so `string.Equals` nên bản ghi cũ mang `"PANEL"` bị rơi khỏi bộ lọc.
+
+### 1. Checkbox làm việc đôi: lọc + chọn nhóm đích khi Add
+
+`Utilities/FittingManagement/FittingAddTarget.cs` — static holder, View đẩy vào, lệnh
+`MCG_AddFittingFromCad` đọc ra. Phải là static vì lệnh chạy qua `SendStringToExecute`, hoàn toàn
+tách khỏi View (cùng cách làm với `FittingReAddMarker`).
+
+| Trạng thái checkbox | Nhóm đích |
+|---|---|
+| tick **đúng một** ô | nhóm đó, không hỏi |
+| tick **cả hai** / bỏ tick cả hai | **hỏi user** (Yes=Hull, No=Panel, Cancel=huỷ) |
+
+Không tự đoán khi mơ hồ: đoán sai thì fitting rơi vào nhầm bảng BOM mà **không ai biết**.
+Hộp thoại có kèm mẹo "chỉ tick một ô thì lần sau không phải trả lời".
+
+`PublishAddTarget()` gọi cả trong constructor — thiếu thì lần Add ĐẦU TIÊN sau khi mở palette
+vẫn hỏi dù user chưa đụng vào checkbox.
+
+### 2. Re-assign to Hull / Panel (menu chuột phải)
+
+`IFittingCatalogEditService.ReassignBomType(db, groups, bomType)` — ghi xuống **mọi view block**
+của từng nhóm để các view của cùng fitting không bao giờ lệch nhóm nhau.
+
+**KHÔNG hỏi xác nhận** — thao tác đảo ngược được bằng một lần bấm menu ngược lại, khác hẳn
+Delete. Bắt xác nhận chỉ làm chậm việc phân loại hàng loạt.
+
+Sau khi chuyển, nếu bộ lọc hiện tại ẩn mất dòng vừa chuyển thì **báo rõ trên status** — không
+thì user thấy fitting biến mất và tưởng vừa xoá nhầm.
+
+🐞 Bẫy đã tránh: kiểm tra "có bị ẩn không" phải so theo `FittingGuid`, **không so tham chiếu** —
+`ReloadFromDrawing` vừa scan lại nên mọi `FittingGroup` đều là đối tượng MỚI, so tham chiếu sẽ
+luôn ra "đã bị ẩn".
+
+### 3. Bỏ nút Delete trên thanh công cụ
+
+Xoá `BtnDeleteFitting` khỏi hàng bộ lọc; chỉ còn **Delete from Catalog…** trong menu chuột phải.
+Handler đổi tên `BtnDeleteFitting_Click` → `DeleteSelected_Click` và chuyển sang dùng
+`SelectedGroupsInDisplayOrder()` cho đồng nhất với các thao tác khác.
+
+### 4. Copy Table / Export to CSV
+
+`Services/FittingManagement/Export/FittingTableExportService.cs` (+ interface).
+Một hàm `BuildDelimitedText` dùng chung cho cả hai — copy và export phải cho ra **cùng một bảng**,
+lệch nhau là user mất niềm tin vào cả hai.
+
+- **Copy Table** → clipboard, phân cách **TAB** (dán thẳng vào Excel ra đúng cột).
+- **Export Table to CSV…** → ghi cạnh file .dwg, xong **hỏi có mở không**.
+
+Cả hai xuất **13 cột** — nhiều hơn 4 cột trên grid (grid hẹp nên chỉ hiện cột chính). Bảng xuất
+ra là để dùng ngoài Excel, cắt bớt dữ liệu ở đó chẳng lợi gì.
+
+Ba chi tiết bắt buộc:
+1. **UTF-8 CÓ BOM** (`new UTF8Encoding(true)`) — thiếu BOM thì Excel đọc theo codepage hệ thống,
+   tiếng Việt trong cột Description thành ký tự rác.
+2. **Escape theo RFC 4180** — cột Description thường xuyên chứa dấu phẩy
+   ("Blade 30.0, Double, One Level, Low Sweep"), không escape là lệch cột toàn bảng.
+3. **Tên file kèm dấu thời gian** — user xuất nhiều lần để so sánh là chuyện thường, im lặng đè
+   mất bản cũ thì không cứu lại được. Đổi lại không phải hỏi thêm câu "ghi đè?".
+
+Bản vẽ **chưa lưu lần nào** ⇒ chặn và bảo user SAVEAS trước, không âm thầm ghi vào thư mục làm
+việc của AutoCAD (user sẽ không tìm thấy). Nhận biết qua
+`string.IsNullOrWhiteSpace(db.Filename) || !Path.IsPathRooted(...)`.
+
+Mở file hỏng **không** tính là export hỏng — file đã ghi xong, chỉ báo status chứ không bật hộp
+thoại lỗi.
+
+### Menu chuột phải sau session này
+```
+Set Position…
+──────────────
+Re-assign to Hull
+Re-assign to Panel
+──────────────
+Zoom to Fitting
+──────────────
+Copy Table
+Export Table to CSV…
+──────────────
+Delete from Catalog…        (đỏ)
+```
+
+### Trạng thái
+- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_070410.dll`
+
+### Bước tiếp theo
+Test: tick riêng Hull → Add → kiểm fitting vào đúng nhóm · tick cả hai → Add → phải hỏi ·
+chọn nhiều dòng → Re-assign to Panel → kiểm status báo bị ẩn · Copy Table dán vào Excel ·
+Export CSV → kiểm file nằm cạnh .dwg, mở lên tiếng Việt không lỗi font.
+Xong thì tiếp bước PURGE trong `.claude/TEST_PROCEDURE.md`.
+
+---
+
+## Session 2026-08-13C — Menu chuột phải đánh Position + sort theo Position + Scan xoá màu
+
+### 1. Menu chuột phải trên grid Fitting Manager
+
+Thêm `DataGrid.ContextMenu`: **Set Position…** / **Zoom to Fitting** / **Delete from Catalog…**
+(hai mục sau chỉ trỏ vào handler đã có, không thêm logic mới).
+
+**Điểm bắt đầu đánh số khác nhau giữa 2 lối vào — cố ý:**
+
+| Lối vào | Bắt đầu từ | Lý do |
+|---|---|---|
+| Sửa tay ô `Pos` | dòng VỪA SỬA | sửa dòng giữa mà tool đổi cả dòng phía trên thì rất bất ngờ |
+| Menu chuột phải | dòng ĐẦU vùng chọn | user chọn cả nhóm rồi ra lệnh cho cả nhóm |
+
+Gộp phần lõi về `AssignSequential(target, startPosition)` — lập kế hoạch → hỏi user nếu trùng →
+ghi. Hai lối vào dùng chung để không bao giờ xử lý trùng theo hai kiểu khác nhau.
+
+`SelectedGroupsInDisplayOrder()` lấy vùng chọn theo **thứ tự đang hiển thị**, không phải thứ tự
+user bấm chuột — đánh số phải đi theo thứ tự mắt nhìn thấy.
+
+### 2. `SetPositionDialog` — dialog mới
+
+Đã có `AutoAssignStartDialog` nhưng nó trả `int` ⇒ **mất số chữ số zero-pad**. Dialog mới trả
+NGUYÊN CHUỖI: "005" ⇒ 005,006,007 còn "01" ⇒ 01,02,03. Luật này ghi thẳng lên dialog vì user gõ
+"01" mà nhận về "2","3" sẽ tưởng tool hỏng.
+
+⚠️ **Owner của dialog phải là HWND AutoCAD**, KHÔNG dùng `Window.GetWindow(this)`: palette không
+phải WPF Window nên hàm đó trả null (dialog chui xuống dưới AutoCAD) hoặc ném
+*"Cannot set Owner property to a Window that has not been shown previously"*.
+Dùng `new WindowInteropHelper(dlg).Owner = AcadApp.MainWindow.Handle` — cách đã có tiền lệ ở
+`FittingManagementService.BlockRename.cs:54`.
+
+### 3. Bấm chuột phải phải chọn đúng dòng
+
+WPF DataGrid **không** đổi vùng chọn khi bấm phải ⇒ menu sẽ thao tác lên dòng khác với dòng user
+vừa bấm. Thêm `PreviewMouseRightButtonDown`: đi ngược visual tree tìm `DataGridRow`, chọn dòng đó
+**nếu nó chưa nằm trong vùng chọn**.
+
+Điều kiện `if (row.IsSelected) return;` là mấu chốt — thiếu nó thì chọn nhiều dòng rồi bấm phải
+sẽ rơi mất vùng chọn, đúng thao tác mà Set Position cần nhất.
+
+### 4. Sort theo Position tăng dần
+
+`CurrentFilteredGroups()` nay `OrderBy(PositionSortKey).ThenBy(FileName)`.
+
+- So sánh theo **SỐ** chứ không theo chuỗi — sắp chuỗi thì `"10"` đứng trước `"9"`.
+- Fitting chưa có Position dồn xuống **cuối** (`int.MaxValue`): chúng là việc còn phải làm, để
+  lẫn giữa các dòng đã đánh số thì rất khó rà.
+- Sắp xếp đặt ở hàm lọc chứ không chỉ chạy sau khi đánh số ⇒ trật tự nhất quán qua mọi lần scan.
+
+### 5. Scan xoá MỌI màu cảnh báo
+
+`BtnScanFittingTable_Click` nay xoá cả hai:
+`FittingReAddMarker.Clear()` (dấu vàng add lại) **và** `_lastHighlight.Clear()` (xanh/đỏ của lần
+gán Position gần nhất). Trước đó chỉ xoá cái đầu.
+
+### Trạng thái
+- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_065200.dll`
+
+### Bước tiếp theo
+Test: chọn nhiều dòng → chuột phải → Set Position → kiểm số tăng dần đúng thứ tự hiển thị, bảng
+tự sắp lại theo Position, dòng chưa có số nằm cuối → bấm Scan → mọi màu biến mất.
+Xong thì tiếp bước PURGE trong `.claude/TEST_PROCEDURE.md`.
+
+---
+
+## Session 2026-08-13B — 4 yêu cầu sau lần test thứ hai (Add đã chạy thông)
+
+Lần test này Add from CAD chạy tới cuối: `Ghi THÀNH CÔNG 15 record`. User nêu 4 vấn đề.
+
+### 1. Add luôn quét Vault, không hỏi gì
+
+Luồng cũ quét Vault cho **mọi** item mỗi lần Add — chậm (thao tác mạng) và **ghi đè im lặng**
+dữ liệu user đã có. Nay tách thành bước phân loại rồi mới hỏi.
+
+`IFittingRecordWriter.Classify(db, items)` → `FittingWriteScope { NewItems, ExistingItems }`.
+Chỉ đọc, không mở transaction ghi. Tiêu chí:
+
+> **"Đã có"** = có record trong NOD **VÀ** record đó có `PartCompleteId` khác rỗng.
+> Record tồn tại nhưng rỗng Part ID nghĩa là lần ghi trước không tra được Vault ⇒ vẫn tính là
+> block mới, nếu không user sẽ **không bao giờ** được mời quét lại cho đúng những block đó.
+
+Hai hộp thoại, chỉ hiện khi nhóm tương ứng khác rỗng:
+
+| Nhóm | Hộp thoại | Lựa chọn |
+|---|---|---|
+| Block **mới** | "N block CHƯA có metadata (block mới)" | `Yes` quét Vault (khuyến nghị) / `No` thêm luôn, cột dữ liệu để trống |
+| Block **đã có** | "M block ĐÃ CÓ trong catalog rồi" | `Yes` add lại + đồng bộ Vault (ghi đè) / `No` bỏ qua, chỉ thêm block mới / `Cancel` huỷ toàn bộ |
+
+Cả hai hộp đều liệt kê tên block, cắt ở 8 dòng + "… và N block nữa" — pick 50 block mà đổ hết
+ra thì hộp thoại cao quá màn hình, user không thấy nút bấm.
+
+### 2. Thiếu nút Delete
+
+Thêm `Services/FittingManagement/Catalog/FittingCatalogEditService.cs` (+ interface) với
+`DeleteGroups(db, groups)`. Tách khỏi `IFittingRecordWriter` vì là chiều ngược lại và rủi ro
+khác hẳn — xoá nhầm là mất dữ liệu, nên đường xoá phải đi qua đúng một chỗ.
+
+**Xoá cả 2 nơi** — bắt buộc. Chỉ gỡ NOD mà để lại Xrecord trên block thì bước `Reconcile` của
+lần scan kế tiếp thấy block "có dữ liệu mà thiếu NOD" và **đăng ký lại** ⇒ fitting vừa xoá tự
+sống dậy.
+
+**KHÔNG xoá block, KHÔNG xoá hình vẽ** — chỉ gỡ dữ liệu quản lý. Hộp xác nhận nói rõ điều này
+để user không tưởng mình vừa xoá mất bản vẽ.
+
+Nút đặt ở hàng bộ lọc, cạnh **Auto Number** chứ không cạnh **Add**: hai nút Add/Delete sát nhau
+rất dễ bấm nhầm, mà bấm nhầm ở đây là mất dữ liệu.
+
+### 3. `eLockViolation` khi đánh số Position
+
+**Nguyên nhân:** handler của WPF chạy **ngoài ngữ cảnh lệnh AutoCAD**, document không được khoá
+sẵn ⇒ mọi lần ghi database từ nút trên palette đều ném `eLockViolation`.
+
+**Sửa:** bọc `using (DocumentLock docLock = doc.LockDocument())` quanh chỗ ghi, tại
+`CommitPlan()` và `BtnDeleteFitting_Click()`.
+
+Vì sao Add from CAD **không** dính lỗi này: nó đi qua `SendStringToExecute` nên chạy trong ngữ
+cảnh lệnh, AutoCAD đã khoá document sẵn. Đây là ranh giới cần nhớ — **nút palette gọi thẳng
+service thì phải tự khoá; nút palette bắn lệnh thì không cần.**
+
+### 4. Add lại block đã có mà không cảnh báo + dấu ● vàng
+
+Cảnh báo đã có ở mục 1 (hộp thoại thứ hai). Phần đánh dấu:
+
+- `Utilities/FittingManagement/FittingReAddMarker.cs` — static, giữ `HashSet<string>` các
+  `BlockGuid` vừa bị ghi đè.
+- `FittingRecordWriter.Write` nay trả `FittingWriteResult { Written, ReAddedBlockGuids }`.
+  Cờ `isReAdd` phải chụp **TRƯỚC** `BuildRecord` — sau lời gọi đó `byBlockName` đã được cập nhật
+  nên không còn phân biệt được block cũ với block vừa thêm trong cùng lô.
+- `FittingGroup.IsReAdded` — cờ hiển thị tạm, cùng loại với `PositionHighlight`.
+  Cố ý **KHÔNG** lưu xuống Xrecord/NOD: nó trả lời "lần thao tác vừa rồi tôi đụng vào dòng nào",
+  không phải thuộc tính của fitting. Lưu xuống bản vẽ thì dấu vàng còn nguyên ở phiên sau.
+- Vòng đời: Command đánh dấu → grid nạp lại qua notifier và vẽ dấu → user bấm
+  **Scan Fitting Table** thì `FittingReAddMarker.Clear()` xoá sạch.
+
+**Cách hiển thị — user chốt: TÔ MÀU NÚT ZOOM, không thêm cột.**
+Bản đầu làm thêm một cột 16px ở ngoài cùng chứa dấu `●`. User yêu cầu bỏ, tận dụng luôn nút
+zoom `⌖` sẵn có — palette vốn hẹp, mỗi cột thừa là một cột lấn chỗ của File Name / Name.
+
+Nút zoom nay đổi sang nền hổ phách `#FFFFE0A0` + chữ `#FF8A4B00` + bold + tooltip cảnh báo khi
+`IsReAdded`. Tô **cả nền** chứ không chỉ màu chữ: glyph ⌖ ở cỡ 20×18 mà chỉ đổi màu chữ thì gần
+như không nhận ra khi lướt mắt qua bảng.
+
+⚠️ `Style` inline trong `CellTemplate` **BẮT BUỘC** có
+`BasedOn="{StaticResource {x:Type Button}}"` — `FittingStyles.xaml:20` có implicit style cho
+Button, bỏ `BasedOn` là nút mất hẳn giao diện chung của plugin.
+
+### Trạng thái
+- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_063913.dll`
+- Gặp lại CS0104 `Application` ambiguous ở `FittingAddFromCadCommand.cs` khi thêm
+  `using System.Windows` (để dùng MessageBox) — xử lý bằng alias `AcadApp` như các file khác.
+
+### ⚠️ Vấn đề CÒN TỒN ĐỌNG — gom nhóm sai trên dữ liệu CŨ
+Ảnh chụp cho thấy `CAS-0010334` hiện **3 dòng** (3 view) thay vì 1, dù cùng Part Complete ID
+`2000030953`. Đây **KHÔNG** phải lỗi mới: 12 record đầu tiên được ghi **TRƯỚC** bản vá gom nhóm
+ở session 2026-08-12BD, nên mỗi view mang một `FittingGuid` riêng. `BuildRecord` cố ý giữ
+`prior.FittingGuid` để định danh ổn định ⇒ dữ liệu cũ **tự nó không bao giờ gom lại**.
+
+Cách khắc phục cho user (nay đã làm được nhờ nút Delete ở mục 2): chọn các dòng đó → **Delete**
+→ **Add from CAD** pick lại. Record mới sẽ gom đúng.
+
+### Bước tiếp theo
+1. NETLOAD DLL mới. Test theo thứ tự: Delete dữ liệu cũ → Add lại (kiểm 2 hộp thoại) →
+   kiểm gom nhóm còn đúng 1 dòng/fitting → gán Position (kiểm hết `eLockViolation`) →
+   Add lại lần nữa để thấy dấu ● vàng → bấm Scan để thấy dấu mất đi.
+2. Xong thì tiếp bước PURGE trong `.claude/TEST_PROCEDURE.md`.
+
+### Ghi chú API
+- `Document.LockDocument()` **tái nhập được** (gọi khi đã khoá sẵn vẫn an toàn), nên cứ bọc ở
+  mọi đường ghi xuất phát từ UI mà không sợ hỏng luồng chạy trong ngữ cảnh lệnh.
+- `eLockViolation` là exception C# **bắt được**, khác hẳn `eNotOpenForWrite` ở session trước
+  (abort cả tiến trình). Thấy hộp thoại lỗi tử tế ⇒ là `eLockViolation`; thấy
+  "AutoCAD Error Aborting" ⇒ là loại kia.
+
+---
+
+## Session 2026-08-13A — SỬA LỖI FATAL `eNotOpenForWrite` khi Add lần thứ HAI
+
+### Triệu chứng
+`MCG_AddFittingFromCad` chạy tới cuối (pick 15 fitting, tra Vault đủ 15/15), rồi AutoCAD bật
+hộp thoại **"AutoCAD Error Aborting — INTERNAL ERROR: !dbobji.cpp@8671: eNotOpenForWrite"**.
+Log DebugView dừng đúng tại dòng cuối cùng:
+
+```
+[FittingRecordWriter] Bắt đầu ghi 15 item...
+[FittingCatalogStore] ReadAll: 12 record.      ← chết ngay sau dòng này
+```
+
+Đây **KHÔNG** phải exception C# bắt được — `eNotOpenForWrite` là lỗi cấp engine, AutoCAD abort
+luôn. Vì vậy `try/catch` ở `FittingRecordWriter` lẫn ở `Command` đều không đỡ được, và cũng không
+có dòng `LỖI:` nào trong log.
+
+### Nguyên nhân — `FittingXrecordCodec.GetOrCreateSubDictionary`
+
+Hàm này trả sub-dictionary **luôn mở `ForRead`** khi dictionary ĐÃ TỒN TẠI, bất kể caller định
+ghi hay chỉ đọc:
+
+```csharp
+if (parent.Contains(name))
+    return tr.GetObject(parent.GetAt(name), OpenMode.ForRead) as DBDictionary;  // ← SAI
+```
+
+Rồi `FittingXrecordCodec.Write` gọi `dict.SetAt(key, xrec)` lên chính bản `ForRead` đó ⇒ abort.
+
+**Vì sao mọi lần test TRƯỚC đều qua:** lần ghi **đầu tiên** đi vào nhánh `createIfMissing` —
+`new DBDictionary()` vừa tạo nên đang write-enabled sẵn, `SetAt` chạy ngon. Chỉ từ lần ghi
+**thứ hai trở đi** (bản vẽ đã có `MCG_FITTING_CATALOG`) mới rơi vào nhánh `Contains` và nổ.
+Đúng khớp với hiện trạng: bản vẽ đang có sẵn 12 record từ lần Add trước.
+
+Bug này nằm ở tầng đáy nên ảnh hưởng **mọi đường ghi**: Add from CAD, Add from Inventor, gán
+Position, Reconcile — tức là gần như toàn bộ Phase 5–7 đều sẽ chết ở lần dùng thứ hai.
+
+### Đã sửa — 2 lớp phòng vệ
+
+| File | Sửa |
+|---|---|
+| `Utilities/FittingManagement/FittingXrecordCodec.cs` | Đổi tham số `createIfMissing` → `forWrite`; dictionary đã tồn tại nay mở `ForWrite` khi caller định ghi |
+| `Utilities/FittingManagement/FittingXrecordCodec.cs` | `Write<T>()` thêm `if (!dict.IsWriteEnabled) dict.UpgradeOpen();` — chặn tận nơi ghi, phòng caller khác sau này lỡ truyền bản `ForRead` |
+| `Utilities/FittingManagement/FittingCatalogStore.cs` | `GetCatalogDict` đổi tên tham số theo, 5 call-site cập nhật named-argument |
+
+Sửa ở CẢ HAI lớp là cố ý: lớp 1 sửa đúng gốc, lớp 2 đảm bảo lỗi này không thể tái diễn dạng
+fatal-abort từ một call-site mới — `UpgradeOpen()` rẻ và idempotent.
+
+### Trạng thái
+- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_062345.dll`
+- Phase hiện tại: 7a (Add from CAD) — chờ test lại trong AutoCAD
+
+### Bước tiếp theo
+1. NETLOAD DLL mới, chạy lại `MCG_AddFittingFromCad` trên **đúng bản vẽ Drawing111.dwg đang có
+   12 record** (phải là bản vẽ ĐÃ có catalog thì mới tái hiện được lỗi cũ ⇒ mới chứng minh đã sửa).
+2. Kỳ vọng log: `[FittingRecordWriter] Ghi THÀNH CÔNG 15 record.` và grid lên đủ cột.
+3. Xong bước này mới đi tiếp bước PURGE trong `.claude/TEST_PROCEDURE.md`.
+
+### Ghi chú API — bài học rút ra
+- `Transaction.GetObject(id, ForWrite)` trên object đã mở `ForRead` trong **cùng** transaction là
+  hợp lệ (AutoCAD tự upgrade). Nên hàm getter cứ mở đúng mode theo ý định, không cần né.
+- Lỗi `eNotOpenForWrite` **abort tiến trình**, không throw. Đừng trông chờ `try/catch` bắt được,
+  và đừng tìm dòng `LỖI:` trong log — **dòng log CUỐI CÙNG chính là nơi chết**.
+- Mọi hàm getter kiểu `GetOrCreate…` phải cho caller khai báo **ý định đọc hay ghi**. Dùng cờ
+  `createIfMissing` để suy ra mode là cái bẫy: nó đúng cho lần tạo đầu, sai cho mọi lần sau.
+
+---
+
 ## Session 2026-08-12BD — SỬA 3 LỖI phát hiện qua LẦN TEST ĐẦU TIÊN trong AutoCAD
 
 ### 🎉 Đây là lần đầu code Phase 1–7a được chạy thật. Kết quả: chạy được, nhưng lộ 3 lỗi.

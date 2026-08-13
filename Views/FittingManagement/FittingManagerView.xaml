@@ -1,4 +1,4 @@
-<UserControl x:Class="MCG_FittingManagement.Views.FittingManagement.FittingManagerView"
+﻿<UserControl x:Class="MCG_FittingManagement.Views.FittingManagement.FittingManagerView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              Background="#FFF2F2F2"
@@ -10,17 +10,31 @@
                 <ResourceDictionary Source="FittingStyles.xaml"/>
             </ResourceDictionary.MergedDictionaries>
 
-            <!-- Tô màu theo kết quả lần gán Position gần nhất (spec mục 4.2):
-                 🔵 Primary = nhóm user chủ động chọn | 🔴 Bumped = dòng bị đẩy số do trùng. -->
+            <!-- Tô màu theo kết quả lần gán Position gần nhất.
+                 🔵 XANH = vừa được đánh số mới   🔴 ĐỎ = ĐANG còn trùng số, cần dọn.
+                 Màu nói về trạng thái HIỆN TẠI của dòng chứ không phải việc tool đã làm gì với nó
+                 — vì vậy dòng bị đẩy số (Bumped) cũng xanh: nó vừa nhận số mới và hết trùng. -->
             <Style x:Key="FittingRowStyle" TargetType="DataGridRow">
                 <Style.Triggers>
+                    <!-- Lệch giữa bảng đã vẽ và bản vẽ/catalog → tô NỀN đỏ nhạt.
+                         Dùng nền chứ không dùng màu chữ vì màu chữ đã dành cho trạng thái Position;
+                         một dòng có thể vừa trùng số vừa lệch bảng, phải thấy được cả hai. -->
+                    <DataTrigger Binding="{Binding TableDiffers}" Value="True">
+                        <Setter Property="Background" Value="#FFFFE0E0"/>
+                        <Setter Property="ToolTip" Value="This fitting differs between the drawn table and the drawing/catalog — right-click → Check Table vs Drawing."/>
+                    </DataTrigger>
                     <DataTrigger Binding="{Binding PositionHighlight}" Value="Primary">
                         <Setter Property="Foreground" Value="#FF0050C8"/>
                         <Setter Property="FontWeight" Value="SemiBold"/>
                     </DataTrigger>
                     <DataTrigger Binding="{Binding PositionHighlight}" Value="Bumped">
+                        <Setter Property="Foreground" Value="#FF0050C8"/>
+                        <Setter Property="FontWeight" Value="SemiBold"/>
+                    </DataTrigger>
+                    <DataTrigger Binding="{Binding PositionHighlight}" Value="Duplicated">
                         <Setter Property="Foreground" Value="#FFC00000"/>
                         <Setter Property="FontWeight" Value="SemiBold"/>
+                        <Setter Property="ToolTip" Value="This row's Position DUPLICATES another fitting — not resolved yet."/>
                     </DataTrigger>
                 </Style.Triggers>
             </Style>
@@ -31,8 +45,9 @@
          cao palette; GridSplitter cho user chỉnh tỉ lệ giữa 2 pane (spec mục 5). -->
     <Grid Margin="4">
         <Grid.RowDefinitions>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>   <!-- 0: thanh công cụ -->
+            <RowDefinition Height="Auto"/>   <!-- 1: bộ lọc nhóm -->
+            <RowDefinition Height="Auto"/>   <!-- 2: ô tìm kiếm -->
             <RowDefinition Height="3*" MinHeight="80"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="2*" MinHeight="60"/>
@@ -43,7 +58,7 @@
         <!-- WrapPanel để nút tự xuống dòng khi user thu hẹp palette. -->
         <WrapPanel Grid.Row="0" Margin="1,0,1,2">
             <Button x:Name="BtnAdd" Content="Add  ▾" Style="{StaticResource ToolbarPrimaryButtonStyle}"
-                    Click="BtnAdd_Click" ToolTip="Thêm fitting vào bản vẽ">
+                    Click="BtnAdd_Click" ToolTip="Add fittings to this drawing">
                 <Button.ContextMenu>
                     <ContextMenu>
                         <MenuItem x:Name="MnuAddFromCad" Header="Add from CAD" Click="MnuAddFromCad_Click"/>
@@ -53,34 +68,93 @@
                 </Button.ContextMenu>
             </Button>
 
-            <Button x:Name="BtnScanFittingTable" Content="Scan Fitting Table" Style="{StaticResource ToolbarButtonStyle}"
-                    Click="BtnScanFittingTable_Click" ToolTip="Quét block fitting trong bản vẽ và nạp lên bảng"/>
-            <Button x:Name="BtnFittingDatabase" Content="Fitting Database" Style="{StaticResource ToolbarButtonStyle}"
-                    Click="BtnFittingDatabase_Click" ToolTip="Mở cửa sổ xem toàn bộ database fitting của bản vẽ"/>
-            <Button x:Name="BtnInsertToCad" Content="Insert to CAD" Style="{StaticResource ToolbarButtonStyle}"
-                    Click="BtnInsertToCad_Click" ToolTip="Đặt fitting đã chọn ra bản vẽ"/>
-            <Button x:Name="BtnInsertFittingTable" Content="Insert Fitting Table" Style="{StaticResource ToolbarButtonStyle}"
-                    Click="BtnInsertFittingTable_Click" ToolTip="Vẽ bảng Fitting Table ra bản vẽ"/>
+            <Button x:Name="BtnScanFittingTable" Content="Scan" Style="{StaticResource ToolbarButtonStyle}"
+                    Click="BtnScanFittingTable_Click" ToolTip="Scan fitting blocks in this drawing and load the table"/>
+            <Button x:Name="BtnFittingDatabase" Content="Database" Style="{StaticResource ToolbarButtonStyle}"
+                    Click="BtnFittingDatabase_Click" ToolTip="Open the full fitting database window"/>
+
+            <!-- MỘT nút Insert, hành vi theo vùng chọn (xem BtnInsert_Click):
+                   không chọn dòng nào → vẽ bảng cho toàn bộ fitting đang hiển thị
+                   có chọn dòng        → vẽ bảng chỉ gồm các fitting đó
+                 Gộp 2 nút cũ (Insert to CAD / Insert Fitting Table) vì cả hai đều ra cùng một
+                 dạng bảng, chỉ khác phạm vi — để riêng chỉ khiến user phải chọn nút. -->
+            <Button x:Name="BtnInsert" Content="Insert" Style="{StaticResource ToolbarButtonStyle}"
+                    Click="BtnInsert_Click"
+                    ToolTip="Draw the Fitting Table. Select rows to draw only those fittings; select nothing to draw them all."/>
         </WrapPanel>
 
-        <!-- ===== Row 1: Bộ lọc =====
-             Dùng CheckBox chứ KHÔNG dùng RadioButton: yêu cầu là "pick cả hai thì show all",
-             điều mà RadioButton (loại trừ lẫn nhau) không làm được. -->
+        <!-- ===== Row 1: Bộ lọc + nhóm đích khi Add =====
+             Hai checkbox này làm VIỆC ĐÔI:
+               1. Lọc bảng đang xem — tick thì hiện, bỏ tick thì ẩn. Bỏ tick CẢ HAI ⇒ bảng trống.
+               2. Quyết định fitting mới sẽ được Add vào nhóm nào (xem FittingAddTarget).
+             Dùng CheckBox chứ KHÔNG dùng RadioButton: tick cả hai = xem cả hai nhóm, điều mà
+             RadioButton (loại trừ lẫn nhau) không làm được. Đổi lại, khi tick cả hai thì nhóm
+             đích không xác định ⇒ lệnh Add sẽ hỏi lại user. -->
         <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="2,2,2,4">
             <CheckBox x:Name="ChkFilterHull" Content="Fittings In Hull" IsChecked="True"
-                      FontWeight="Normal" Margin="0,0,12,0" Checked="Filter_Changed" Unchecked="Filter_Changed"/>
-            <CheckBox x:Name="ChkFilterEquipment" Content="Fittings In Equipment" IsChecked="True"
-                      FontWeight="Normal" Margin="0,0,12,0" Checked="Filter_Changed" Unchecked="Filter_Changed"/>
-            <Button x:Name="BtnAutoNumber" Content="Auto Number" Style="{StaticResource ToolbarButtonStyle}"
-                    Height="20" MinWidth="0" Margin="0" Padding="8,0,8,0" Click="BtnAutoNumber_Click"
-                    ToolTip="Đánh lại Position từ 01 cho toàn bộ fitting đang hiển thị (ghi đè số cũ)"/>
+                      FontWeight="Normal" Margin="0,0,12,0" Checked="Filter_Changed" Unchecked="Filter_Changed"
+                      ToolTip="Show the Hull group. Tick only this box and new fittings are added to Hull."/>
+            <CheckBox x:Name="ChkFilterPanel" Content="Fittings In Panel" IsChecked="True"
+                      FontWeight="Normal" Margin="0,0,12,0" Checked="Filter_Changed" Unchecked="Filter_Changed"
+                      ToolTip="Show the Panel group. Tick only this box and new fittings are added to Panel."/>
         </StackPanel>
 
+        <!-- ===== Row 2: Tìm kiếm =====
+             Để riêng một hàng chứ không ghép vào hàng bộ lọc: palette hẹp, hai checkbox đã chiếm
+             gần hết bề ngang, nhồi thêm ô nhập vào đó thì ô chỉ còn vài chục pixel. -->
+        <Border Grid.Row="2" Margin="2,0,2,4" Background="White"
+                BorderBrush="#FFADADAD" BorderThickness="1" CornerRadius="2">
+            <DockPanel LastChildFill="True">
+                <TextBlock DockPanel.Dock="Left" Text="🔍" FontSize="11" Foreground="#FF777777"
+                           Margin="5,0,4,0" VerticalAlignment="Center"/>
+                <Button x:Name="BtnClearSearch" DockPanel.Dock="Right" Content="✕"
+                        Width="18" Height="16" Margin="2,0,3,0" Padding="0" FontSize="9"
+                        BorderThickness="0" Background="Transparent" Foreground="#FF777777"
+                        Click="BtnClearSearch_Click" ToolTip="Clear the search box"/>
+                <TextBox x:Name="TxtSearch" Height="20" BorderThickness="0" Background="Transparent"
+                         VerticalContentAlignment="Center" TextChanged="TxtSearch_TextChanged"
+                         ToolTip="Search File Name, Part Complete ID and Name.&#x0a;&#x0a;• Plain text: substring match, e.g.  stopper&#x0a;• With * or ? : match the whole cell, e.g.  CAS-0012*  or  *Stopper&#x0a;• Several words: ALL must match, e.g.  CAS-001* eye"/>
+            </DockPanel>
+        </Border>
+
         <!-- ===== Row 2: Bảng fitting (1 dòng / fitting, gom theo FittingGuid) ===== -->
-        <DataGrid x:Name="GridFittings" Grid.Row="2" Style="{StaticResource FittingDataGridStyle}"
+        <DataGrid x:Name="GridFittings" Grid.Row="3" Style="{StaticResource FittingDataGridStyle}"
                   RowStyle="{StaticResource FittingRowStyle}"
                   SelectionChanged="GridFittings_SelectionChanged"
-                  CellEditEnding="GridFittings_CellEditEnding">
+                  CellEditEnding="GridFittings_CellEditEnding"
+                  PreviewMouseRightButtonDown="GridFittings_PreviewMouseRightButtonDown">
+
+            <!-- Menu chuột phải: đường chính để đánh Position cho cả nhóm. Sửa trực tiếp trên ô
+                 Pos vẫn dùng được, nhưng chọn nhiều dòng rồi bấm phải là thao tác tự nhiên hơn. -->
+            <DataGrid.ContextMenu>
+                <ContextMenu>
+                    <MenuItem x:Name="MnuSetPosition" Header="Set Position…" Click="MnuSetPosition_Click"
+                              ToolTip="Number the selected fittings in sequence"/>
+                    <Separator/>
+                    <MenuItem x:Name="MnuReassignHull" Header="Re-assign to Hull" Click="MnuReassignHull_Click"
+                              ToolTip="Move the selected fittings to the Hull group"/>
+                    <MenuItem x:Name="MnuReassignPanel" Header="Re-assign to Panel" Click="MnuReassignPanel_Click"
+                              ToolTip="Move the selected fittings to the Panel group"/>
+                    <Separator/>
+                    <MenuItem x:Name="MnuCheckSync" Header="Check Data Sync…" Click="MnuCheckSync_Click"
+                              ToolTip="Check the selected fittings for differences between the catalog and the drawing attributes"/>
+                    <MenuItem x:Name="MnuCheckTable" Header="Check Table vs Drawing…" Click="MnuCheckTable_Click"
+                              ToolTip="Kiểm bảng Fitting Table đã vẽ: ô/hình nào bị xoá, bị sửa tay, hoặc đã cũ so với palette"/>
+                    <MenuItem x:Name="MnuSyncVault" Header="Sync from Vault…" Click="MnuSyncVault_Click"
+                              ToolTip="Look up Vault and refresh Part ID / Name / Description… for the selected fittings"/>
+                    <Separator/>
+                    <MenuItem x:Name="MnuZoomTo" Header="Zoom to Fitting" Click="MnuZoomTo_Click"/>
+                    <Separator/>
+                    <MenuItem x:Name="MnuCopyTable" Header="Copy Table" Click="MnuCopyTable_Click"
+                              ToolTip="Copy the visible table to the clipboard (paste straight into Excel)"/>
+                    <MenuItem x:Name="MnuExportCsv" Header="Export Table to CSV…" Click="MnuExportCsv_Click"
+                              ToolTip="Export the visible table to a CSV file next to the drawing"/>
+                    <Separator/>
+                    <MenuItem x:Name="MnuDeleteFitting" Header="Delete from Catalog…"
+                              Foreground="#FFA00000" Click="DeleteSelected_Click"/>
+                </ContextMenu>
+            </DataGrid.ContextMenu>
+
             <DataGrid.Columns>
                 <DataGridTextColumn Header="File Name" Binding="{Binding FileName}" Width="*" IsReadOnly="True"/>
                 <DataGridTextColumn Header="Part Complete ID" Binding="{Binding PartCompleteId}" Width="110" IsReadOnly="True"/>
@@ -88,22 +162,45 @@
                 <!-- Position là cột DUY NHẤT cho sửa tay. Chọn nhiều dòng rồi nhập số vào dòng
                      đầu ⇒ các dòng sau tự đánh số tiếp (xử lý ở GridFittings_CellEditEnding). -->
                 <DataGridTextColumn x:Name="ColPosition" Header="Pos" Binding="{Binding Position}" Width="50"/>
+                <!-- Nút zoom kiêm luôn vai trò báo ADD LẠI: đổi màu hổ phách thay vì chiếm thêm
+                     một cột riêng cho dấu chấm. Palette vốn hẹp, mỗi cột thừa là một cột lấn
+                     chỗ của File Name / Name. Trạng thái này tạm, mất khi bấm Scan Fitting Table. -->
                 <DataGridTemplateColumn Header="" Width="26">
                     <DataGridTemplateColumn.CellTemplate>
                         <DataTemplate>
-                            <Button Content="⌖" Width="20" Height="18" Margin="0" Padding="0" FontSize="12"
-                                    ToolTip="Zoom &amp; highlight fitting này trên bản vẽ"
-                                    Click="BtnZoomToFitting_Click"/>
+                            <Button Width="20" Height="18" Margin="0" Padding="0" FontSize="12"
+                                    Click="BtnZoomToFitting_Click">
+                                <Button.Style>
+                                    <!-- BasedOn bắt buộc: FittingStyles.xaml có implicit style cho
+                                         Button, bỏ BasedOn là nút mất hẳn giao diện chung. -->
+                                    <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                                        <Setter Property="Content" Value="⌖"/>
+                                        <Setter Property="ToolTip" Value="Zoom to and highlight this fitting"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsReAdded}" Value="True">
+                                                <!-- Tô cả nền: glyph ⌖ ở cỡ 20×18 mà chỉ đổi màu chữ
+                                                     thì gần như không nhận ra khi lướt mắt qua bảng. -->
+                                                <Setter Property="Foreground" Value="#FF8A4B00"/>
+                                                <Setter Property="Background" Value="#FFFFE0A0"/>
+                                                <Setter Property="BorderBrush" Value="#FFC07000"/>
+                                                <Setter Property="FontWeight" Value="Bold"/>
+                                                <Setter Property="ToolTip"
+                                                        Value="⚠ This fitting was just RE-ADDED — its previous data was overwritten.&#x0a;Click to zoom and highlight it."/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Button.Style>
+                            </Button>
                         </DataTemplate>
                     </DataGridTemplateColumn.CellTemplate>
                 </DataGridTemplateColumn>
             </DataGrid.Columns>
         </DataGrid>
 
-        <GridSplitter Grid.Row="3" Style="{StaticResource PaneGridSplitterStyle}"/>
+        <GridSplitter Grid.Row="4" Style="{StaticResource PaneGridSplitterStyle}"/>
 
         <!-- ===== Row 4: Properties pane (collapse/expand được) ===== -->
-        <Expander Grid.Row="4" Header="PROPERTIES" Style="{StaticResource PaneExpanderStyle}">
+        <Expander Grid.Row="5" Header="PROPERTIES" Style="{StaticResource PaneExpanderStyle}">
             <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                 <Grid x:Name="PanelProperties">
                     <Grid.ColumnDefinitions>
@@ -152,7 +249,7 @@
         </Expander>
 
         <!-- ===== Row 5: Trạng thái ===== -->
-        <TextBlock Grid.Row="5" x:Name="TxtStatus" Style="{StaticResource StatusTextStyle}"
-                   Text="Chưa scan. Bấm Scan Fitting Table để nạp dữ liệu."/>
+        <TextBlock Grid.Row="6" x:Name="TxtStatus" Style="{StaticResource StatusTextStyle}"
+                   Text="Not scanned yet. Press Scan to load data."/>
     </Grid>
 </UserControl>

@@ -74,6 +74,26 @@ namespace MCG_FittingManagement.Models.FittingManagement
         /// </summary>
         public PositionChangeKind PositionHighlight { get; set; } = PositionChangeKind.None;
 
+        /// <summary>
+        /// Fitting này vừa được ADD LẠI (đã có sẵn trong catalog mà user vẫn thêm lần nữa) —
+        /// grid chấm dấu ● vàng ở cột ngoài cùng. TẠM THỜI như <see cref="PositionHighlight"/>:
+        /// chỉ phục vụ hiển thị, KHÔNG lưu xuống Xrecord/NOD, mất khi user bấm Scan Fitting Table.
+        /// Nguồn sự thật là <c>FittingReAddMarker</c>; View gán lại giá trị này mỗi lần nạp bảng.
+        /// </summary>
+        public bool IsReAdded { get; set; }
+
+        /// <summary>
+        /// Fitting này đang LỆCH giữa bảng đã vẽ và bản vẽ/catalog — grid tô nền ĐỎ nhạt.
+        ///
+        /// Dùng NỀN chứ không dùng màu chữ vì màu chữ đã dành cho trạng thái Position
+        /// (<see cref="PositionHighlight"/>); một dòng có thể vừa trùng số vừa lệch bảng, phải
+        /// thấy được cả hai.
+        ///
+        /// Trạng thái TẠM như <see cref="IsReAdded"/>: View gán lại mỗi lần nạp bảng, tự hết khi
+        /// lần Scan sau không còn thấy khác biệt nữa.
+        /// </summary>
+        public bool TableDiffers { get; set; }
+
         /// <summary>Danh sách ViewType gộp lại, vd "tv, sv, fv" — hiển thị tóm tắt trên Properties pane.</summary>
         public string ViewTypeSummary
         {
@@ -104,6 +124,12 @@ namespace MCG_FittingManagement.Models.FittingManagement
         /// nhưng chưa có entry NOD, thường do user copy block từ bản vẽ khác sang.
         /// </summary>
         public int ReconciledCount { get; set; }
+
+        /// <summary>
+        /// Số block vừa được gắn hard pointer chống PURGE trong lần scan này. Bình thường là 0;
+        /// khác 0 nghĩa là catalog vừa tự vá cho dữ liệu ghi bởi bản cũ.
+        /// </summary>
+        public int ProtectedCount { get; set; }
 
         /// <summary>Thời điểm scan — hiển thị trên status bar để user biết số liệu cũ tới đâu.</summary>
         public DateTime ScannedAt { get; set; }

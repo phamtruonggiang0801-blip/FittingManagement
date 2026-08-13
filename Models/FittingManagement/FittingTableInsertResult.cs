@@ -24,6 +24,31 @@ namespace MCG_FittingManagement.Models.FittingManagement
         /// <summary>Chiều cao bảng vừa vẽ (mm).</summary>
         public double TableHeight { get; set; }
 
+        /// <summary>
+        /// Góc TRÊN-TRÁI của bảng vừa vẽ (toạ độ WCS). Cùng với Width/Height là đủ để zoom tới
+        /// đúng bảng — cần cho việc "vẽ xong bảng nào thì hiện ngay bảng đó rồi mới hỏi điểm chèn
+        /// của bảng tiếp theo".
+        ///
+        /// Kiểu double thay vì Point3d để Model không phải import namespace AutoCAD (CLAUDE.md §6).
+        /// </summary>
+        public double InsertX { get; set; }
+
+        public double InsertY { get; set; }
+
+        /// <summary>
+        /// ĐIỂM CHÈN đã dùng (đỉnh dải Title, cao hơn <see cref="InsertY"/> đúng bằng chiều cao
+        /// Title). Cần riêng khỏi InsertX/InsertY vì để đặt bảng THỨ HAI ngang hàng bảng thứ nhất
+        /// thì phải truyền lại đúng loại điểm mà hàm vẽ nhận vào, không phải góc thân bảng.
+        /// </summary>
+        public double InsertPointX { get; set; }
+
+        public double InsertPointY { get; set; }
+
+        public double InsertPointZ { get; set; }
+
+        /// <summary>true nếu InsertX/InsertY có giá trị thật (bảng đã thực sự được vẽ).</summary>
+        public bool HasBounds => TableWidth > 0 && TableHeight > 0;
+
         /// <summary>Có view nào quá khổ không — dùng để quyết định có hiện cảnh báo hay không.</summary>
         public bool HasOversizedViews => OversizedViews != null && OversizedViews.Count > 0;
     }

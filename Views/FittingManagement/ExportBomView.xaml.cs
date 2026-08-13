@@ -1,4 +1,4 @@
-using System.Windows;
+﻿using System.Windows;
 using System.Windows.Controls;
 
 namespace MCG_FittingManagement.Views.FittingManagement
@@ -30,8 +30,8 @@ namespace MCG_FittingManagement.Views.FittingManagement
 
         private static void NotImplementedYet(string feature)
         {
-            MessageBox.Show($"\"{feature}\" chưa được triển khai (dự kiến Phase 9).",
-                "Chưa khả dụng", MessageBoxButton.OK, MessageBoxImage.Information);
+            MessageBox.Show($"\"{feature}\" is not implemented yet (planned for Phase 9).",
+                "Not available yet", MessageBoxButton.OK, MessageBoxImage.Information);
         }
     }
 }

@@ -29,15 +29,16 @@ namespace MCG_FittingManagement.Utilities.FittingManagement
         #region Truy cập dictionary
 
         /// <summary>
-        /// Lấy dictionary catalog. <paramref name="createIfMissing"/> = false và bản vẽ chưa từng
-        /// có catalog thì trả null (bản vẽ chưa dùng tool bao giờ).
+        /// Lấy dictionary catalog.
+        /// <paramref name="forWrite"/> = false và bản vẽ chưa từng có catalog thì trả null
+        /// (bản vẽ chưa dùng tool bao giờ); = true thì mở ForWrite và tạo nếu thiếu.
         /// </summary>
-        private static DBDictionary GetCatalogDict(Transaction tr, Database db, bool createIfMissing)
+        private static DBDictionary GetCatalogDict(Transaction tr, Database db, bool forWrite)
         {
             if (db == null) return null;
             var nod = (DBDictionary)tr.GetObject(db.NamedObjectsDictionaryId,
-                createIfMissing ? OpenMode.ForWrite : OpenMode.ForRead);
-            return FittingXrecordCodec.GetOrCreateSubDictionary(tr, nod, CATALOG_DICT_NAME, createIfMissing);
+                forWrite ? OpenMode.ForWrite : OpenMode.ForRead);
+            return FittingXrecordCodec.GetOrCreateSubDictionary(tr, nod, CATALOG_DICT_NAME, forWrite);
         }
 
         #endregion
@@ -52,7 +53,7 @@ namespace MCG_FittingManagement.Utilities.FittingManagement
         {
             var result = new List<FittingRecord>();
 
-            DBDictionary dict = GetCatalogDict(tr, db, createIfMissing: false);
+            DBDictionary dict = GetCatalogDict(tr, db, forWrite: false);
             if (dict == null)
             {
                 Debug.WriteLine($"{LOG_PREFIX} Bản vẽ chưa có catalog '{CATALOG_DICT_NAME}'.");
@@ -77,7 +78,7 @@ namespace MCG_FittingManagement.Utilities.FittingManagement
         public static FittingRecord Read(Transaction tr, Database db, string blockGuid)
         {
             if (string.IsNullOrEmpty(blockGuid)) return null;
-            DBDictionary dict = GetCatalogDict(tr, db, createIfMissing: false);
+            DBDictionary dict = GetCatalogDict(tr, db, forWrite: false);
             return FittingXrecordCodec.Read<FittingRecord>(tr, dict, blockGuid);
         }
 
@@ -90,14 +91,19 @@ namespace MCG_FittingManagement.Utilities.FittingManagement
         /// chưa có. Ném <see cref="ArgumentException"/> nếu record thiếu BlockGuid — thiếu key
         /// thì không thể lưu, và nuốt lỗi ở đây sẽ khiến dữ liệu mất im lặng.
         /// </summary>
-        public static void Upsert(Transaction tr, Database db, FittingRecord record)
+        /// <param name="protectedBlockId">
+        /// BlockTableRecord của fitting, nếu có. Được gắn làm hard pointer để block KHÔNG bị PURGE
+        /// xoá mất — xem <see cref="FittingXrecordCodec.Write{T}(Transaction, DBDictionary, string, T, ObjectId)"/>.
+        /// </param>
+        public static void Upsert(Transaction tr, Database db, FittingRecord record,
+            ObjectId protectedBlockId = default(ObjectId))
         {
             if (record == null) throw new ArgumentNullException(nameof(record));
             if (string.IsNullOrEmpty(record.BlockGuid))
                 throw new ArgumentException("FittingRecord thiếu BlockGuid — không có key để lưu.", nameof(record));
 
-            DBDictionary dict = GetCatalogDict(tr, db, createIfMissing: true);
-            FittingXrecordCodec.Write(tr, dict, record.BlockGuid, record);
+            DBDictionary dict = GetCatalogDict(tr, db, forWrite: true);
+            FittingXrecordCodec.Write(tr, dict, record.BlockGuid, record, protectedBlockId);
             FittingDataChangedNotifier.Notify();
         }
 
@@ -112,7 +118,7 @@ namespace MCG_FittingManagement.Utilities.FittingManagement
             int count = 0;
             using (FittingDataChangedNotifier.Batch())
             {
-                DBDictionary dict = GetCatalogDict(tr, db, createIfMissing: true);
+                DBDictionary dict = GetCatalogDict(tr, db, forWrite: true);
                 foreach (FittingRecord rec in records)
                 {
                     if (rec == null || string.IsNullOrEmpty(rec.BlockGuid)) continue;
@@ -131,7 +137,7 @@ namespace MCG_FittingManagement.Utilities.FittingManagement
         {
             if (string.IsNullOrEmpty(blockGuid)) return false;
 
-            DBDictionary dict = GetCatalogDict(tr, db, createIfMissing: false);
+            DBDictionary dict = GetCatalogDict(tr, db, forWrite: false);
             if (dict == null || !dict.Contains(blockGuid)) return false;
 
             if (!dict.IsWriteEnabled) dict.UpgradeOpen();
@@ -159,8 +165,58 @@ namespace MCG_FittingManagement.Utilities.FittingManagement
         {
             if (record == null) throw new ArgumentNullException(nameof(record));
 
-            Upsert(tr, db, record);
+            // Truyền ObjectId của block để entry NOD giữ hard pointer ⇒ block không purge được.
+            Upsert(tr, db, record, btr?.ObjectId ?? ObjectId.Null);
+
             if (btr != null) FittingBlockXrecord.Write(tr, btr, record);
+        }
+
+        /// <summary>
+        /// Rà lại và gắn hard pointer chống purge cho những entry còn thiếu.
+        ///
+        /// Cần bước tự vá này vì entry có thể được ghi ở lúc chưa biết block (import khi block chưa
+        /// tồn tại, reconcile hàng loạt, hoặc dữ liệu do bản cũ ghi ra). Chạy mỗi lần Scan nên
+        /// catalog tự lành dần mà user không phải làm gì.
+        ///
+        /// CHỈ ghi lại entry nào thật sự thiếu pointer — ghi đè cả catalog mỗi lần scan là lãng phí
+        /// và làm bản vẽ phình vô cớ.
+        ///
+        /// Trả về số entry vừa được bảo vệ thêm.
+        /// </summary>
+        public static int EnsureBlockProtection(Transaction tr, Database db)
+        {
+            DBDictionary dict = GetCatalogDict(tr, db, forWrite: false);
+            if (dict == null) return 0;
+
+            var bt = (BlockTable)tr.GetObject(db.BlockTableId, OpenMode.ForRead);
+
+            // Gom trước, ghi sau: sửa dictionary trong lúc đang duyệt nó là nguồn lỗi kinh điển.
+            var toFix = new List<FittingRecord>();
+            foreach (DBDictionaryEntry entry in dict)
+            {
+                if (FittingXrecordCodec.HasHardReference(tr, dict, entry.Key)) continue;
+
+                FittingRecord rec = FittingXrecordCodec.Read<FittingRecord>(tr, dict, entry.Key);
+                if (rec == null || string.IsNullOrEmpty(rec.BlockName)) continue;
+                if (!bt.Has(rec.BlockName)) continue; // block không còn ⇒ không có gì để bảo vệ
+
+                if (string.IsNullOrEmpty(rec.BlockGuid)) rec.BlockGuid = entry.Key;
+                toFix.Add(rec);
+            }
+
+            if (toFix.Count == 0) return 0;
+
+            // Gọi thẳng codec chứ KHÔNG qua Upsert: Upsert bắn sự kiện Changed, mà đây chỉ là vá
+            // kỹ thuật (dữ liệu nghiệp vụ không đổi) — bắn ra sẽ khiến UI nạp lại ngay giữa lúc
+            // đang scan, tức là đệ quy.
+            DBDictionary writable = GetCatalogDict(tr, db, forWrite: true);
+            foreach (FittingRecord rec in toFix)
+            {
+                FittingXrecordCodec.Write(tr, writable, rec.BlockGuid, rec, bt[rec.BlockName]);
+            }
+
+            Debug.WriteLine($"{LOG_PREFIX} Đã gắn chống purge cho {toFix.Count} block.");
+            return toFix.Count;
         }
 
         #endregion

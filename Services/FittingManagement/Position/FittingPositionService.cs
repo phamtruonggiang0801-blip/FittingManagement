@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
@@ -6,6 +6,7 @@ using System.Linq;
 using Autodesk.AutoCAD.DatabaseServices;
 using MCG_FittingManagement.Models.FittingManagement;
 using MCG_FittingManagement.Utilities.FittingManagement;
+// FittingBomType nằm ở Utilities — đã import ở trên.
 
 namespace MCG_FittingManagement.Services.FittingManagement.Position
 {
@@ -26,21 +27,75 @@ namespace MCG_FittingManagement.Services.FittingManagement.Position
 
         #region Plan
 
+        /// <summary>
+        /// Chia vùng chọn theo nhóm BOM, đánh số độc lập từng nhóm rồi gộp thành 1 kế hoạch.
+        /// Xem <see cref="IFittingPositionService.PlanSequentialAcrossGroups"/>.
+        /// </summary>
+        public PositionPlan PlanSequentialAcrossGroups(IList<FittingGroup> selected,
+            IList<FittingGroup> allGroups, string startPosition, DuplicateHandling handling)
+        {
+            var merged = new PositionPlan();
+
+            if (selected == null || selected.Count == 0)
+            {
+                merged.Error = "No fitting selected.";
+                return merged;
+            }
+
+            allGroups = allGroups ?? new List<FittingGroup>();
+
+            // Giữ THỨ TỰ XUẤT HIỆN của nhóm trong vùng chọn (GroupBy của LINQ bảo toàn thứ tự này)
+            // để danh sách hiện ra cho user đọc thuận theo bảng.
+            var buckets = selected
+                .Where(g => g != null)
+                .GroupBy(g => BomKey(g.BomType), StringComparer.Ordinal)
+                .ToList();
+
+            foreach (var bucket in buckets)
+            {
+                List<FittingGroup> peers = allGroups
+                    .Where(g => g != null && BomKey(g.BomType) == bucket.Key)
+                    .ToList();
+
+                PositionPlan part = PlanSequential(bucket.ToList(), peers, startPosition, handling);
+
+                // Một nhóm hỏng (số nhập sai) thì cả lượt hỏng — số nhập là chung cho mọi nhóm nên
+                // không có chuyện nhóm này hợp lệ mà nhóm kia không.
+                if (!part.IsValid) return part;
+
+                merged.Changes.AddRange(part.Changes);
+                merged.ConflictGroups.AddRange(part.ConflictGroups);
+                merged.ConflictPositions.AddRange(part.ConflictPositions);
+            }
+
+            merged.ConflictPositions = merged.ConflictPositions.Distinct(StringComparer.Ordinal).ToList();
+
+            Debug.WriteLine($"{LOG_PREFIX} PlanSequentialAcrossGroups: {buckets.Count} nhóm, " +
+                            $"{merged.Changes.Count} thay đổi, {merged.ConflictGroups.Count} dòng trùng.");
+            return merged;
+        }
+
+        /// <summary>
+        /// Khoá nhóm BOM dùng để chia dãy số. Quy chuỗi về giá trị chuẩn để "PANEL" và "EQUIPMENT"
+        /// không bị tách thành hai dãy khác nhau; chuỗi lạ/rỗng gom chung vào nhóm "chưa phân loại".
+        /// </summary>
+        private static string BomKey(string bomType) => FittingBomType.Normalize(bomType);
+
         /// <summary>Gán số tuần tự cho nhóm được chọn, tuỳ chọn đẩy số các dòng bị trùng.</summary>
         public PositionPlan PlanSequential(IList<FittingGroup> selected, IList<FittingGroup> allGroups,
-            string startPosition, bool renumberDuplicates)
+            string startPosition, DuplicateHandling handling)
         {
             var plan = new PositionPlan();
 
             if (selected == null || selected.Count == 0)
             {
-                plan.Error = "Chưa chọn fitting nào.";
+                plan.Error = "No fitting selected.";
                 return plan;
             }
 
             if (!TryParsePosition(startPosition, out int startNum, out int digits))
             {
-                plan.Error = $"\"{startPosition}\" không phải số Position hợp lệ.";
+                plan.Error = $"\"{startPosition}\" is not a valid Position number.";
                 return plan;
             }
 
@@ -65,15 +120,15 @@ namespace MCG_FittingManagement.Services.FittingManagement.Position
                 .OrderBy(g => { TryParsePosition(g.Position, out int n, out _); return n; })
                 .ToList();
 
+            plan.ConflictGroups = conflicts;
             plan.ConflictPositions = conflicts
                 .Select(g => g.Position)
                 .Distinct(StringComparer.Ordinal)
                 .ToList();
 
-            // 3. Chưa được phép renumber ⇒ chỉ báo xung đột, KHÔNG dựng thay đổi nào.
-            //    View sẽ hỏi user rồi gọi lại với renumberDuplicates = true.
-            if (plan.HasConflict && !renumberDuplicates) return plan;
-
+            // 3. Kế hoạch LUÔN gồm phần đánh số cho vùng chọn, kể cả khi có trùng — View phải
+            //    liệt kê được "sẽ đổi thành gì" trong hộp thoại cảnh báo. Việc có ghi xuống bản vẽ
+            //    hay không do View quyết định sau khi hỏi user.
             foreach (FittingGroup g in selected)
             {
                 if (g?.FittingGuid == null) continue;
@@ -86,9 +141,11 @@ namespace MCG_FittingManagement.Services.FittingManagement.Position
                 });
             }
 
-            if (conflicts.Count == 0) return plan;
+            // 4. LeaveDuplicates ⇒ dừng ở đây: vùng chọn nhận số mới, các dòng trùng giữ nguyên
+            //    số cũ. Chấp nhận tồn tại số trùng, user tự dọn sau.
+            if (conflicts.Count == 0 || handling == DuplicateHandling.LeaveDuplicates) return plan;
 
-            // 4. Đẩy các dòng trùng ra SAU dải số của nhóm được chọn.
+            // 5. Đẩy các dòng trùng ra SAU dải số của nhóm được chọn.
             //    Số nào đang bị fitting KHÔNG đổi chiếm giữ thì bỏ qua — nếu không, việc gỡ trùng
             //    lại đẻ ra trùng mới.
             var changingGuids = new HashSet<string>(selectedGuids, StringComparer.Ordinal);
@@ -129,7 +186,7 @@ namespace MCG_FittingManagement.Services.FittingManagement.Position
             var plan = new PositionPlan();
             if (groups == null || groups.Count == 0)
             {
-                plan.Error = "Không có fitting nào để đánh số.";
+                plan.Error = "No fitting to number.";
                 return plan;
             }
 
@@ -169,8 +226,8 @@ namespace MCG_FittingManagement.Services.FittingManagement.Position
 
             if (plan.Changes.Count == 0)
                 plan.Error = onlyEmpty
-                    ? "Mọi fitting đều đã có Position — không có gì để điền."
-                    : "Không có fitting nào để đánh số.";
+                    ? "Every fitting already has a Position — nothing to fill in."
+                    : "No fitting to number.";
 
             Debug.WriteLine($"{LOG_PREFIX} PlanAutoNumber: {plan.Changes.Count} thay đổi (onlyEmpty={onlyEmpty}).");
             return plan;
@@ -213,6 +270,11 @@ namespace MCG_FittingManagement.Services.FittingManagement.Position
                                 btr = tr.GetObject(bt[view.BlockName], OpenMode.ForWrite) as BlockTableRecord;
 
                             FittingCatalogStore.Save(tr, db, btr, view);
+
+                            // Đẩy luôn xuống attribute POS_NUM trên bản vẽ. THIẾU dòng này thì NOD
+                            // mang số mới còn bản vẽ vẫn hiện số cũ — và bước dò lệch sẽ báo gần
+                            // như MỌI fitting đều lệch, che mất các trường hợp lệch thật.
+                            FittingAttributeSync.Push(tr, db, btr, view);
                         }
 
                         // Cập nhật bản hiển thị + màu để grid phản ánh ngay, không phải chờ scan lại.

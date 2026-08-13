@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using Autodesk.AutoCAD.ApplicationServices;
@@ -6,6 +6,7 @@ using Autodesk.AutoCAD.EditorInput;
 using Autodesk.AutoCAD.Runtime;
 using MCG_FittingManagement.Models.FittingManagement;
 using MCG_FittingManagement.Services.FittingManagement.Properties;
+using MCG_FittingManagement.Utilities.FittingManagement;
 using MCG_FittingManagement.Views.FittingManagement;
 using Exception = System.Exception;
 
@@ -31,7 +32,7 @@ namespace MCG_FittingManagement.Commands.FittingManagement
 
             try
             {
-                var opts = new PromptEntityOptions("\nChọn đối tượng để xem properties: ");
+                var opts = new PromptEntityOptions("\nSelect an object to inspect: ");
                 opts.AllowNone = false;
                 PromptEntityResult res = ed.GetEntity(opts);
 
@@ -49,16 +50,16 @@ namespace MCG_FittingManagement.Commands.FittingManagement
                 PropertiesView.PushResult(rows);
 
                 int warnings = rows.FindAll(r => r.IsWarning).Count;
-                ed.WriteMessage($"\nĐã đọc {rows.Count} thuộc tính.");
+                ed.WriteMessage($"\nRead {rows.Count} propert(ies).");
                 if (warnings > 0)
-                    ed.WriteMessage($"\nCÓ {warnings} cảnh báo — xem mục \"ĐỐI CHIẾU\" trên tab Properties.");
+                    ed.WriteMessage($"\n{warnings} WARNING(S) — see the \"RECONCILIATION\" section on the Properties tab.");
 
                 Debug.WriteLine($"{LOG_PREFIX} Lệnh hoàn thành THÀNH CÔNG.");
             }
             catch (Exception ex)
             {
-                Debug.WriteLine($"{LOG_PREFIX} LỖI: {ex.Message}");
-                ed.WriteMessage($"\nLỗi: {ex.Message}");
+                Debug.WriteLine($"{LOG_PREFIX} LỖI: {FittingErrorText.Describe(ex)}");
+                ed.WriteMessage($"\nError: {FittingErrorText.Describe(ex)}");
             }
         }
     }

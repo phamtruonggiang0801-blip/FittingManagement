@@ -1,9 +1,10 @@
-using System;
+﻿using System;
 using System.Diagnostics;
 using Autodesk.AutoCAD.ApplicationServices;
 using Autodesk.AutoCAD.Runtime;
 using MCG_FittingManagement.Models.FittingManagement;
 using MCG_FittingManagement.Services.FittingManagement.Scan;
+using MCG_FittingManagement.Utilities.FittingManagement;
 using Exception = System.Exception;
 
 namespace MCG_FittingManagement.Commands.FittingManagement
@@ -31,17 +32,18 @@ namespace MCG_FittingManagement.Commands.FittingManagement
                 IFittingScanService service = new FittingScanService();
                 FittingScanResult result = service.ScanActiveDocument();
 
-                FittingScanCache.Set(doc.Name, result);
+                // Cache theo ĐÚNG bản vẽ vừa scan, không phải một ô toàn cục.
+                FittingDocumentState.For(doc).ScanResult = result;
 
                 ed.WriteMessage($"\n=== Scan Fitting Table ===");
-                ed.WriteMessage($"\nFitting  : {result.Groups.Count}");
-                ed.WriteMessage($"\nView block: {result.Records.Count}");
+                ed.WriteMessage($"\nFittings   : {result.Groups.Count}");
+                ed.WriteMessage($"\nView blocks: {result.Records.Count}");
                 if (result.ReconciledCount > 0)
-                    ed.WriteMessage($"\nĐã bổ sung vào catalog: {result.ReconciledCount} block đến từ bản vẽ khác.");
+                    ed.WriteMessage($"\nRegistered into the catalog: {result.ReconciledCount} block(s) from another drawing.");
 
                 if (result.Groups.Count == 0)
                 {
-                    ed.WriteMessage("\nBản vẽ chưa có fitting nào. Dùng Import từ Inventor hoặc Add from CAD để thêm.");
+                    ed.WriteMessage("\nThis drawing has no fittings yet. Use Import from Inventor or Add from CAD.");
                 }
                 else
                 {

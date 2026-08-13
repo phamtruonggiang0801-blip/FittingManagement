@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
@@ -6,6 +6,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
 using MCG_FittingManagement.Models.FittingManagement;
+using MCG_FittingManagement.Utilities.FittingManagement;
 using AcadApp = Autodesk.AutoCAD.ApplicationServices.Application;
 
 namespace MCG_FittingManagement.Views.FittingManagement
@@ -39,6 +40,36 @@ namespace MCG_FittingManagement.Views.FittingManagement
         {
             InitializeComponent();
             _current = this;
+
+            // Kết quả Inspect là ảnh chụp của MỘT đối tượng trong MỘT bản vẽ. Đổi bản vẽ mà vẫn
+            // để nguyên là đang trưng dữ liệu của bản vẽ khác — nguy hiểm hơn tab Fitting Manager
+            // vì đây là công cụ CHẨN ĐOÁN, user tin vào nó để kết luận dữ liệu đúng hay sai.
+            FittingDocumentState.ActiveDocumentChanged += OnActiveDocumentChanged;
+            Unloaded += OnViewUnloaded;
+        }
+
+        private void OnViewUnloaded(object sender, RoutedEventArgs e)
+        {
+            FittingDocumentState.ActiveDocumentChanged -= OnActiveDocumentChanged;
+            Unloaded -= OnViewUnloaded;
+        }
+
+        /// <summary>
+        /// Đổi bản vẽ ⇒ dọn sạch bảng. KHÔNG giữ lại kết quả theo từng bản vẽ: đối tượng đã chọn
+        /// có thể đã bị xoá/sửa trong lúc user đi làm việc khác, mà tab này tồn tại để nói SỰ THẬT
+        /// hiện tại — trưng lại ảnh chụp cũ còn tệ hơn là để trống.
+        /// </summary>
+        private void OnActiveDocumentChanged()
+        {
+            if (!Dispatcher.CheckAccess())
+            {
+                Dispatcher.Invoke(OnActiveDocumentChanged);
+                return;
+            }
+
+            GridProperties.ItemsSource = null;
+            TxtStatus.Text = "Drawing changed — pick an object again to inspect it.";
+            Debug.WriteLine($"{LOG_PREFIX} Đổi bản vẽ — đã dọn bảng properties.");
         }
 
         #endregion
@@ -82,8 +113,8 @@ namespace MCG_FittingManagement.Views.FittingManagement
 
             int warnings = rows.FindAll(r => r.IsWarning).Count;
             TxtStatus.Text = warnings > 0
-                ? $"{rows.Count} thuộc tính — CÓ {warnings} cảnh báo (xem mục ĐỐI CHIẾU)."
-                : $"{rows.Count} thuộc tính. Dữ liệu bình thường.";
+                ? $"{rows.Count} properties — {warnings} WARNING(S), see the RECONCILIATION section."
+                : $"{rows.Count} properties. Everything looks normal.";
         }
 
         private void BtnSelectObject_Click(object sender, RoutedEventArgs e)
@@ -93,7 +124,7 @@ namespace MCG_FittingManagement.Views.FittingManagement
                 var doc = AcadApp.DocumentManager.MdiActiveDocument;
                 if (doc == null)
                 {
-                    TxtStatus.Text = "Không có bản vẽ nào đang mở.";
+                    TxtStatus.Text = "No drawing is open.";
                     return;
                 }
 
@@ -109,7 +140,7 @@ namespace MCG_FittingManagement.Views.FittingManagement
             catch (Exception ex)
             {
                 Debug.WriteLine($"{LOG_PREFIX} LỖI: {ex.Message}");
-                MessageBox.Show(ex.Message, "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+                MessageBox.Show(FittingErrorText.Describe(ex), "Error", MessageBoxButton.OK, MessageBoxImage.Error);
             }
         }
 

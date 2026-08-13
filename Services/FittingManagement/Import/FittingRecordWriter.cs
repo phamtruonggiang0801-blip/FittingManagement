@@ -22,19 +22,72 @@ namespace MCG_FittingManagement.Services.FittingManagement.Import
 
         #region Public Methods
 
-        /// <summary>Ghi FittingRecord cho danh sách CatalogItem.</summary>
-        public int Write(Database db, IEnumerable<CatalogItem> items)
+        /// <summary>
+        /// Phân loại item thành block MỚI / block ĐÃ CÓ. Chỉ đọc catalog, không ghi gì.
+        /// </summary>
+        public FittingWriteScope Classify(Database db, IEnumerable<CatalogItem> items)
         {
             if (db == null) throw new ArgumentNullException(nameof(db));
 
-            List<CatalogItem> list = (items ?? Enumerable.Empty<CatalogItem>())
-                .Where(i => i != null && !string.IsNullOrWhiteSpace(i.BlockName))
-                .ToList();
+            var scope = new FittingWriteScope();
+            List<CatalogItem> list = ValidItems(items);
+            if (list.Count == 0) return scope;
+
+            try
+            {
+                using (Transaction tr = db.TransactionManager.StartTransaction())
+                {
+                    Dictionary<string, FittingRecord> byBlockName = ReadNodByBlockName(tr, db);
+
+                    foreach (CatalogItem item in list)
+                    {
+                        byBlockName.TryGetValue(item.BlockName, out FittingRecord prior);
+
+                        // "Đã có" = có record trong NOD VÀ record đó thật sự mang metadata. Record
+                        // rỗng Part Complete ID nghĩa là lần ghi trước không tra được Vault ⇒ vẫn
+                        // phải mời quét lại, nếu không user không bao giờ sửa được.
+                        if (HasMetadata(prior))
+                        {
+                            scope.ExistingItems.Add(item);
+                            continue;
+                        }
+
+                        // Chưa có trong NOD, nhưng block có thể MANG SẴN dữ liệu trong Xrecord —
+                        // block vừa copy từ bản vẽ khác sang. Không kiểm chỗ này thì tool báo
+                        // "block mới chưa có metadata" trong khi dữ liệu đang nằm ngay trên block.
+                        if (HasMetadata(ReadBlockRecord(tr, db, item.BlockName)))
+                            scope.CarriedItems.Add(item);
+                        else
+                            scope.NewItems.Add(item);
+                    }
+
+                    tr.Commit();
+                }
+
+                Debug.WriteLine($"{LOG_PREFIX} Classify: {scope.NewItems.Count} block mới, " +
+                                $"{scope.CarriedItems.Count} block mang sẵn dữ liệu, " +
+                                $"{scope.ExistingItems.Count} block đã có trong catalog.");
+                return scope;
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"{LOG_PREFIX} LỖI Classify: {ex.Message}");
+                throw;
+            }
+        }
+
+        /// <summary>Ghi FittingRecord cho danh sách CatalogItem.</summary>
+        public FittingWriteResult Write(Database db, IEnumerable<CatalogItem> items)
+        {
+            if (db == null) throw new ArgumentNullException(nameof(db));
+
+            var result = new FittingWriteResult();
+            List<CatalogItem> list = ValidItems(items);
 
             if (list.Count == 0)
             {
                 Debug.WriteLine($"{LOG_PREFIX} Không có item hợp lệ để ghi.");
-                return 0;
+                return result;
             }
 
             Debug.WriteLine($"{LOG_PREFIX} Bắt đầu ghi {list.Count} item...");
@@ -50,20 +103,29 @@ namespace MCG_FittingManagement.Services.FittingManagement.Import
 
                     // Đọc catalog HIỆN CÓ 1 lần để tra lại định danh cũ, tránh sinh GUID mới mỗi
                     // lần import lại cùng 1 block (sẽ làm fitting bị nhân đôi trên grid).
-                    List<FittingRecord> existing = FittingCatalogStore.ReadAll(tr, db);
+                    var byBlockName = ReadNodByBlockName(tr, db);
 
-                    var byBlockName = new Dictionary<string, FittingRecord>(StringComparer.OrdinalIgnoreCase);
                     var guidByGroupKey = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-
-                    foreach (FittingRecord r in existing)
+                    foreach (FittingRecord r in byBlockName.Values)
                     {
-                        if (!string.IsNullOrEmpty(r.BlockName)) byBlockName[r.BlockName] = r;
                         RegisterGroupKeys(guidByGroupKey, r.PartCompleteId, r.FileName, r.FittingGuid);
                     }
 
                     foreach (CatalogItem item in list)
                     {
-                        FittingRecord rec = BuildRecord(item, byBlockName, guidByGroupKey);
+                        // Chụp TRƯỚC khi BuildRecord — sau lời gọi đó `byBlockName` đã được cập
+                        // nhật nên không còn phân biệt được block cũ với block vừa thêm trong lô.
+                        bool isReAdd = byBlockName.ContainsKey(item.BlockName);
+
+                        // Block chưa có trong NOD nhưng mang sẵn Xrecord (copy từ bản vẽ khác) ⇒
+                        // TÁI DÙNG định danh gốc của nó. Sinh GUID mới ở đây thì cùng một fitting
+                        // sẽ mang hai FittingGuid khác nhau ở hai bản vẽ, phá vỡ mô hình template
+                        // drawing — và đúng bằng cách mà bước Reconcile vẫn làm khi Scan.
+                        FittingRecord carried = isReAdd ? null : ReadBlockRecord(tr, db, item.BlockName);
+
+                        FittingRecord rec = BuildRecord(item, byBlockName, guidByGroupKey, carried);
+
+                        if (isReAdd) result.ReAddedBlockGuids.Add(rec.BlockGuid);
 
                         // BTR có thể chưa/không tồn tại (item hình học thuần, hoặc block chưa được
                         // tạo). Vẫn ghi NOD — NOD là nguồn gốc, Xrecord trên block chỉ là bản sao.
@@ -86,8 +148,10 @@ namespace MCG_FittingManagement.Services.FittingManagement.Import
                     tr.Commit();
                 }
 
-                Debug.WriteLine($"{LOG_PREFIX} Ghi THÀNH CÔNG {written} record.");
-                return written;
+                result.Written = written;
+                Debug.WriteLine($"{LOG_PREFIX} Ghi THÀNH CÔNG {written} record " +
+                                $"({result.ReAddedBlockGuids.Count} add lại).");
+                return result;
             }
             catch (Exception ex)
             {
@@ -100,6 +164,44 @@ namespace MCG_FittingManagement.Services.FittingManagement.Import
         #endregion
 
         #region Private Methods
+
+        /// <summary>Catalog NOD hiện có, tra theo tên block.</summary>
+        private static Dictionary<string, FittingRecord> ReadNodByBlockName(Transaction tr, Database db)
+        {
+            var map = new Dictionary<string, FittingRecord>(StringComparer.OrdinalIgnoreCase);
+            foreach (FittingRecord r in FittingCatalogStore.ReadAll(tr, db))
+            {
+                if (!string.IsNullOrEmpty(r.BlockName)) map[r.BlockName] = r;
+            }
+            return map;
+        }
+
+        /// <summary>
+        /// Đọc FittingRecord gắn trên chính block (bản đi theo block khi copy sang bản vẽ khác).
+        /// Trả null nếu block không tồn tại hoặc không mang Xrecord.
+        /// </summary>
+        private static FittingRecord ReadBlockRecord(Transaction tr, Database db, string blockName)
+        {
+            if (string.IsNullOrWhiteSpace(blockName)) return null;
+
+            var bt = (BlockTable)tr.GetObject(db.BlockTableId, OpenMode.ForRead);
+            if (!bt.Has(blockName)) return null;
+
+            return FittingBlockXrecord.Read(tr, bt[blockName]);
+        }
+
+        /// <summary>
+        /// Record có thật sự mang dữ liệu nghiệp vụ không. Dùng Part Complete ID làm thước đo:
+        /// đó là field mà mọi luồng nạp (Vault, Inventor, bảng trên bản vẽ) đều phải điền được.
+        /// </summary>
+        private static bool HasMetadata(FittingRecord rec) =>
+            rec != null && !string.IsNullOrWhiteSpace(rec.PartCompleteId);
+
+        /// <summary>Bỏ item null / không có tên block — không có tên block thì không định danh được.</summary>
+        private static List<CatalogItem> ValidItems(IEnumerable<CatalogItem> items) =>
+            (items ?? Enumerable.Empty<CatalogItem>())
+                .Where(i => i != null && !string.IsNullOrWhiteSpace(i.BlockName))
+                .ToList();
 
         /// <summary>
         /// Đẩy dữ liệu vừa ghi xuống 10 attribute chuẩn của block (spec mục 2.3: Attribute là BẢN SAO
@@ -122,12 +224,33 @@ namespace MCG_FittingManagement.Services.FittingManagement.Import
                 // chứ không phải giá trị trong item.
                 item.ProjectPosNum = rec.Position ?? "";
 
-                FittingBlockUtility.EmbedCatalogProperties(btr, tr, item);
-                FittingBlockUtility.SyncAttributeReferences(db, tr, rec.BlockName, item);
+                // EmbedCatalogProperties: thêm/cập nhật AttributeDefinition trên BTR (định nghĩa).
+                // PHẢI có bước này TRƯỚC khi SyncAttributeReferences, vì nếu tag mới thì instance
+                // cũ chưa có AttributeReference tương ứng.
+                try
+                {
+                    FittingBlockUtility.EmbedCatalogProperties(btr, tr, item);
+                }
+                catch (Exception ex1)
+                {
+                    Debug.WriteLine($"{LOG_PREFIX} EmbedCatalogProperties cho '{rec.BlockName}' lỗi (bỏ qua): {ex1.Message}");
+                }
+
+                // SyncAttributeReferences: đi duyệt MỌI BlockReference + tạo/update AttributeReference.
+                // Hành động này có thể vướng lock hoặc object không mở đúng mode — nếu lỗi thì
+                // CHỈ LOG mà không crash, vì attribute là bản sao (nguồn gốc đã lưu ở NOD/Xrecord).
+                try
+                {
+                    FittingBlockUtility.SyncAttributeReferences(db, tr, rec.BlockName, item);
+                }
+                catch (Exception ex2)
+                {
+                    Debug.WriteLine($"{LOG_PREFIX} SyncAttributeReferences cho '{rec.BlockName}' lỗi (bỏ qua): {ex2.Message}");
+                }
             }
             catch (Exception ex)
             {
-                Debug.WriteLine($"{LOG_PREFIX} Sync attribute cho '{rec.BlockName}' LỖI (bỏ qua): {ex.Message}");
+                Debug.WriteLine($"{LOG_PREFIX} Sync attribute cho '{rec.BlockName}' LỖI NGOÀI: {ex.Message}");
             }
         }
 
@@ -179,11 +302,13 @@ namespace MCG_FittingManagement.Services.FittingManagement.Import
         /// </summary>
         private static FittingRecord BuildRecord(CatalogItem item,
             Dictionary<string, FittingRecord> byBlockName,
-            Dictionary<string, string> guidByGroupKey)
+            Dictionary<string, string> guidByGroupKey,
+            FittingRecord carried = null)
         {
             FittingIdentity.ParseBlockName(item.BlockName, out string fileName, out string viewType);
 
-            byBlockName.TryGetValue(item.BlockName, out FittingRecord prior);
+            // Ưu tiên NOD (nguồn gốc); không có thì dùng Xrecord đi theo block.
+            if (!byBlockName.TryGetValue(item.BlockName, out FittingRecord prior)) prior = carried;
 
             string fittingGuid = prior?.FittingGuid;                 // block cũ → giữ nguyên
             if (string.IsNullOrEmpty(fittingGuid))
@@ -215,7 +340,13 @@ namespace MCG_FittingManagement.Services.FittingManagement.Import
                 Designer = item.Designer ?? "",
                 Revision = item.Revision ?? "",
                 UoM = string.IsNullOrEmpty(item.UoM) ? "pcs" : item.UoM,
-                BomType = (item.BomType ?? "").ToUpperInvariant(),
+                // Nhóm BOM: lấy của item (do checkbox trên palette đặt). Rỗng thì giữ nhóm đã có —
+                // block copy từ bản vẽ khác mang sẵn nhóm trong Xrecord, xoá trắng nó là fitting
+                // rơi khỏi cả hai bộ lọc và biến mất khỏi bảng.
+                BomType = !string.IsNullOrWhiteSpace(item.BomType)
+                    ? item.BomType.ToUpperInvariant()
+                    : (prior?.BomType ?? ""),
+
 
                 // Giữ Position đã có — import lại KHÔNG được xoá số user đã gán bằng tay.
                 Position = !string.IsNullOrWhiteSpace(prior?.Position)

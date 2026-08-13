@@ -1,0 +1,84 @@
+﻿<Window x:Class="MCG_FittingManagement.Views.FittingManagement.PositionConflictDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Duplicate Position" Height="520" Width="720"
+        WindowStartupLocation="CenterScreen"
+        MinHeight="380" MinWidth="560"
+        Background="#FFF0F0F0" FontFamily="Segoe UI" FontSize="12">
+
+    <Window.Resources>
+        <Style x:Key="SectionHeader" TargetType="TextBlock">
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Margin" Value="0,0,0,4"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+        </Style>
+        <Style x:Key="ListGrid" TargetType="DataGrid">
+            <Setter Property="AutoGenerateColumns" Value="False"/>
+            <Setter Property="IsReadOnly" Value="True"/>
+            <Setter Property="HeadersVisibility" Value="Column"/>
+            <Setter Property="GridLinesVisibility" Value="Horizontal"/>
+            <Setter Property="HorizontalGridLinesBrush" Value="#FFE0E0E0"/>
+            <Setter Property="Background" Value="White"/>
+            <Setter Property="BorderBrush" Value="#FFCCCCCC"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="RowHeight" Value="20"/>
+            <Setter Property="CanUserAddRows" Value="False"/>
+        </Style>
+    </Window.Resources>
+
+    <Grid Margin="14">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*" MinHeight="90"/>
+            <RowDefinition Height="10"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*" MinHeight="90"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <TextBlock Grid.Row="0" x:Name="TxtSummary" TextWrapping="Wrap" Margin="0,0,0,10"
+                   Foreground="#FF333333"/>
+
+        <!-- ===== Danh sách 1: sẽ được đánh số ===== -->
+        <TextBlock Grid.Row="1" x:Name="TxtAssignHeader" Style="{StaticResource SectionHeader}"
+                   Foreground="#FF0050C8"/>
+        <DataGrid Grid.Row="2" x:Name="GridAssign" Style="{StaticResource ListGrid}">
+            <DataGrid.Columns>
+                <DataGridTextColumn Header="File Name" Binding="{Binding FileName}" Width="*"/>
+                <DataGridTextColumn Header="Part Complete ID" Binding="{Binding PartId}" Width="120"/>
+                <DataGridTextColumn Header="Name" Binding="{Binding Name}" Width="*"/>
+                <DataGridTextColumn Header="Group" Binding="{Binding Group}" Width="70"/>
+                <DataGridTextColumn Header="New Pos" Binding="{Binding Position}" Width="70"/>
+            </DataGrid.Columns>
+        </DataGrid>
+
+        <!-- ===== Danh sách 2: đang giữ số bị trùng ===== -->
+        <TextBlock Grid.Row="4" x:Name="TxtConflictHeader" Style="{StaticResource SectionHeader}"
+                   Foreground="#FFC00000"/>
+        <DataGrid Grid.Row="5" x:Name="GridConflict" Style="{StaticResource ListGrid}">
+            <DataGrid.Columns>
+                <DataGridTextColumn Header="File Name" Binding="{Binding FileName}" Width="*"/>
+                <DataGridTextColumn Header="Part Complete ID" Binding="{Binding PartId}" Width="120"/>
+                <DataGridTextColumn Header="Name" Binding="{Binding Name}" Width="*"/>
+                <DataGridTextColumn Header="Group" Binding="{Binding Group}" Width="70"/>
+                <DataGridTextColumn Header="Current Pos" Binding="{Binding Position}" Width="80"/>
+            </DataGrid.Columns>
+        </DataGrid>
+
+        <TextBlock Grid.Row="6" Margin="0,10,0,10" TextWrapping="Wrap" FontSize="11"
+                   Foreground="#FF666666"
+                   Text="Choose &quot;Renumber&quot; to push the clashing rows to the next free numbers. Choose &quot;Leave duplicates&quot; to sort it out later — the rows still clashing are shown in RED so you do not forget; rows that just received a new number are shown in BLUE."/>
+
+        <StackPanel Grid.Row="7" Orientation="Horizontal" HorizontalAlignment="Right">
+            <Button Content="Cancel" Width="90" Height="28" Margin="0,0,8,0"
+                    Background="#FFE0E0E0" Click="BtnCancel_Click" IsCancel="True"/>
+            <Button x:Name="BtnLeave" Content="Leave duplicates" Width="150" Height="28" Margin="0,0,8,0"
+                    Background="#FFE0E0E0" Click="BtnLeave_Click"/>
+            <Button x:Name="BtnRenumber" Content="Renumber the clashing rows" Width="200" Height="28"
+                    Background="#FF0055A5" Foreground="White" FontWeight="Bold"
+                    Click="BtnRenumber_Click" IsDefault="True"/>
+        </StackPanel>
+    </Grid>
+</Window>

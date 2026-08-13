@@ -20,7 +20,7 @@
         <!-- ===== Row 0: Scan ===== -->
         <WrapPanel Grid.Row="0" Margin="1,0,1,2">
             <Button x:Name="BtnScanFittings" Content="Scan Fittings" Style="{StaticResource ToolbarPrimaryButtonStyle}"
-                    Click="BtnScanFittings_Click" ToolTip="Chọn block để quét BOM (A1 = Hull, *_Assy = Equipment)"/>
+                    Click="BtnScanFittings_Click" ToolTip="Pick blocks to scan for BOM (A1 = Hull, *_Assy = Panel)"/>
         </WrapPanel>
 
         <!-- ===== Row 1: Bảng BOM =====
@@ -52,6 +52,6 @@
 
         <!-- ===== Row 4: Trạng thái ===== -->
         <TextBlock Grid.Row="4" x:Name="TxtStatus" Style="{StaticResource StatusTextStyle}"
-                   Text="Chưa scan BOM."/>
+                   Text="BOM not scanned yet."/>
     </Grid>
 </UserControl>

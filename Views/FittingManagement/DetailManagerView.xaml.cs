@@ -1,4 +1,4 @@
-using System.Windows;
+﻿using System.Windows;
 using System.Windows.Controls;
 
 namespace MCG_FittingManagement.Views.FittingManagement
@@ -19,9 +19,9 @@ namespace MCG_FittingManagement.Views.FittingManagement
         private void BtnGetDetail_Click(object sender, RoutedEventArgs e)
         {
             MessageBox.Show(
-                "\"Get Detail\" chưa được triển khai (dự kiến Phase 11).\n\n" +
-                "Logic nghiệp vụ của chức năng này chưa được định nghĩa.",
-                "Chưa khả dụng", MessageBoxButton.OK, MessageBoxImage.Information);
+                "\"Get Detail\" is not implemented yet (planned for Phase 11).\n\n" +
+                "The business rules for this feature have not been defined yet.",
+                "Not available yet", MessageBoxButton.OK, MessageBoxImage.Information);
         }
 
         private void GridDetails_SelectionChanged(object sender, SelectionChangedEventArgs e)

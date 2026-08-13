@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
@@ -22,9 +22,10 @@ namespace MCG_FittingManagement.Services.FittingManagement.Properties
         private const string SEC_ENTITY  = "1. ENTITY";
         private const string SEC_BLOCK   = "2. BLOCK";
         private const string SEC_ATTR    = "3. ATTRIBUTES";
-        private const string SEC_XRECORD = "4. FITTING — Xrecord trên block";
-        private const string SEC_NOD     = "5. FITTING — NOD catalog (nguồn gốc)";
-        private const string SEC_DIFF    = "6. ĐỐI CHIẾU";
+        private const string SEC_XRECORD = "4. FITTING — Xrecord on block";
+        private const string SEC_NOD     = "5. FITTING — NOD catalog (source of truth)";
+        private const string SEC_DIFF    = "6. RECONCILIATION";
+        private const string SEC_TABLE   = "2. FITTING TABLE — cell source";
 
         #endregion
 
@@ -44,12 +45,17 @@ namespace MCG_FittingManagement.Services.FittingManagement.Properties
                     var ent = tr.GetObject(entityId, OpenMode.ForRead) as Entity;
                     if (ent == null)
                     {
-                        rows.Add(new PropertyEntry(SEC_ENTITY, "Lỗi", "Không đọc được đối tượng.", true));
+                        rows.Add(new PropertyEntry(SEC_ENTITY, "Error", "Could not read the object.", true));
                         tr.Commit();
                         return rows;
                     }
 
                     AddEntityInfo(rows, ent);
+
+                    // Đối tượng thuộc Fitting Table đã vẽ mang thẻ nguồn riêng — chọn một dòng chữ
+                    // trong bảng phải truy được nó là field nào của fitting nào, và giá trị lúc vẽ
+                    // có còn khớp catalog không.
+                    AddTableCellInfo(rows, tr, db, ent);
 
                     // Chỉ BlockReference mới có thể mang dữ liệu fitting (dữ liệu nằm trên
                     // BlockTableRecord — tức định nghĩa block, không phải trên từng insert).
@@ -67,11 +73,11 @@ namespace MCG_FittingManagement.Services.FittingManagement.Properties
 
                     AddRecordSection(rows, SEC_XRECORD, onBlock,
                         emptyNote: br == null
-                            ? "Đối tượng không phải block — không thể mang dữ liệu fitting."
-                            : "Block này KHÔNG có Xrecord fitting.");
+                            ? "Not a block — it cannot carry fitting data."
+                            : "This block has NO fitting Xrecord.");
 
                     AddRecordSection(rows, SEC_NOD, inNod,
-                        emptyNote: "Không tìm thấy entry tương ứng trong NOD catalog.");
+                        emptyNote: "No matching entry found in the NOD catalog.");
 
                     AddComparison(rows, onBlock, inNod, br != null);
 
@@ -144,7 +150,7 @@ namespace MCG_FittingManagement.Services.FittingManagement.Properties
                 count++;
             }
             if (count == 0)
-                rows.Add(new PropertyEntry(SEC_ATTR, "(trống)", "Block không có AttributeReference nào."));
+                rows.Add(new PropertyEntry(SEC_ATTR, "(empty)", "This block has no AttributeReference."));
         }
 
         /// <summary>
@@ -169,7 +175,7 @@ namespace MCG_FittingManagement.Services.FittingManagement.Properties
         {
             if (rec == null)
             {
-                rows.Add(new PropertyEntry(section, "(không có)", emptyNote));
+                rows.Add(new PropertyEntry(section, "(none)", emptyNote));
                 return;
             }
 
@@ -198,28 +204,28 @@ namespace MCG_FittingManagement.Services.FittingManagement.Properties
         {
             if (!isBlock)
             {
-                rows.Add(new PropertyEntry(SEC_DIFF, "Kết luận", "Không phải block — không áp dụng."));
+                rows.Add(new PropertyEntry(SEC_DIFF, "Verdict", "Not a block — not applicable."));
                 return;
             }
 
             if (onBlock == null && inNod == null)
             {
-                rows.Add(new PropertyEntry(SEC_DIFF, "Kết luận",
-                    "Block này CHƯA phải fitting (không có dữ liệu ở cả 2 nơi)."));
+                rows.Add(new PropertyEntry(SEC_DIFF, "Verdict",
+                    "This block is NOT a fitting yet — no data in either store."));
                 return;
             }
 
             if (onBlock == null)
             {
-                rows.Add(new PropertyEntry(SEC_DIFF, "Kết luận",
-                    "CHỈ có trong NOD — Xrecord trên block đã MẤT. Block bị copy/redefine mà không mang theo dữ liệu?", true));
+                rows.Add(new PropertyEntry(SEC_DIFF, "Verdict",
+                    "NOD ONLY — the Xrecord on the block is GONE. Was the block copied or redefined without its data?", true));
                 return;
             }
 
             if (inNod == null)
             {
-                rows.Add(new PropertyEntry(SEC_DIFF, "Kết luận",
-                    "CHỈ có trên block — NOD chưa có entry. Chạy Scan Fitting Table để reconcile bổ sung.", true));
+                rows.Add(new PropertyEntry(SEC_DIFF, "Verdict",
+                    "BLOCK ONLY — the NOD has no entry yet. Press Scan to reconcile it in.", true));
                 return;
             }
 
@@ -232,12 +238,12 @@ namespace MCG_FittingManagement.Services.FittingManagement.Properties
 
             if (diffs.Count == 0)
             {
-                rows.Add(new PropertyEntry(SEC_DIFF, "Kết luận", "KHỚP — 2 nơi lưu giống nhau."));
+                rows.Add(new PropertyEntry(SEC_DIFF, "Verdict", "MATCH — both stores agree."));
                 return;
             }
 
-            rows.Add(new PropertyEntry(SEC_DIFF, "Kết luận",
-                $"LỆCH {diffs.Count} field. NOD là nguồn gốc, giá trị NOD được coi là đúng.", true));
+            rows.Add(new PropertyEntry(SEC_DIFF, "Verdict",
+                $"{diffs.Count} field(s) DIFFER. The NOD is the source of truth, so its values win.", true));
             foreach (string k in diffs)
             {
                 rows.Add(new PropertyEntry(SEC_DIFF, k,
@@ -272,6 +278,72 @@ namespace MCG_FittingManagement.Services.FittingManagement.Properties
                 { "Source",         r.Source ?? "" },
                 { "CreatedDate",    r.CreatedDate ?? "" },
             };
+        }
+
+        /// <summary>
+        /// Nếu đối tượng thuộc một Fitting Table đã vẽ, hiện nguồn gốc của ô đó và ĐỐI CHIẾU giá
+        /// trị đã vẽ với catalog hiện tại.
+        ///
+        /// Không thuộc bảng thì KHÔNG thêm mục nào — bảng property vốn đã dài, thêm một mục
+        /// "(không có)" cho mọi đối tượng chỉ làm nhiễu.
+        /// </summary>
+        private static void AddTableCellInfo(List<PropertyEntry> rows, Transaction tr, Database db, Entity ent)
+        {
+            FittingTableCellTag tag = FittingTableCellStore.Read(tr, ent);
+            if (tag == null) return;
+
+            rows.Add(new PropertyEntry(SEC_TABLE, "Table", tag.TableTitle ?? ""));
+            rows.Add(new PropertyEntry(SEC_TABLE, "Table ID", tag.TableGuid ?? ""));
+            rows.Add(new PropertyEntry(SEC_TABLE, "Row key (Part ID)", tag.PartNumber ?? ""));
+            rows.Add(new PropertyEntry(SEC_TABLE, "Field", tag.Field ?? ""));
+            rows.Add(new PropertyEntry(SEC_TABLE, "Value when drawn", tag.Value ?? ""));
+
+            string current = LookupCatalogValue(tr, db, tag);
+            if (current == null)
+            {
+                rows.Add(new PropertyEntry(SEC_TABLE, "In catalog now",
+                    "Fitting no longer found in the catalog — the table is out of date.", true));
+                return;
+            }
+
+            bool same = string.Equals((current ?? "").Trim(), (tag.Value ?? "").Trim(),
+                StringComparison.OrdinalIgnoreCase);
+
+            rows.Add(new PropertyEntry(SEC_TABLE, "In catalog now", current, !same));
+            rows.Add(new PropertyEntry(SEC_TABLE, "Status",
+                same ? "Up to date." : "STALE — re-run Insert to refresh this table.", !same));
+        }
+
+        /// <summary>
+        /// Giá trị HIỆN TẠI trong catalog cho đúng field mà ô này vẽ ra. Null nếu không còn tìm
+        /// thấy fitting. Tra theo CẢ Part Complete ID lẫn File Name — bảng gom hàng theo Part ID
+        /// nhưng fitting thiếu Part ID thì dùng File Name làm khoá.
+        /// </summary>
+        private static string LookupCatalogValue(Transaction tr, Database db, FittingTableCellTag tag)
+        {
+            string key = (tag.PartNumber ?? "").Trim();
+            if (key.Length == 0) return null;
+
+            foreach (FittingRecord r in FittingCatalogStore.ReadAll(tr, db))
+            {
+                bool match = string.Equals(r.PartCompleteId ?? "", key, StringComparison.OrdinalIgnoreCase)
+                          || string.Equals(r.FileName ?? "", key, StringComparison.OrdinalIgnoreCase);
+                if (!match) continue;
+
+                switch ((tag.Field ?? "").ToLowerInvariant())
+                {
+                    case "pos":         return r.Position ?? "";
+                    case "vault name":  return r.BlockName ?? "";
+                    case "part id":     return r.PartCompleteId ?? "";
+                    case "x.class":     return r.Name ?? "";
+                    case "description": return r.Description ?? "";
+                    case "weight":      return (r.Mass ?? "0") + " kg";
+                    case "designer":    return r.Designer ?? "";
+                    case "views":       return tag.Value;   // tên block, không đổi theo catalog
+                    default:            return tag.Value;
+                }
+            }
+            return null;
         }
 
         private static string Fmt(double d) => d.ToString("0.###", CultureInfo.InvariantCulture);

@@ -15,15 +15,33 @@ namespace MCG_FittingManagement.Services.FittingManagement.Position
     public interface IFittingPositionService
     {
         /// <summary>
-        /// Lập kế hoạch: gán <paramref name="startPosition"/> cho fitting ĐẦU TIÊN trong
-        /// <paramref name="selected"/>, các fitting sau đánh số tăng dần.
+        /// Lập kế hoạch cho MỘT nhóm BOM: gán <paramref name="startPosition"/> cho fitting ĐẦU
+        /// TIÊN trong <paramref name="selected"/>, các fitting sau đánh số tăng dần.
         ///
-        /// <paramref name="renumberDuplicates"/> = false chỉ PHÁT HIỆN trùng (điền
-        /// <see cref="PositionPlan.ConflictPositions"/>) mà chưa xử lý — dùng cho lần gọi đầu để
-        /// hỏi user. = true thì đẩy số các dòng trùng, đánh dấu <see cref="PositionChangeKind.Bumped"/>.
+        /// <paramref name="allGroups"/> là phạm vi dò trùng — caller phải truyền vào các fitting
+        /// CÙNG nhóm BOM. Muốn xử lý vùng chọn nằm ở nhiều nhóm thì dùng
+        /// <see cref="PlanSequentialAcrossGroups"/>.
+        ///
+        /// Kế hoạch LUÔN liệt kê đầy đủ <see cref="PositionPlan.ConflictGroups"/> dù
+        /// <paramref name="handling"/> là gì — View cần danh sách đó để cảnh báo.
         /// </summary>
         PositionPlan PlanSequential(IList<FittingGroup> selected, IList<FittingGroup> allGroups,
-            string startPosition, bool renumberDuplicates);
+            string startPosition, DuplicateHandling handling);
+
+        /// <summary>
+        /// Như <see cref="PlanSequential"/> nhưng chịu được vùng chọn nằm ở NHIỀU nhóm BOM.
+        ///
+        /// Position của Hull và Panel là hai dãy số ĐỘC LẬP — Hull 01,02,03 và Panel 01,02,03 tồn
+        /// tại song song, trùng số giữa hai nhóm KHÔNG phải xung đột. Vì vậy hàm này chia vùng
+        /// chọn theo <see cref="FittingGroup.BomType"/>, đánh số RIÊNG cho từng nhóm (mỗi nhóm đều
+        /// bắt đầu từ <paramref name="startPosition"/>) và chỉ dò trùng trong nội bộ nhóm, rồi gộp
+        /// lại thành MỘT kế hoạch để ghi trong một transaction.
+        ///
+        /// Hệ quả cần nói cho user biết: chọn lẫn 2 nhóm rồi nhập "005" sẽ sinh ra HAI dòng cùng
+        /// mang số 005 — đúng theo thiết kế, không phải lỗi.
+        /// </summary>
+        PositionPlan PlanSequentialAcrossGroups(IList<FittingGroup> selected,
+            IList<FittingGroup> allGroups, string startPosition, DuplicateHandling handling);
 
         /// <summary>
         /// Lập kế hoạch đánh số tự động từ <paramref name="startFrom"/> cho

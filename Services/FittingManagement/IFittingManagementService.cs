@@ -58,7 +58,8 @@ namespace MCG_FittingManagement.Services.FittingManagement
         /// Trả về đường dẫn file báo cáo chẩn đoán (.txt) để đánh giá chất lượng bảng vừa chèn mà
         /// không cần gửi ảnh chụp màn hình; trả về null nếu user hủy chọn điểm chèn.
         /// </summary>
-        FittingTableInsertResult InsertFittingTable(IList<CatalogItem> projectItems, string tableTitle = null);
+        FittingTableInsertResult InsertFittingTable(IList<CatalogItem> projectItems, string tableTitle = null,
+            Autodesk.AutoCAD.Geometry.Point3d? fixedInsertPoint = null);
 
         // --- Giai đoạn 3.2: BOM Harvester & Ballooning ---
         List<BomHarvestRecord> HarvestStructureBom();
