@@ -87,7 +87,9 @@ namespace MCG_FittingManagement.Services.FittingManagement
                     // (1 block để trống BOM_TYPE mà vừa lồng trong Panel vừa nằm trong khung A1)
                     // và sửa luôn lỗ hổng ngược: block gắn đúng BOM_TYPE nhưng tên không có "CAS-"
                     // trước đây bị loại khỏi CẢ 2 BOM.
-                    string bomType = GetAttributeValue(tr, blkRef, "BOM_TYPE").ToUpper();
+                    // Attribute trên instance là nguồn chính, trống thì lấy BomType đã chọn ở Fitting Table
+                    // (xem ResolveEffectiveBomType — block add từ CAD chưa có AttributeReference trên instance).
+                    string bomType = ResolveEffectiveBomType(tr, blkRef, blkName, catalog);
                     if (bomType == "EQUIPMENT" || bomType == "PANEL")
                     {
                         string vaultName = CleanVaultName(blkName);

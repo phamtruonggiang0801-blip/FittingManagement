@@ -167,52 +167,6 @@ namespace MCG_FittingManagement.Services.FittingManagement
             }
         }
 
-        /// <summary>
-        /// Gán tự động Position Number (D3, tăng dần từ <paramref name="startFrom"/>) cho các fitting
-        /// DETAIL/HULL trong catalog của Project Folder đang active — gom nhóm theo PartNumber (mỗi
-        /// PartNumber 1 số). Trả về số nhóm đã gán.
-        /// </summary>
-        public int AutoAssignPositions(int startFrom = 1)
-        {
-            Debug.WriteLine($"{LOG_PREFIX} Bắt đầu AutoAssignPositions...");
-            try
-            {
-                EnsureActiveProjectFolder();
-                var catalog = CatalogJsonStore.Read<CatalogItem>(MasterCatalogPath);
-
-                var detailFittings = catalog
-                    .Where(x => !string.IsNullOrWhiteSpace(x.BomType)
-                                && (x.BomType.Equals("DETAIL", StringComparison.OrdinalIgnoreCase)
-                                    || x.BomType.Equals("HULL", StringComparison.OrdinalIgnoreCase)))
-                    .ToList();
-
-                if (detailFittings.Count == 0) return 0;
-
-                var groupedByPartId = detailFittings
-                    .Where(x => !string.IsNullOrEmpty(x.PartNumber))
-                    .GroupBy(x => x.PartNumber)
-                    .OrderBy(g => g.Key)
-                    .ToList();
-
-                int posCounter = startFrom;
-                foreach (var group in groupedByPartId)
-                {
-                    string posString = posCounter.ToString("D3");
-                    foreach (var item in group) item.ProjectPosNum = posString;
-                    posCounter++;
-                }
-
-                CatalogJsonStore.Write(MasterCatalogPath, catalog);
-                Debug.WriteLine($"{LOG_PREFIX} AutoAssignPositions THÀNH CÔNG ({groupedByPartId.Count} nhóm).");
-                return groupedByPartId.Count;
-            }
-            catch (Exception ex)
-            {
-                Debug.WriteLine($"{LOG_PREFIX} LỖI AutoAssignPositions: {ex.Message}");
-                throw;
-            }
-        }
-
         public Tuple<int, int> PublishToCentralLibrary(List<Tuple<ObjectId, CatalogItem>> itemsToPublish)
         {
             Debug.WriteLine($"{LOG_PREFIX} Bắt đầu Publish lên Project Catalog...");

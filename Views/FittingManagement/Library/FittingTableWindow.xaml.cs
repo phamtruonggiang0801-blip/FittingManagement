@@ -49,6 +49,9 @@ namespace MCG_FittingManagement.Views.FittingManagement
         private readonly List<CategoryNode> _selectedCategoryNodes = new List<CategoryNode>();
         private CategoryNode _multiSelectAnchor;
 
+        /// <summary>Khoá đồng bộ SelectedItemChanged trong lúc tự khôi phục tập chọn (tránh nó thu về 1 node).</summary>
+        private bool _suppressTreeSelectionSync;
+
         // =========================================================
         // Singleton instance dùng chung giữa tab "Template" và (nếu có) nơi khác gọi
         // =========================================================
@@ -332,42 +335,100 @@ namespace MCG_FittingManagement.Views.FittingManagement
         /// </summary>
         private void MoveSelectedCategory(int delta)
         {
-            if (!(TreeCategories.SelectedItem is CategoryNode node) || node.Level != 2 || node.Parent == null) return;
+            var moving = GetMovableSelection();
+            if (moving.Count == 0) return;
 
-            var siblings = node.Parent.Children;
-            int index = siblings.IndexOf(node);
-            int target = index + delta;
-            if (index < 0 || target < 0 || target >= siblings.Count) return;   // đã ở đầu/cuối
+            var parent = moving[0].Parent;
+            var siblings = parent.Children;
 
-            siblings.RemoveAt(index);
-            siblings.Insert(target, node);
+            // Vị trí hiện tại, sort tăng dần để dời cả khối mà giữ nguyên thứ tự tương đối bên trong.
+            var indices = moving.Select(n => siblings.IndexOf(n)).Where(i => i >= 0).OrderBy(i => i).ToList();
+            if (indices.Count == 0) return;
+            if (delta < 0 && indices[0] == 0) return;                       // cả khối đã chạm đầu
+            if (delta > 0 && indices[indices.Count - 1] == siblings.Count - 1) return;   // đã chạm cuối
+
+            // Đi lên thì hoán đổi từ trên xuống, đi xuống thì từ dưới lên — ngược lại sẽ đè lẫn nhau.
+            var order = delta < 0 ? indices : Enumerable.Reverse(indices).ToList();
+            foreach (int i in order)
+            {
+                int target = i + delta;
+                var tmp = siblings[target];
+                siblings[target] = siblings[i];
+                siblings[i] = tmp;
+            }
 
             // Nhớ đường đi TRƯỚC khi reload — sau LoadCatalog() các CategoryNode là đối tượng MỚI,
             // tham chiếu cũ không còn dùng để chọn lại được.
-            string parentName = node.Parent.CategoryName;
-            string nodeName = node.CategoryName;
+            // Khớp lại theo Key (Part ID) chứ KHÔNG theo CategoryName: tên node mang POS ở đầu, mà POS
+            // vừa được đánh lại ngay trong RenumberCategorySortOrder → khớp theo tên sẽ trượt hết.
+            string parentName = parent.CategoryName;
+            var movedKeys = moving.Select(n => n.Key).ToList();
 
-            RenumberCategorySortOrder(node.Parent);
-            ReselectCategoryNode(parentName, nodeName);
+            RenumberCategorySortOrder(parent);
+            ReselectCategoryNodes(parentName, movedKeys);
         }
 
-        /// <summary>Chọn lại node theo TÊN sau khi cây được dựng lại; cập nhật luôn trạng thái nút ▲/▼.</summary>
-        private void ReselectCategoryNode(string parentName, string nodeName)
+        /// <summary>
+        /// Các Sub Folder đang chọn và dời được: ưu tiên tập multi-select (Ctrl/Shift-click) để dời được
+        /// nhiều fitting một lượt; không có thì lấy node đang chọn đơn lẻ. Chỉ nhận node CÙNG 1 category
+        /// cha (không cho dời chéo Equipment ↔ Hull), theo đúng thứ tự đang hiển thị.
+        /// </summary>
+        private List<CategoryNode> GetMovableSelection()
         {
+            var candidates = _selectedCategoryNodes.Where(n => n != null && n.Level == 2 && n.Parent != null).ToList();
+            if (candidates.Count == 0 && TreeCategories.SelectedItem is CategoryNode single
+                && single.Level == 2 && single.Parent != null)
+            {
+                candidates.Add(single);
+            }
+            if (candidates.Count == 0) return candidates;
+
+            var parent = candidates[0].Parent;
+            return candidates.Where(n => ReferenceEquals(n.Parent, parent))
+                             .OrderBy(n => parent.Children.IndexOf(n))
+                             .ToList();
+        }
+
+        /// <summary>Chọn lại (các) node theo <see cref="CategoryNode.Key"/> (Part ID) sau khi cây được
+        /// dựng lại; cập nhật trạng thái nút ▲/▼.</summary>
+        private void ReselectCategoryNodes(string parentName, List<string> nodeKeys)
+        {
+            ClearCategorySelection();
+
             foreach (var root in TreeCategories.Items.OfType<CategoryNode>())
             {
                 var parent = FindNodeByName(root, parentName);
-                var target = parent == null ? null : parent.Children.FirstOrDefault(c => c.CategoryName == nodeName);
-                if (target == null) continue;
+                if (parent == null) continue;
 
-                var container = FindTreeViewItemForNode(TreeCategories, target);
-                if (container != null)
+                var targets = parent.Children
+                    .Where(c => nodeKeys.Contains(c.Key, StringComparer.OrdinalIgnoreCase)).ToList();
+                if (targets.Count == 0) continue;
+
+                // Gán IsSelected sẽ bắn TreeCategories_SelectedItemChanged → SetSingleCategorySelection →
+                // ClearCategorySelection, tức xoá sạch tập vừa khôi phục. Khoá đồng bộ trong lúc khôi phục
+                // rồi mới dựng lại tập chọn — đây chính là chỗ làm mất highlight sau khi move.
+                _suppressTreeSelectionSync = true;
+                try
                 {
-                    container.IsSelected = true;
-                    container.BringIntoView();
+                    var container = FindTreeViewItemForNode(TreeCategories, targets[0]);
+                    if (container != null)
+                    {
+                        container.IsSelected = true;
+                        container.BringIntoView();
+                    }
                 }
+                finally { _suppressTreeSelectionSync = false; }
+
+                foreach (var t in targets)
+                {
+                    _selectedCategoryNodes.Add(t);
+                    t.IsMultiSelected = true;
+                }
+                _multiSelectAnchor = targets[0];
                 break;
             }
+
+            ApplyFilters();             // grid hiện lại đúng tập fitting đang chọn như trước khi move
             UpdateMoveButtonsState();
         }
 
@@ -404,34 +465,73 @@ namespace MCG_FittingManagement.Views.FittingManagement
         /// và node ở đầu/cuối thì không dời tiếp được theo hướng đó.</summary>
         private void UpdateMoveButtonsState()
         {
-            var node = TreeCategories.SelectedItem as CategoryNode;
-            bool movable = node != null && node.Level == 2 && node.Parent != null;
+            var moving = GetMovableSelection();
+            if (moving.Count == 0)
+            {
+                BtnMoveCategoryUp.IsEnabled = false;
+                BtnMoveCategoryDown.IsEnabled = false;
+                return;
+            }
 
-            int index = movable ? node.Parent.Children.IndexOf(node) : -1;
-            BtnMoveCategoryUp.IsEnabled = movable && index > 0;
-            BtnMoveCategoryDown.IsEnabled = movable && index >= 0 && index < node.Parent.Children.Count - 1;
+            var siblings = moving[0].Parent.Children;
+            var indices = moving.Select(n => siblings.IndexOf(n)).Where(i => i >= 0).OrderBy(i => i).ToList();
+
+            BtnMoveCategoryUp.IsEnabled = indices.Count > 0 && indices[0] > 0;
+            BtnMoveCategoryDown.IsEnabled = indices.Count > 0 && indices[indices.Count - 1] < siblings.Count - 1;
         }
 
-        /// <summary>Gán <see cref="CatalogItem.CategorySortOrder"/> tuần tự (1, 2, 3...) cho MỌI item
-        /// trong từng Sub Folder của <paramref name="parent"/>, theo ĐÚNG thứ tự hiện tại của
-        /// <c>parent.Children</c> (vừa được kéo-thả sắp xếp lại). CHỈ ghi field thứ tự HIỂN THỊ này —
-        /// KHÔNG đụng <see cref="CatalogItem.ProjectPosNum"/> (Pos Num nghiệp vụ thật của BOM/bản vẽ,
-        /// đặc biệt Equipment có thể có nhiều ProjectPosNum khác nhau cho cùng 1 PartNumber). Ghi qua
-        /// MergeIntoMaster rồi LoadCatalog() refresh — tree build lại từ dữ liệu vừa ghi, tự sort đúng.</summary>
+        /// <summary>
+        /// Gán <see cref="CatalogItem.CategorySortOrder"/> tuần tự (1, 2, 3...) cho MỌI item trong từng
+        /// Sub Folder của <paramref name="parent"/>, theo ĐÚNG thứ tự hiện tại của <c>parent.Children</c>
+        /// (vừa được dời bằng nút ▲/▼).
+        ///
+        /// Với nhóm <b>Hull</b>, ghi luôn <see cref="CatalogItem.ProjectPosNum"/> theo thứ tự mới — dời
+        /// xong mà POS giữ số cũ thì cây và POS lệch nhau, đúng cái làm user không kiểm soát được.
+        /// Mốc bắt đầu lấy POS nhỏ nhất đang có trong nhóm (mặc định 1) để không phá lựa chọn
+        /// "start from" mà user đã đặt ở Auto-Assign Pos.
+        ///
+        /// Nhóm <b>Equipment</b> KHÔNG đụng tới POS: 1 PartNumber ở Equipment có thể mang nhiều POS khác
+        /// nhau theo từng panel, đánh lại là mất dữ liệu thật.
+        /// Ghi qua MergeIntoMaster rồi LoadCatalog() refresh — tree build lại từ dữ liệu vừa ghi.
+        /// </summary>
         private void RenumberCategorySortOrder(CategoryNode parent)
         {
             try
             {
+                bool isHullGroup = parent.Items != null && parent.Items.Any(i =>
+                {
+                    string t = (i.BomType ?? "").Trim().ToUpperInvariant();
+                    return t == "HULL" || t == "DETAIL";
+                });
+
+                // Mốc POS: giữ nguyên số nhỏ nhất user đang dùng (vd đã đánh từ 100 thì vẫn từ 100).
+                int posCounter = 1;
+                if (isHullGroup)
+                {
+                    var existingPos = parent.Children
+                        .SelectMany(c => c.Items)
+                        .Select(i => i.ProjectPosNum)
+                        .Where(p => !string.IsNullOrWhiteSpace(p))
+                        .Select(p => { int n; return int.TryParse(p.Trim(), out n) ? n : (int?)null; })
+                        .Where(n => n.HasValue)
+                        .Select(n => n.Value)
+                        .ToList();
+                    if (existingPos.Count > 0) posCounter = existingPos.Min();
+                }
+
                 var allItems = new List<CatalogItem>();
                 int order = 1;
                 foreach (var child in parent.Children)
                 {
+                    string pos = posCounter.ToString("D3");
                     foreach (var it in child.Items)
                     {
                         it.CategorySortOrder = order;
+                        if (isHullGroup) it.ProjectPosNum = pos;
                         allItems.Add(it);
                     }
                     order++;
+                    posCounter++;
                 }
 
                 if (allItems.Count == 0) return;
@@ -447,6 +547,12 @@ namespace MCG_FittingManagement.Views.FittingManagement
         private void LoadCatalog()
         {
             Debug.WriteLine($"{LOG_PREFIX} LoadCatalog từ {(_projectContext.HasActiveProject ? _masterService.MasterCatalogPath : "<no active project>")}");
+            // Nhớ node đang chọn TRƯỚC khi dựng lại — mọi thao tác ghi đều gọi LoadCatalog(), không khôi
+            // phục thì user vừa sửa xong là mất chỗ đang đứng, phải bấm lại từ đầu.
+            var keptParent = _selectedCategoryNodes.Count > 0 ? _selectedCategoryNodes[0].Parent : null;
+            string keptParentName = keptParent?.CategoryName;
+            var keptKeys = _selectedCategoryNodes.Select(n => n.Key).Where(k => !string.IsNullOrEmpty(k)).ToList();
+
             try
             {
                 _fullCatalog = _masterService.GetMasterCatalogItems();
@@ -456,6 +562,9 @@ namespace MCG_FittingManagement.Views.FittingManagement
                 BuildCategoryTree();
                 ApplyFilters();
                 PreviewPane.Clear();
+
+                if (keptKeys.Count > 0 && !string.IsNullOrEmpty(keptParentName))
+                    ReselectCategoryNodes(keptParentName, keptKeys);
             }
             catch (Exception ex)
             {
@@ -464,10 +573,49 @@ namespace MCG_FittingManagement.Views.FittingManagement
             }
         }
 
+        // Trạng thái đóng/mở của từng node theo khoá bền (xem NodeStateKey) — cây bị dựng lại sau MỌI thao
+        // tác ghi (add, sửa POS, dời thứ tự...), không nhớ lại thì user đóng "Fitting In Equipment" xong
+        // thao tác một cái là nó bung ra ngay.
+        private readonly Dictionary<string, bool> _treeExpandState = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+
         private void BuildCategoryTree()
         {
+            CaptureExpandState(TreeCategories.ItemsSource as IEnumerable<CategoryNode>);
+
             var recent = _recentTracker?.GetRecentBlockNames();
-            TreeCategories.ItemsSource = CatalogTreeBuilder.Build(_fullCatalog, recent);
+            var roots = CatalogTreeBuilder.Build(_fullCatalog, recent);
+            RestoreExpandState(roots);
+
+            TreeCategories.ItemsSource = roots;
+        }
+
+        /// <summary>Khoá nhận dạng node qua các lần dựng lại: Level 2 dùng Key (Part ID) vì tên có POS ở
+        /// đầu và POS thay đổi; Level 0/1 tên cố định nên dùng luôn tên.</summary>
+        private static string NodeStateKey(CategoryNode node)
+        {
+            if (node == null) return "";
+            return node.Level == 2 ? $"L2|{node.Key}" : $"L{node.Level}|{node.CategoryName}";
+        }
+
+        private void CaptureExpandState(IEnumerable<CategoryNode> nodes)
+        {
+            if (nodes == null) return;
+            foreach (var node in nodes)
+            {
+                _treeExpandState[NodeStateKey(node)] = node.IsExpanded;
+                CaptureExpandState(node.Children);
+            }
+        }
+
+        private void RestoreExpandState(IEnumerable<CategoryNode> nodes)
+        {
+            if (nodes == null) return;
+            foreach (var node in nodes)
+            {
+                bool expanded;
+                if (_treeExpandState.TryGetValue(NodeStateKey(node), out expanded)) node.IsExpanded = expanded;
+                RestoreExpandState(node.Children);
+            }
         }
 
         /// <summary>Fire khi native TreeView đổi SelectedItem (plain click, phím mũi tên...). Đồng bộ
@@ -475,6 +623,10 @@ namespace MCG_FittingManagement.Views.FittingManagement
         /// 0/1 hoặc null -> rỗng, ApplyFilters() fallback dùng TreeCategories.SelectedItem như cũ.</summary>
         private void TreeCategories_SelectedItemChanged(object sender, RoutedPropertyChangedEventArgs<object> e)
         {
+            // Đang khôi phục tập chọn sau khi cây dựng lại → bỏ qua, nếu không handler này thu về 1 node
+            // và xoá mất multi-select vừa dựng (xem ReselectCategoryNodes).
+            if (_suppressTreeSelectionSync) return;
+
             if (e.NewValue is CategoryNode node && node.Level == 2)
             {
                 SetSingleCategorySelection(node);
@@ -553,12 +705,17 @@ namespace MCG_FittingManagement.Views.FittingManagement
             }
         }
 
-        /// <summary>Có override đã lưu → dùng override; không có → cột tĩnh mặc định HIỆN, cột động
-        /// (iProperty/Vault field) mặc định ẨN (theo xác nhận của user).</summary>
+        /// <summary>Cột mặc định ẨN dù là cột tĩnh — POS đã hiện ở đầu tên node trên cây Categories nên
+        /// để thêm 1 cột bên grid chỉ làm rối. User vẫn bật lại được bằng chuột phải Header.</summary>
+        private static readonly HashSet<string> DefaultHiddenColumns = new HashSet<string> { "Project Pos." };
+
+        /// <summary>Có override đã lưu → dùng override; không có → cột tĩnh mặc định HIỆN (trừ
+        /// <see cref="DefaultHiddenColumns"/>), cột động (iProperty/Vault field) mặc định ẨN.</summary>
         private Visibility ResolveVisibility(string columnHeader)
         {
             if (_columnVisibilityOverrides != null && _columnVisibilityOverrides.TryGetValue(columnHeader, out bool visible))
                 return visible ? Visibility.Visible : Visibility.Collapsed;
+            if (DefaultHiddenColumns.Contains(columnHeader)) return Visibility.Collapsed;
             return FixedColumnHeaders.Contains(columnHeader) ? Visibility.Visible : Visibility.Collapsed;
         }
 
@@ -1034,15 +1191,79 @@ namespace MCG_FittingManagement.Views.FittingManagement
 
             try
             {
-                var dlg = new EditPosNumDialog(selected) { Owner = this };
+                var dlg = new EditPosNumDialog(selected, _fullCatalog) { Owner = this };
                 if (dlg.ShowDialog() == true)
                 {
                     _masterService.MergeIntoMaster(selected);
+                    CascadePosAfterEdit(selected);
                     foreach (var it in selected) _recentTracker?.Track(it.BlockName);
                     LoadCatalog();
                 }
             }
             catch (Exception ex) { MessageBox.Show(ex.Message, "Error", MessageBoxButton.OK, MessageBoxImage.Error); }
+        }
+
+        /// <summary>
+        /// Sau khi sửa tay POS của 1 fitting Hull, đánh lại POS cho các fitting ĐỨNG SAU nó trên cây
+        /// (theo <see cref="CatalogItem.CategorySortOrder"/>) để dãy số vẫn liên tiếp: sửa fitting thứ 5
+        /// thành 010 thì các fitting kế tiếp thành 011, 012, …
+        ///
+        /// Fitting đứng TRƯỚC không đụng tới — POS trùng mà user đã xác nhận vẫn giữ nguyên, đúng ý
+        /// "cảnh báo nhưng vẫn cho lưu".
+        /// KHÔNG áp cho Equipment: 1 Part ID ở đó có thể mang nhiều POS khác nhau theo panel.
+        /// </summary>
+        private void CascadePosAfterEdit(List<CatalogItem> edited)
+        {
+            try
+            {
+                var hullEdited = edited.Where(IsHullItem).ToList();
+                if (hullEdited.Count == 0 || _fullCatalog == null) return;
+
+                int startPos;
+                if (!int.TryParse((hullEdited[0].ProjectPosNum ?? "").Trim(), out startPos)) return;
+
+                // Mốc = Sub Folder đứng sau cùng trong số các item vừa sửa.
+                int anchor = hullEdited.Max(i => i.CategorySortOrder ?? int.MinValue);
+                if (anchor == int.MinValue) return;
+
+                var following = _fullCatalog
+                    .Where(IsHullItem)
+                    .Where(i => (i.CategorySortOrder ?? int.MinValue) > anchor)
+                    .GroupBy(i => !string.IsNullOrWhiteSpace(i.PartNumber) ? i.PartNumber : (i.BlockName ?? ""),
+                             StringComparer.OrdinalIgnoreCase)
+                    .OrderBy(g => g.Min(i => i.CategorySortOrder ?? int.MaxValue))
+                    .ToList();
+                if (following.Count == 0) return;
+
+                var changed = new List<CatalogItem>();
+                int pos = startPos;
+                foreach (var group in following)
+                {
+                    pos++;
+                    string posText = pos.ToString("D3");
+                    foreach (var it in group)
+                    {
+                        if (it.ProjectPosNum == posText) continue;
+                        it.ProjectPosNum = posText;
+                        changed.Add(it);
+                    }
+                }
+
+                if (changed.Count == 0) return;
+                _masterService.MergeIntoMaster(changed);
+                Debug.WriteLine($"{LOG_PREFIX} CascadePosAfterEdit: đánh lại POS cho {following.Count} fitting đứng sau (từ {startPos + 1:D3}).");
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"{LOG_PREFIX} CascadePosAfterEdit lỗi (bỏ qua): {ex.Message}");
+            }
+        }
+
+        /// <summary>Item thuộc nhóm Hull/Detail — nhóm duy nhất có POS đánh tuần tự theo thứ tự cây.</summary>
+        private static bool IsHullItem(CatalogItem item)
+        {
+            string type = (item?.BomType ?? "").Trim().ToUpperInvariant();
+            return type == "HULL" || type == "DETAIL";
         }
 
         // =========================================================
@@ -1189,28 +1410,6 @@ namespace MCG_FittingManagement.Views.FittingManagement
             {
                 MessageBox.Show(ex.Message, "Error", MessageBoxButton.OK, MessageBoxImage.Error);
             }
-        }
-
-        // =========================================================
-        // Auto-Assign Pos
-        // =========================================================
-        private void BtnAutoAssignPos_Click(object sender, RoutedEventArgs e)
-        {
-            if (!_projectContext.HasActiveProject)
-            {
-                MessageBox.Show("Load a folder first.", "Notice", MessageBoxButton.OK, MessageBoxImage.Information);
-                return;
-            }
-            var dlg = new AutoAssignStartDialog { Owner = this };
-            if (dlg.ShowDialog() != true) return;
-
-            try
-            {
-                int groups = _masterService.AutoAssignPositions(dlg.StartNumber);
-                LoadCatalog();
-                MessageBox.Show($"Auto-assigned {groups} position group(s).", "Success", MessageBoxButton.OK, MessageBoxImage.Information);
-            }
-            catch (Exception ex) { MessageBox.Show(ex.Message); }
         }
 
         private void ShowPushUpdateResult(Models.FittingManagement.PushUpdateResult result, string title = "Push Update Result")

@@ -82,6 +82,38 @@ namespace MCG_FittingManagement.Services.FittingManagement
             return 1;
         }
 
+        /// <summary>
+        /// BOM_TYPE hiệu lực của 1 block instance: <b>attribute trên instance là nguồn chính</b>, TRỐNG thì
+        /// mới lấy BomType của item tương ứng trong Fitting Table.
+        ///
+        /// Vì sao cần fallback: "Add from CAD" chỉ ghi attribute vào block DEFINITION
+        /// (<c>EmbedBimAttributesInDrawing</c> → <c>UpsertAttributeDefs</c>). AutoCAD KHÔNG tự tạo
+        /// AttributeReference cho các INSERT đã có sẵn (đúng lý do lệnh ATTSYNC tồn tại), nên fitting vừa
+        /// add xong, đã chọn BOM Type = HULL trên Fitting Table, vẫn bị bước quét loại vì
+        /// <c>GetAttributeValue(...,"BOM_TYPE")</c> đọc instance ra rỗng. Fitting Table là lựa chọn tường
+        /// minh của user nên phải được tính.
+        ///
+        /// Không sợ đếm 2 lần: mỗi item chỉ mang 1 BomType, HULL thì chỉ Hull BOM nhận, EQUIPMENT/PANEL thì
+        /// chỉ Equipment BOM nhận. Attribute có giá trị vẫn luôn thắng, nên block gắn cứng EQUIPMENT không
+        /// bị catalog kéo ngược về HULL.
+        /// </summary>
+        private string ResolveEffectiveBomType(Transaction tr, BlockReference blk, string blkName, List<CatalogItem> catalog)
+        {
+            string bomType = GetAttributeValue(tr, blk, "BOM_TYPE");
+            if (!string.IsNullOrWhiteSpace(bomType)) return bomType.Trim().ToUpper();
+
+            var catItem = FindCatalogItemByBlockName(catalog, blkName);
+            return (catItem?.BomType ?? "").Trim().ToUpper();
+        }
+
+        /// <summary>Item trong catalog khớp tên block (BlockName có thể gộp nhiều view, ngăn bằng ';').</summary>
+        private CatalogItem FindCatalogItemByBlockName(List<CatalogItem> catalog, string blkName)
+        {
+            if (catalog == null || string.IsNullOrEmpty(blkName)) return null;
+            return catalog.FirstOrDefault(c => c.BlockName != null
+                && c.BlockName.Split(';').Contains(blkName, StringComparer.OrdinalIgnoreCase));
+        }
+
         private string GetAttributeValue(Transaction tr, BlockReference blk, string tag)
         {
             if (blk.AttributeCollection != null)
