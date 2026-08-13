@@ -386,7 +386,9 @@ namespace MCG_FittingManagement.Services.FittingManagement
                         // Table Title — tên Category user đang chọn lúc Insert (vì 1 bản vẽ có thể
                         // chứa NHIỀU Fitting Table, mỗi bảng ứng với 1 category khác nhau). Chữ trắng
                         // (theo yêu cầu user — không thêm nền).
-                        string titleText = string.IsNullOrEmpty(tableTitle) ? "FITTING TABLE" : $"FITTING TABLE — {tableTitle}";
+                        // tableTitle đã là tên đầy đủ cần hiện ("FITTING IN HULL"…) — không ghép thêm tiền tố
+                        // "FITTING TABLE — " nữa, tiêu đề chỉ cần nói bảng này là bảng gì.
+                        string titleText = string.IsNullOrWhiteSpace(tableTitle) ? "FITTING TABLE" : tableTitle.Trim().ToUpperInvariant();
                         allTableEntityIds.Add(AddHeaderText(tr, ms, titleText, left, top, tableWidth, titleHeight, titleTextHeight, z,
                             color: Color.FromRgb(255, 255, 255)));
 

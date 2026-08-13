@@ -4,6 +4,142 @@
 
 ---
 
+## Session 2026-08-13BO — Equipment BOM: tự đánh POS sau khi scan, bỏ nút Auto-Assign Positions
+
+### Đã làm
+- `BtnAutoBalloon_Click` → đổi thành **`AutoAssignEquipmentPositions()`**, gọi ở cuối nhánh Equipment của
+  `RebuildBomTable` ⇒ chạy cho CẢ scan mới lẫn khôi phục từ cache. Idempotent: thứ tự đánh số suy ra từ
+  thứ tự dòng (Order No. bên Fitting Table) nên chạy lại bao nhiêu lần cũng ra đúng bộ số đó.
+- Bỏ `GridBomMatrix.Items.Refresh()` trong hàm — nó chạy ngay TRƯỚC khi `RebuildBomTable` gán lại
+  `ItemsSource`, refresh ở đó vừa thừa vừa dễ vướng.
+- **Xoá nút "Auto-Assign Positions"** khỏi XAML + 2 dòng set `Visibility` trong `ApplyMode`.
+
+### Trạng thái
+- Build: **succeeded, 0 error** → `bin\Debug\MCG_FittingManagement_20260813_142747.dll`.
+
+---
+
+## Session 2026-08-13BN — Equipment: thuật ngữ "Order No.", không trùng, thành cột đầu của BOM Export
+
+### Đã làm
+- **Cột đầu "Order No." cho Equipment BOM Export**: `EquipmentFixedColumns` thành
+  `{ "Order No.", "Vault name", "Part ID", "X.Class", "Description" }`; giá trị = `CategorySortOrder`
+  (chính con số hiện ở đầu tên fitting trên cây), format D3. Accessory mượn số của fitting cha để đọc
+  được nó thuộc cụm nào. Cột có dấu chấm nên tự đi vào nhánh binding indexer đã có.
+- **`BuildCatalogOrderMap` đổi ngữ nghĩa**: trước trả THỨ HẠNG (index 0..N-1), giờ trả thẳng
+  `CategorySortOrder`. Dùng chung cho cả sắp thứ tự dòng lẫn đổ vào cột Order No. — 1 nguồn số duy nhất.
+- **Chống trùng Order No.**: `AssignMissingSortOrder` nhánh EQUIPMENT giờ chạy cả khi KHÔNG có item mới,
+  miễn phát hiện 2 Sub Folder cùng số (`duplicateOrders`) → đánh lại cả nhóm 1..N. Nhánh HULL không đổi.
+
+### Trạng thái
+- Build: **succeeded, 0 error** → `bin\Debug\MCG_FittingManagement_20260813_141752.dll`.
+
+### Còn mập mờ, chưa đụng
+Menu chuột phải vẫn là **"Edit Pos Num"** cho cả 2 nhóm. Với Equipment nó sửa `ProjectPosNum` — số dùng cho
+BALLOON theo từng panel, KHÔNG phải Order No. Nếu đổi tên menu thành "Edit Order Num" cho Equipment thì
+phải quyết định nó sửa field nào; đổi sang sửa `CategorySortOrder` sẽ mất đường sửa số balloon. Cần user
+xác nhận trước khi đụng.
+
+---
+
+## Session 2026-08-13BM — Title bảng = "FITTING IN HULL" / "FITTING IN EQUIPMENT"
+
+### Vấn đề
+Title đang là `FITTING TABLE — {tên node đang chọn}`. Chọn Sub Folder thì ra
+`FITTING TABLE — 001 - Tên (Part ID)`; không chọn category nào thì rơi về tên Project Folder, rỗng là
+thành `Fitting Table - ()`.
+
+### Đã làm
+- **`BtnInsertFittingTable_Click`**: title suy từ **BOM Type của chính đám fitting đang chèn**
+  (`BomBucketOf`): toàn Hull → `FITTING IN HULL`, toàn Equipment → `FITTING IN EQUIPMENT`,
+  trộn nhiều loại/chưa gán → `FITTING TABLE`. Không phụ thuộc user đang đứng ở đâu trên cây nữa.
+- **`InsertFittingTable`**: bỏ tiền tố `"FITTING TABLE — "`, dùng thẳng `tableTitle` (viết hoa).
+
+### Trạng thái
+- Build: **succeeded, 0 error** → `bin\Debug\MCG_FittingManagement_20260813_141307.dll`.
+
+---
+
+## Session 2026-08-13BL — Đổi BOM Type = fitting MỚI của nhóm đích (xuống cuối, nối tiếp số lớn nhất)
+
+### Yêu cầu
+Đổi BOM Type phải hành xử y như add fitting mới: item xuống **cuối** nhóm đích và nhận **số nối tiếp số
+lớn nhất**, không giữ số của nhóm cũ.
+
+### Đã làm
+- **`BomBucketOf(item)`**: HULL / EQUIPMENT / OTHER — khớp cách `CatalogJsonStore` và `CatalogTreeBuilder`
+  gom nhóm. `IsHullItem` rút gọn thành `BomBucketOf(item) == "HULL"` để 2 nơi không lệch định nghĩa.
+- **`BtnEditProperties_Click`** chụp bucket của từng item TRƯỚC khi mở dialog.
+- **`ResetOrderForBucketChanged`** (mới): item nào đổi bucket thì xoá `CategorySortOrder` + `ProjectPosNum`
+  rồi `MergeIntoMaster` ⇒ `CatalogJsonStore` cấp lại số theo luật của nhóm ĐÍCH:
+  Hull nối tiếp số lớn nhất (xuống cuối), Equipment chèn theo alphabet (giữ luật BC).
+  Không xoá thì item mang số nhóm cũ sang: vào Hull là chen giữa dãy + trùng POS với fitting đang đứng đó.
+- `RenumberHullSequential` (BK) chạy sau nên vẫn khép lỗ do item RỜI nhóm Hull để lại; item vừa vào Hull
+  mang số lớn nhất nên vẫn nằm cuối.
+
+### Ghi chú kỹ thuật
+`CatalogJsonStore.MergeItems` chèn CHÍNH các object được truyền vào danh sách catalog rồi mới cấp số ⇒ số
+mới ghi thẳng lên object trong `_fullCatalog`, bước `RenumberHullSequential` kế tiếp dùng lại được ngay,
+không cần reload giữa chừng.
+
+### Trạng thái
+- Build: **succeeded, 0 error** → `bin\Debug\MCG_FittingManagement_20260813_140155.dll`.
+
+---
+
+## Session 2026-08-13BK — Đổi BOM Type không để lỗ trong dãy POS + cảnh báo trùng ngắn gọn
+
+### 1. Edit Properties đổi BOM Type → đánh lại dãy POS Hull
+Đổi BOM Type của fitting đang giữ POS nhỏ nhất (vd 001) sang Equipment ⇒ nhóm Hull còn 002, 003… giữ
+nguyên **lỗ ở đầu dãy**.
+- **`GetHullBasePos()`** chụp mốc POS **TRƯỚC** khi mở dialog — lấy sau khi sửa thì số nhỏ nhất đã là 002,
+  không cách nào biết mốc cũ là 001.
+- **`RenumberHullSequential(base)`** gọi sau khi dialog OK: đánh lại POS + `CategorySortOrder` liên tục từ
+  mốc cũ, giữ nguyên thứ tự. Chiều ngược lại (Equipment → Hull) cũng được cấp số trong dãy thay vì mang
+  POS cũ bên Equipment sang gây trùng.
+- Tách **`WriteHullSequence`** + **`GetHullGroupsInTreeOrder`** dùng chung với `ApplyPosEditAsReorder` (BJ)
+  — 2 luồng cùng 1 cách ghi, không lệch nhau về sau.
+
+### 2. Cảnh báo trùng POS gọn lại
+Trước: liệt kê tối đa 8 dòng `• Title (PartID)` + câu giải thích dài.
+Giờ: 2 dòng — `Pos 003 belongs to <tên fitting> (+2 more).` / `Move here and renumber the rest?`
+(Equipment vẫn là `... is already used by ... / Save anyway?` vì bên đó không đánh lại gì).
+Tiêu đề đổi `Duplicate Pos` → `Pos already used`.
+
+### Trạng thái
+- Build: **succeeded, 0 error** → `bin\Debug\MCG_FittingManagement_20260813_135455.dll`.
+
+---
+
+## Session 2026-08-13BJ — Sửa POS Hull = DỜI fitting tới vị trí đó + đánh lại cả nhóm (phương án 2)
+
+### Lý do đổi
+`CascadePosAfterEdit` (AZ) chỉ đánh lại các fitting ĐỨNG SAU ⇒ sửa POS xuống thấp hơn là **đẻ ra trùng
+ngoài ý muốn**: dãy 001..008, sửa fitting thứ 5 thành 003 → cascade cho 6,7,8 thành 004,005,006 trong khi
+fitting thứ 4 vẫn giữ 004. User chọn **phương án (2)**: đánh lại cả trước lẫn sau. Đồng thời yêu cầu: chọn
+1 cụm rồi sửa POS = **dời cả cụm** tới vị trí đó (thay cho bấm ▲/▼ chục lần).
+
+### Đã làm — `ApplyPosEditAsReorder` (thay `CascadePosAfterEdit`)
+- Gom nhóm Hull theo Sub Folder (Part ID), sắp theo `CategorySortOrder`.
+- **Mốc bắt đầu** = POS nhỏ nhất của các fitting KHÔNG bị sửa (giữ "start from" user đã đặt).
+- Hai hành vi, phân biệt bằng chính vị trí fitting đang sửa:
+  - **Sửa fitting ĐẦU TIÊN** → đổi mốc: giữ nguyên thứ tự, đánh lại cả dãy từ số vừa gõ (đúng quy trình
+    "gán số start" ở BA).
+  - **Còn lại** → DỜI cụm tới index `newPos - basePos` (kẹp trong `[0, số nhóm còn lại]`), giữ nguyên thứ
+    tự tương đối bên trong cụm; hỗ trợ chọn nhiều Sub Folder.
+- Đánh lại **cả `ProjectPosNum` lẫn `CategorySortOrder`** cho toàn nhóm ⇒ thứ tự cây luôn khớp POS.
+- Thêm `SubFolderKeyOf`, `ParsePos`.
+
+### Cảnh báo trùng — giữ, nhưng đổi lời
+Với Hull, xác nhận xong sẽ KHÔNG còn 2 số trùng (fitting được DỜI tới đó rồi đánh lại cả dãy), nên câu hỏi
+đổi thành *"…will be moved to that position and every Hull Pos will be renumbered in sequence."*
+Equipment giữ nguyên *"Save anyway?"* vì bên đó không đánh lại gì.
+
+### Trạng thái
+- Build: **succeeded, 0 error** → `bin\Debug\MCG_FittingManagement_20260813_134258.dll`.
+
+---
+
 ## Session 2026-08-13BI — Fitting Table + block view dùng layer Mechanical-AM_0
 
 ### Đã làm

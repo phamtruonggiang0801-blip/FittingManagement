@@ -1117,12 +1117,15 @@ namespace MCG_FittingManagement.Views.FittingManagement
                 return;
             }
 
-            // Title bảng = tên Category user đang chọn (vì 1 bản vẽ có thể chứa nhiều Fitting Table,
-            // mỗi bảng ứng với 1 category khác nhau); "All Fittings" (không chọn category cụ thể) ->
-            // fallback tên Project Folder.
-            string tableTitle = (TreeCategories.SelectedItem is CategoryNode titleNode && titleNode.CategoryName != "All Fittings")
-                ? titleNode.CategoryName
-                : _projectContext.ProjectDisplayName;
+            // Title bảng suy từ BOM Type của CHÍNH đám fitting đang chèn, không lấy tên node đang chọn:
+            // chọn Sub Folder thì tên node là "001 - Tên (Part ID)", không chọn gì thì rơi về tên Project
+            // Folder (rỗng thì thành "Fitting Table - ()"). Lấy theo BOM Type thì bảng nào cũng ra đúng
+            // "FITTING IN HULL" / "FITTING IN EQUIPMENT" bất kể user đang đứng ở đâu trên cây.
+            var buckets = projectItems.Select(BomBucketOf).Distinct().ToList();
+            string tableTitle;
+            if (buckets.Count == 1 && buckets[0] == "HULL") tableTitle = "FITTING IN HULL";
+            else if (buckets.Count == 1 && buckets[0] == "EQUIPMENT") tableTitle = "FITTING IN EQUIPMENT";
+            else tableTitle = "FITTING TABLE";   // trộn nhiều loại (hoặc chưa gán BOM Type)
 
             Autodesk.AutoCAD.Internal.Utils.SetFocusToDwgView();
             try
@@ -1161,12 +1164,22 @@ namespace MCG_FittingManagement.Views.FittingManagement
 
             try
             {
+                // Mốc POS Hull PHẢI chụp TRƯỚC khi sửa: nếu user đổi BOM Type của chính fitting đang giữ số
+                // nhỏ nhất (vd 001) sang Equipment thì sau đó số nhỏ nhất còn lại là 002 — lấy mốc sau khi
+                // sửa sẽ giữ nguyên cái lỗ đó thay vì kéo cả dãy về 001.
+                int? hullBaseBefore = GetHullBasePos();
+                var bucketBefore = selected.ToDictionary(i => i, i => BomBucketOf(i));
+
                 VirtualItemWindow editWin = selected.Count == 1
                     ? new VirtualItemWindow(_masterService, selected[0], isEditMode: true)
                     : new VirtualItemWindow(_masterService, selected);
                 editWin.Owner = this;
                 if (editWin.ShowDialog() == true)
+                {
+                    ResetOrderForBucketChanged(selected, bucketBefore);
+                    RenumberHullSequential(hullBaseBefore ?? 1);
                     LoadCatalog();
+                }
             }
             catch (Exception ex) { MessageBox.Show(ex.Message, "Error", MessageBoxButton.OK, MessageBoxImage.Error); }
         }
@@ -1195,7 +1208,7 @@ namespace MCG_FittingManagement.Views.FittingManagement
                 if (dlg.ShowDialog() == true)
                 {
                     _masterService.MergeIntoMaster(selected);
-                    CascadePosAfterEdit(selected);
+                    ApplyPosEditAsReorder(selected);
                     foreach (var it in selected) _recentTracker?.Track(it.BlockName);
                     LoadCatalog();
                 }
@@ -1204,67 +1217,198 @@ namespace MCG_FittingManagement.Views.FittingManagement
         }
 
         /// <summary>
-        /// Sau khi sửa tay POS của 1 fitting Hull, đánh lại POS cho các fitting ĐỨNG SAU nó trên cây
-        /// (theo <see cref="CatalogItem.CategorySortOrder"/>) để dãy số vẫn liên tiếp: sửa fitting thứ 5
-        /// thành 010 thì các fitting kế tiếp thành 011, 012, …
+        /// Sửa POS của fitting Hull = **đưa fitting đó tới vị trí mang số đó**, rồi đánh lại POS cho TOÀN
+        /// BỘ nhóm Hull thành dãy liên tục. Thay cho việc bấm ▲/▼ hàng chục lần: chọn cụm, gõ vị trí mong
+        /// muốn, cả cụm nhảy tới đó và giữ nguyên thứ tự tương đối bên trong.
         ///
-        /// Fitting đứng TRƯỚC không đụng tới — POS trùng mà user đã xác nhận vẫn giữ nguyên, đúng ý
-        /// "cảnh báo nhưng vẫn cho lưu".
+        /// Hai hành vi, phân biệt bằng chính con số user gõ:
+        /// - Sửa fitting ĐẦU TIÊN → **đổi mốc bắt đầu**: giữ nguyên thứ tự, đánh lại từ số vừa gõ
+        ///   (đúng quy trình "gán số start mong muốn" lúc bỏ nút Auto-Assign Pos).
+        /// - Còn lại → **DỜI** cụm tới vị trí ứng với số đó (kẹp trong khoảng hợp lệ), mốc bắt đầu giữ nguyên.
+        ///
+        /// Đánh lại cả trước lẫn sau chính là phương án (2) user chọn: dãy POS luôn liên tục, không còn
+        /// cảnh sửa 1 ô rồi đẻ ra trùng ngoài ý muốn ở các fitting phía sau.
         /// KHÔNG áp cho Equipment: 1 Part ID ở đó có thể mang nhiều POS khác nhau theo panel.
         /// </summary>
-        private void CascadePosAfterEdit(List<CatalogItem> edited)
+        private void ApplyPosEditAsReorder(List<CatalogItem> edited)
         {
             try
             {
                 var hullEdited = edited.Where(IsHullItem).ToList();
                 if (hullEdited.Count == 0 || _fullCatalog == null) return;
 
-                int startPos;
-                if (!int.TryParse((hullEdited[0].ProjectPosNum ?? "").Trim(), out startPos)) return;
+                int newPos;
+                if (!int.TryParse((hullEdited[0].ProjectPosNum ?? "").Trim(), out newPos)) return;
 
-                // Mốc = Sub Folder đứng sau cùng trong số các item vừa sửa.
-                int anchor = hullEdited.Max(i => i.CategorySortOrder ?? int.MinValue);
-                if (anchor == int.MinValue) return;
-
-                var following = _fullCatalog
+                // Toàn bộ nhóm Hull, gom theo Sub Folder (1 Part ID = 1 fitting, nhiều view), theo thứ tự cây.
+                var groups = _fullCatalog
                     .Where(IsHullItem)
-                    .Where(i => (i.CategorySortOrder ?? int.MinValue) > anchor)
-                    .GroupBy(i => !string.IsNullOrWhiteSpace(i.PartNumber) ? i.PartNumber : (i.BlockName ?? ""),
-                             StringComparer.OrdinalIgnoreCase)
+                    .GroupBy(SubFolderKeyOf, StringComparer.OrdinalIgnoreCase)
                     .OrderBy(g => g.Min(i => i.CategorySortOrder ?? int.MaxValue))
+                    .Select(g => g.ToList())
                     .ToList();
-                if (following.Count == 0) return;
+                if (groups.Count == 0) return;
 
-                var changed = new List<CatalogItem>();
-                int pos = startPos;
-                foreach (var group in following)
+                var editedKeys = new HashSet<string>(hullEdited.Select(SubFolderKeyOf), StringComparer.OrdinalIgnoreCase);
+                var moving = groups.Where(g => editedKeys.Contains(SubFolderKeyOf(g[0]))).ToList();
+                var others = groups.Where(g => !editedKeys.Contains(SubFolderKeyOf(g[0]))).ToList();
+                if (moving.Count == 0) return;
+
+                // Mốc bắt đầu = POS nhỏ nhất của các fitting KHÔNG bị sửa (giữ "start from" user đã đặt).
+                int basePos = newPos;
+                var otherPos = others.Select(g => ParsePos(g[0].ProjectPosNum)).Where(p => p.HasValue)
+                                     .Select(p => p.Value).ToList();
+                if (otherPos.Count > 0) basePos = otherPos.Min();
+
+                List<List<CatalogItem>> finalOrder;
+                bool editingFirst = groups.IndexOf(moving[0]) == 0;
+                if (editingFirst)
                 {
-                    pos++;
-                    string posText = pos.ToString("D3");
-                    foreach (var it in group)
-                    {
-                        if (it.ProjectPosNum == posText) continue;
-                        it.ProjectPosNum = posText;
-                        changed.Add(it);
-                    }
+                    // Đổi mốc: thứ tự giữ nguyên, cả dãy chạy lại từ số vừa gõ.
+                    basePos = newPos;
+                    finalOrder = groups;
+                }
+                else
+                {
+                    int target = newPos - basePos;
+                    if (target < 0) target = 0;
+                    if (target > others.Count) target = others.Count;
+
+                    finalOrder = new List<List<CatalogItem>>(others);
+                    finalOrder.InsertRange(target, moving);
                 }
 
-                if (changed.Count == 0) return;
-                _masterService.MergeIntoMaster(changed);
-                Debug.WriteLine($"{LOG_PREFIX} CascadePosAfterEdit: đánh lại POS cho {following.Count} fitting đứng sau (từ {startPos + 1:D3}).");
+                int written = WriteHullSequence(finalOrder, basePos);
+                Debug.WriteLine($"{LOG_PREFIX} ApplyPosEditAsReorder: {(editingFirst ? "đổi mốc" : "dời cụm")} → đánh lại POS " +
+                                $"{basePos:D3}..{(basePos + finalOrder.Count - 1):D3} ({written} item đổi).");
             }
             catch (Exception ex)
             {
-                Debug.WriteLine($"{LOG_PREFIX} CascadePosAfterEdit lỗi (bỏ qua): {ex.Message}");
+                Debug.WriteLine($"{LOG_PREFIX} ApplyPosEditAsReorder lỗi (bỏ qua): {ex.Message}");
             }
         }
 
-        /// <summary>Item thuộc nhóm Hull/Detail — nhóm duy nhất có POS đánh tuần tự theo thứ tự cây.</summary>
-        private static bool IsHullItem(CatalogItem item)
+        /// <summary>Nhóm BOM Type của 1 item — khớp cách <c>CatalogJsonStore</c> và cây Categories gom nhóm.</summary>
+        private static string BomBucketOf(CatalogItem item)
         {
             string type = (item?.BomType ?? "").Trim().ToUpperInvariant();
-            return type == "HULL" || type == "DETAIL";
+            if (type == "PANEL" || type == "EQUIPMENT") return "EQUIPMENT";
+            if (type == "DETAIL" || type == "HULL") return "HULL";
+            return "OTHER";
         }
+
+        /// <summary>
+        /// Fitting vừa bị đổi BOM Type = fitting MỚI của nhóm đích: xoá `CategorySortOrder` + `ProjectPosNum`
+        /// rồi merge, để <c>CatalogJsonStore</c> cấp lại số theo đúng luật của nhóm đó —
+        /// Hull nối tiếp số lớn nhất (xuống cuối danh sách), Equipment chèn theo alphabet.
+        ///
+        /// Không xoá thì item mang theo số của nhóm CŨ: sang Hull thì chen vào giữa dãy và trùng POS với
+        /// fitting đang đứng đó; sang Equipment thì lẫn số thứ tự với các fitting khác.
+        /// </summary>
+        private void ResetOrderForBucketChanged(List<CatalogItem> edited, Dictionary<CatalogItem, string> bucketBefore)
+        {
+            try
+            {
+                var moved = edited.Where(i => bucketBefore.ContainsKey(i) && bucketBefore[i] != BomBucketOf(i)).ToList();
+                if (moved.Count == 0) return;
+
+                foreach (var it in moved)
+                {
+                    it.CategorySortOrder = null;
+                    it.ProjectPosNum = "";
+                }
+
+                // MergeItems chèn CHÍNH các object này vào catalog rồi mới cấp số, nên giá trị mới được ghi
+                // thẳng lên chúng — _fullCatalog dùng lại được ngay ở bước RenumberHullSequential kế tiếp.
+                _masterService.MergeIntoMaster(moved);
+                Debug.WriteLine($"{LOG_PREFIX} ResetOrderForBucketChanged: {moved.Count} item đổi nhóm BOM → cấp lại số ở nhóm mới.");
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"{LOG_PREFIX} ResetOrderForBucketChanged lỗi (bỏ qua): {ex.Message}");
+            }
+        }
+
+        /// <summary>Ghi POS + thứ tự cây cho danh sách Sub Folder Hull đã sắp xong. Trả về số item đổi giá trị.</summary>
+        private int WriteHullSequence(List<List<CatalogItem>> orderedGroups, int basePos)
+        {
+            var changed = new List<CatalogItem>();
+            for (int i = 0; i < orderedGroups.Count; i++)
+            {
+                string posText = (basePos + i).ToString("D3");
+                foreach (var it in orderedGroups[i])
+                {
+                    bool diff = it.ProjectPosNum != posText || it.CategorySortOrder != i + 1;
+                    it.ProjectPosNum = posText;
+                    it.CategorySortOrder = i + 1;   // thứ tự cây bám theo POS
+                    if (diff) changed.Add(it);
+                }
+            }
+
+            if (changed.Count > 0) _masterService.MergeIntoMaster(changed);
+            return changed.Count;
+        }
+
+        /// <summary>Các Sub Folder Hull hiện có, theo đúng thứ tự đang hiển thị trên cây.</summary>
+        private List<List<CatalogItem>> GetHullGroupsInTreeOrder()
+        {
+            if (_fullCatalog == null) return new List<List<CatalogItem>>();
+            return _fullCatalog
+                .Where(IsHullItem)
+                .GroupBy(SubFolderKeyOf, StringComparer.OrdinalIgnoreCase)
+                .OrderBy(g => g.Min(i => i.CategorySortOrder ?? int.MaxValue))
+                .Select(g => g.ToList())
+                .ToList();
+        }
+
+        /// <summary>POS nhỏ nhất đang dùng trong nhóm Hull — mốc bắt đầu của dãy.</summary>
+        private int? GetHullBasePos()
+        {
+            if (_fullCatalog == null) return null;
+            var all = _fullCatalog.Where(IsHullItem)
+                                  .Select(i => ParsePos(i.ProjectPosNum))
+                                  .Where(p => p.HasValue).Select(p => p.Value).ToList();
+            return all.Count > 0 ? all.Min() : (int?)null;
+        }
+
+        /// <summary>
+        /// Đánh lại POS Hull liên tục từ <paramref name="basePos"/>, giữ nguyên thứ tự hiện tại.
+        /// Dùng sau khi Edit Properties đổi BOM Type: fitting rời khỏi nhóm Hull sẽ để lại LỖ trong dãy
+        /// (đổi fitting đang giữ 001 sang Equipment thì Hull còn 002, 003…) — phải kéo cả dãy lên để giữ
+        /// đúng mốc bắt đầu cũ. Chiều ngược lại (Equipment → Hull) thì item mới vào cũng được cấp số trong
+        /// dãy thay vì mang POS cũ của Equipment sang gây trùng.
+        /// </summary>
+        private void RenumberHullSequential(int basePos)
+        {
+            try
+            {
+                var groups = GetHullGroupsInTreeOrder();
+                if (groups.Count == 0) return;
+
+                int written = WriteHullSequence(groups, basePos);
+                if (written > 0)
+                    Debug.WriteLine($"{LOG_PREFIX} RenumberHullSequential: {basePos:D3}..{(basePos + groups.Count - 1):D3} ({written} item đổi).");
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"{LOG_PREFIX} RenumberHullSequential lỗi (bỏ qua): {ex.Message}");
+            }
+        }
+
+        /// <summary>Khoá Sub Folder trên cây: Part ID, thiếu thì Block Name.</summary>
+        private static string SubFolderKeyOf(CatalogItem item)
+        {
+            return !string.IsNullOrWhiteSpace(item.PartNumber) ? item.PartNumber : (item.BlockName ?? "");
+        }
+
+        private static int? ParsePos(string pos)
+        {
+            int n;
+            return int.TryParse((pos ?? "").Trim(), out n) ? n : (int?)null;
+        }
+
+        /// <summary>Item thuộc nhóm Hull/Detail — nhóm duy nhất có POS đánh tuần tự theo thứ tự cây.</summary>
+        private static bool IsHullItem(CatalogItem item) => BomBucketOf(item) == "HULL";
 
         // =========================================================
         // Edit View Type — sửa IsPlanView/CountPlanViewOnly, ghi thẳng vào catalog.

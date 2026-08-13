@@ -109,11 +109,17 @@ namespace MCG_FittingManagement.Utilities.FittingManagement
                     .ToList();
 
                 var fresh = groups.Where(g => g.All(i => i.CategorySortOrder == null)).ToList();
-                if (fresh.Count == 0) continue;
 
                 var existing = groups.Except(fresh)
                     .OrderBy(g => g.Min(i => i.CategorySortOrder ?? int.MaxValue))
                     .ToList();
+
+                // Order No. của Equipment là số ĐỊNH DANH hiển thị (giống POS bên Hull) nên không được
+                // trùng. Dữ liệu cũ có thể còn 2 fitting cùng số — phát hiện thì đánh lại cả nhóm.
+                bool duplicateOrders = bucket == "EQUIPMENT"
+                    && existing.Select(g => g.Min(i => i.CategorySortOrder ?? int.MaxValue)).Distinct().Count() != existing.Count;
+
+                if (fresh.Count == 0 && !duplicateOrders) continue;
 
                 if (bucket == "EQUIPMENT")
                 {
