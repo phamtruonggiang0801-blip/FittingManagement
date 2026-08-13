@@ -4,11 +4,22 @@ using MCG_FittingManagement.Models.FittingManagement;
 
 namespace MCG_FittingManagement.Utilities.FittingManagement
 {
-    /// <summary>Một bảng cần vẽ: danh sách view block + tiêu đề bảng.</summary>
+    /// <summary>
+    /// Cách xử lý một batch trong <see cref="FittingInsertBatch"/>.
+    ///
+    /// User chốt 2026-08-13: Insert khi KHÔNG chọn dòng nào (toàn bộ danh sách) → vẽ bảng đầy đủ
+    /// như một tài liệu xuất. Insert khi CÓ chọn vài dòng cụ thể → chỉ đặt cụm hình chiếu ra bản
+    /// vẽ, không kèm khung/cột — mục đích lúc đó thường là "đặt fitting này ra bản vẽ" chứ không
+    /// phải xuất tài liệu.
+    /// </summary>
+    public enum FittingInsertMode { Table, Cluster }
+
+    /// <summary>Một batch cần vẽ: danh sách view block + tiêu đề (bảng) + cách xử lý.</summary>
     public class FittingInsertBatch
     {
         public List<CatalogItem> Items { get; set; } = new List<CatalogItem>();
         public string Title { get; set; }
+        public FittingInsertMode Mode { get; set; } = FittingInsertMode.Table;
     }
 
     /// <summary>

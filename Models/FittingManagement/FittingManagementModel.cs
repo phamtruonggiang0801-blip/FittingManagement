@@ -70,6 +70,18 @@ namespace MCG_FittingManagement.Models.FittingManagement
     {
         public string BlockName { get; set; }
         public string PartNumber { get; set; }
+
+        /// <summary>
+        /// GUID định danh fitting trong NOD catalog (<c>FittingRecord.FittingGuid</c>) — khoá THẬT
+        /// dùng để tra cứu, khác <see cref="PartNumber"/> chỉ là khoá GOM HÀNG hiển thị (có thể là
+        /// File Name khi thiếu Part ID, và về lý thuyết không đảm bảo duy nhất tuyệt đối).
+        ///
+        /// Rỗng với item không đến từ catalog fitting (BOM harvest từ Inventor, v.v.).
+        /// </summary>
+        public string FittingGuid { get; set; }
+
+        /// <summary>GUID của ĐÚNG view block này (<c>FittingRecord.BlockGuid</c>) — một fitting có nhiều view, mỗi view một BlockGuid riêng.</summary>
+        public string BlockGuid { get; set; }
         public string Description { get; set; }
         public string Material { get; set; }
         public string Mass { get; set; }

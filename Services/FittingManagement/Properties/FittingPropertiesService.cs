@@ -20,12 +20,13 @@ namespace MCG_FittingManagement.Services.FittingManagement.Properties
         private const string LOG_PREFIX = "[FittingPropertiesService]";
 
         private const string SEC_ENTITY  = "1. ENTITY";
-        private const string SEC_BLOCK   = "2. BLOCK";
-        private const string SEC_ATTR    = "3. ATTRIBUTES";
-        private const string SEC_XRECORD = "4. FITTING — Xrecord on block";
-        private const string SEC_NOD     = "5. FITTING — NOD catalog (source of truth)";
-        private const string SEC_DIFF    = "6. RECONCILIATION";
-        private const string SEC_TABLE   = "2. FITTING TABLE — cell source";
+        private const string SEC_FIELDS  = "2. FITTING TABLE FIELDS";
+        private const string SEC_BLOCK   = "3. BLOCK";
+        private const string SEC_ATTR    = "4. ATTRIBUTES";
+        private const string SEC_XRECORD = "5. FITTING — Xrecord on block";
+        private const string SEC_NOD     = "6. FITTING — NOD catalog (source of truth)";
+        private const string SEC_DIFF    = "7. RECONCILIATION";
+        private const string SEC_TABLE   = "8. FITTING TABLE — cell source";
 
         #endregion
 
@@ -70,6 +71,12 @@ namespace MCG_FittingManagement.Services.FittingManagement.Properties
 
                     FittingRecord onBlock = btr != null ? FittingBlockXrecord.Read(tr, btr) : null;
                     FittingRecord inNod = ResolveNodRecord(tr, db, onBlock, btr);
+
+                    // Cùng 11 field/label mà cột Fitting Table đang dùng (Type/Source/View File
+                    // Name/Part Complete ID/Name/Description/Project Pos./UoM/Weight/Originator/
+                    // Created) — user chốt: muốn soi 1 block là thấy NGAY đúng những gì sẽ lên bảng,
+                    // không phải tự suy ra từ tên field kỹ thuật (Position/Mass/Designer/CreatedDate).
+                    AddAlignedFieldsSection(rows, br != null, inNod ?? onBlock);
 
                     AddRecordSection(rows, SEC_XRECORD, onBlock,
                         emptyNote: br == null
@@ -168,6 +175,49 @@ namespace MCG_FittingManagement.Services.FittingManagement.Properties
 
             return FittingCatalogStore.ReadAll(tr, db)
                 .FirstOrDefault(r => string.Equals(r.BlockName, btr.Name, StringComparison.OrdinalIgnoreCase));
+        }
+
+        /// <summary>
+        /// Cùng bộ field + LABEL với 11 cột cố định của Fitting Table (xem
+        /// <c>FittingTableWindow.FixedColumnHeaders</c>) — dùng label giống hệt để user không phải
+        /// tự dịch tên field kỹ thuật (Position/Mass/Designer/CreatedDate) sang tên cột thật.
+        /// </summary>
+        private static void AddAlignedFieldsSection(List<PropertyEntry> rows, bool isBlock, FittingRecord rec)
+        {
+            if (!isBlock)
+            {
+                rows.Add(new PropertyEntry(SEC_FIELDS, "(none)", "Not a block — cannot carry fitting data."));
+                return;
+            }
+            if (rec == null)
+            {
+                rows.Add(new PropertyEntry(SEC_FIELDS, "(none)", "This block has no fitting data yet."));
+                return;
+            }
+
+            rows.Add(new PropertyEntry(SEC_FIELDS, "Type", "Block"));
+            rows.Add(new PropertyEntry(SEC_FIELDS, "Source", rec.Source ?? ""));
+            rows.Add(new PropertyEntry(SEC_FIELDS, "View / File Name",
+                !string.IsNullOrWhiteSpace(rec.FileName) ? rec.FileName : rec.BlockName ?? ""));
+            rows.Add(new PropertyEntry(SEC_FIELDS, "Part Complete ID", rec.PartCompleteId ?? ""));
+            rows.Add(new PropertyEntry(SEC_FIELDS, "Name", rec.Name ?? ""));
+            rows.Add(new PropertyEntry(SEC_FIELDS, "Description", rec.Description ?? ""));
+            rows.Add(new PropertyEntry(SEC_FIELDS, "Project Pos.", rec.Position ?? ""));
+            rows.Add(new PropertyEntry(SEC_FIELDS, "UoM", rec.UoM ?? ""));
+            rows.Add(new PropertyEntry(SEC_FIELDS, "Weight", (string.IsNullOrWhiteSpace(rec.Mass) ? "0" : rec.Mass) + " kg"));
+            rows.Add(new PropertyEntry(SEC_FIELDS, "Originator", rec.Designer ?? ""));
+            rows.Add(new PropertyEntry(SEC_FIELDS, "Created", FormatCreatedDate(rec.CreatedDate)));
+        }
+
+        /// <summary>ISO 8601 → "yyyy-MM-dd HH:mm" giống mọi nơi khác trong app (Fitting Table,
+        /// dialog...). Giữ chuỗi gốc nếu không parse được — dữ liệu cũ có thể không đúng chuẩn ISO.</summary>
+        private static string FormatCreatedDate(string iso)
+        {
+            if (string.IsNullOrWhiteSpace(iso)) return "";
+            return DateTime.TryParse(iso, CultureInfo.InvariantCulture,
+                DateTimeStyles.RoundtripKind, out DateTime d)
+                ? d.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)
+                : iso;
         }
 
         private static void AddRecordSection(List<PropertyEntry> rows, string section,
@@ -295,6 +345,28 @@ namespace MCG_FittingManagement.Services.FittingManagement.Properties
             rows.Add(new PropertyEntry(SEC_TABLE, "Table", tag.TableTitle ?? ""));
             rows.Add(new PropertyEntry(SEC_TABLE, "Table ID", tag.TableGuid ?? ""));
             rows.Add(new PropertyEntry(SEC_TABLE, "Row key (Part ID)", tag.PartNumber ?? ""));
+
+            // GUID THẬT của fitting trong NOD — khác Row key ở chỗ không đổi dù Part ID bị sửa lại.
+            // Đây là khoá để tra cứu chính xác: dán vào ô tìm kiếm trên tab Fitting Manager
+            // (khớp CẢ Ô, không cần gõ dấu *) là nhảy thẳng tới đúng fitting.
+            //
+            // Rỗng ⇒ ô này thuộc bảng vẽ TRƯỚC bản vá gắn GUID (2026-08-13) — không lùi lại tra
+            // được, phải Insert lại bảng một lần để có GUID.
+            if (!string.IsNullOrWhiteSpace(tag.FittingGuid))
+            {
+                rows.Add(new PropertyEntry(SEC_TABLE, "Fitting GUID", tag.FittingGuid));
+            }
+            else
+            {
+                rows.Add(new PropertyEntry(SEC_TABLE, "Fitting GUID",
+                    "(not tagged — table was drawn before this was tracked; re-run Insert to add it)", true));
+            }
+
+            if (!string.IsNullOrWhiteSpace(tag.BlockGuid))
+            {
+                rows.Add(new PropertyEntry(SEC_TABLE, "Block GUID (this view)", tag.BlockGuid));
+            }
+
             rows.Add(new PropertyEntry(SEC_TABLE, "Field", tag.Field ?? ""));
             rows.Add(new PropertyEntry(SEC_TABLE, "Value when drawn", tag.Value ?? ""));
 
@@ -316,18 +388,24 @@ namespace MCG_FittingManagement.Services.FittingManagement.Properties
 
         /// <summary>
         /// Giá trị HIỆN TẠI trong catalog cho đúng field mà ô này vẽ ra. Null nếu không còn tìm
-        /// thấy fitting. Tra theo CẢ Part Complete ID lẫn File Name — bảng gom hàng theo Part ID
-        /// nhưng fitting thiếu Part ID thì dùng File Name làm khoá.
+        /// thấy fitting.
+        ///
+        /// Ưu tiên tra theo <see cref="FittingTableCellTag.FittingGuid"/> — đó là khoá THẬT, không
+        /// đổi dù Part ID có bị sửa lại sau này. Chỉ lùi về so PartNumber/FileName khi ô không có
+        /// GUID (bảng vẽ trước bản vá gắn GUID), và khi đó chấp nhận rủi ro Part ID trùng/đổi tên.
         /// </summary>
         private static string LookupCatalogValue(Transaction tr, Database db, FittingTableCellTag tag)
         {
+            string guid = (tag.FittingGuid ?? "").Trim();
             string key = (tag.PartNumber ?? "").Trim();
-            if (key.Length == 0) return null;
+            if (guid.Length == 0 && key.Length == 0) return null;
 
             foreach (FittingRecord r in FittingCatalogStore.ReadAll(tr, db))
             {
-                bool match = string.Equals(r.PartCompleteId ?? "", key, StringComparison.OrdinalIgnoreCase)
-                          || string.Equals(r.FileName ?? "", key, StringComparison.OrdinalIgnoreCase);
+                bool match = guid.Length > 0
+                    ? string.Equals(r.FittingGuid ?? "", guid, StringComparison.OrdinalIgnoreCase)
+                    : string.Equals(r.PartCompleteId ?? "", key, StringComparison.OrdinalIgnoreCase)
+                      || string.Equals(r.FileName ?? "", key, StringComparison.OrdinalIgnoreCase);
                 if (!match) continue;
 
                 switch ((tag.Field ?? "").ToLowerInvariant())

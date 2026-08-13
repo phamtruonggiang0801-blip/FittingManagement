@@ -14,7 +14,7 @@
 ## Chuẩn bị chung
 
 1. Khởi động lại AutoCAD (bắt buộc nếu đã NETLOAD bản khác trong phiên).
-2. `NETLOAD` → `bin\Debug\MCG_FittingManagement_20260813_133854.dll`
+2. `NETLOAD` → `bin\Debug\MCG_FittingManagement_20260813_170340.dll`
 3. Bật **DebugView** (Admin, *Capture Global Win32*), lọc chuỗi `[Fitting`.
 4. Mở một bản vẽ, `SAVEAS` ra bản copy tên **`T478_A.dwg`** (đặt tên rõ để lát nữa khỏi lẫn).
 5. Bản vẽ này cần **ít nhất 2 fitting, trong đó 1 fitting có ≥ 2 view block**
@@ -326,7 +326,7 @@ mở palette và Scan ở từng bản.
 
 **DLL cần nạp:**
 ```
-d:\Programming\MacGregor Automation\MCG_FittingManagement\bin\Debug\MCG_FittingManagement_20260813_133854.dll
+d:\Programming\MacGregor Automation\MCG_FittingManagement\bin\Debug\MCG_FittingManagement_20260813_170340.dll
 ```
 > **Phải khởi động lại AutoCAD** trước khi NETLOAD bản mới — .NET không cho unload assembly cũ
 > trong cùng phiên.

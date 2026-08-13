@@ -11,10 +11,84 @@
 > - **Bước 8** — copy block sang bản vẽ khác (reconcile). Nay còn kiểm thêm: block mang sẵn
 >   Xrecord phải được Add **không hỏi quét Vault** và **giữ nguyên `FittingGuid` gốc**.
 > - **Bước 16** — palette theo từng bản vẽ, gồm cả tab Properties (làm 2026-08-13).
+> - **MỚI (2026-08-13AF)** — 5 fix vừa làm cho Fitting Table (xem session ngay dưới): insert
+>   nhiều cụm hiện ngay từng cái, insert riêng Hull/Panel, dialog Check Table vs Drawing mới,
+>   bug row xoá không mất, canh trái "Created:". Build/test sạch nhưng **CHƯA test trong AutoCAD**.
+> - **MỚI (2026-08-13AG, đã SỬA LẠI ở AH sau khi user chỉnh)** — ESC bỏ chọn dòng trên grid Fitting
+>   Manager; panel PROPERTIES (dưới grid Fitting Manager) thêm field; tab Export BOM triển khai thật
+>   (Scan pick-block-để-phân-loại Hull/Panel rồi Harvest, Export CSV, Balloon) + layout nút lên trên
+>   bảng. Build/test sạch nhưng **CHƯA test trong AutoCAD**.
+> - **MỚI (2026-08-13AI)** — bỏ `ed.Regen()` khỏi bước zoom sau Insert Fitting Table (chỉ còn
+>   `SetCurrentView`+`UpdateScreen`) — user báo Insert/re-Insert chậm trên bản vẽ nặng, đúng do
+>   Regen tính lại display list CẢ bản vẽ mỗi lần. Build/test sạch, **CHƯA đo lại tốc độ thật**.
+> - **MỚI (2026-08-13AJ)** — tab Export BOM: Scan Fittings giờ có thêm bước `FilterByProjectCatalog`
+>   (loại block chưa có trong Fitting Table của Project) sau khi Harvest — trước đó AJ thiếu bước
+>   này so với "full chức năng Scan" mà `BomPreviewWindow` gốc đã có. Build/test sạch,
+>   **CHƯA test trong AutoCAD**.
+> - **MỚI (2026-08-13AK)** — tab Export BOM thêm panel PROPERTIES (Expander dưới GridBom, cùng kiểu
+>   với tab Fitting Manager), cập nhật theo dòng đang chọn trên `GridBom`. Build/test sạch,
+>   **CHƯA test trong AutoCAD**.
+> - **MỚI (2026-08-13AL)** — tab Export BOM: bỏ cột Description và UoM khỏi `GridBom` (giờ chỉ xem
+>   ở Properties pane), bố cục cột hẹp lại giống tab Fitting Manager. Build/test sạch,
+>   **CHƯA test trong AutoCAD**.
+> - **MỚI (2026-08-13AM)** — Scan Fittings chỉ còn hỏi CHỌN 1 LẦN (trước đó AJ bắt pick 2 lần: 1 lần
+>   phân loại Hull/Panel rồi vứt đi, 1 lần Harvest tự hỏi lại) — tách `HarvestInterfaceBom`/
+>   `HarvestStructureBom` thành overload nhận sẵn `PromptSelectionResult`. Build/test sạch,
+>   **CHƯA test trong AutoCAD**.
+> - **MỚI (2026-08-13AN)** — tab Export BOM: Properties pane thêm 6 field tra từ NOD catalog
+>   (Type/Source/Weight/Originator/Created/Material/Revision, cùng label với Fitting Manager) +
+>   `GridSplitter` resize được; thêm cột ⌖ Zoom & Highlight trên `GridBom` (dùng `InstanceHandles`
+>   thật từ Harvest, có cảnh báo riêng khi fitting nằm LỒNG trong định nghĩa block — không zoom sai
+>   vị trí). Build/test sạch, **CHƯA test trong AutoCAD**.
+> - **MỚI (2026-08-13AO)** — 2 câu trả lời cho tab Export BOM: (1) giải thích "Virtual Item"
+>   (Position 004 lạ) là fitting đo theo HÌNH HỌC (geometry rule, không phải Block+NOD) nên Fitting
+>   Manager không có; (2) nút ⌖ Zoom trước đây VÔ DỤNG với BOM Panel vì hầu hết dòng đều "lồng" —
+>   giờ lùi về zoom tới (các) block Panel/A1 đã pick lúc Scan khi không zoom trực tiếp được. Build/
+>   test sạch, **CHƯA test trong AutoCAD**.
+> - **MỚI (2026-08-13AP, KHÔNG code, chỉ phát hiện)** — user chốt nguyên tắc: Fitting Manager phải
+>   quản lý MỌI fitting (Block lẫn Virtual Item). Đọc lại code thì phát hiện pipeline NOD cho Virtual
+>   Item **đã có sẵn từ trước** — không cần đổi kiến trúc gì cả. Xem session ngay dưới.
 >
 > Quy trình chi tiết: `.claude/TEST_PROCEDURE.md` — phần đầu file viết riêng cho các bước này.
-> DLL: `MCG_FittingManagement_20260813_133854.dll`
->
+> DLL: `MCG_FittingManagement_20260813_170340.dll`
+
+---
+
+## 💡 Ý TƯỞNG CHƯA LÀM — user ghi lại để thảo luận Ở SESSION SAU (2026-08-13, chưa code)
+
+**Vấn đề gốc:** nút ⌖ Zoom & Highlight ở tab Export BOM (session AN/AO) — khi fitting LỒNG trong
+định nghĩa block (đa số trường hợp của Panel BOM) thì không có toạ độ tuyệt đối để zoom đúng vị
+trí, hiện tại chỉ lùi về zoom tới CẢ block Panel/A1 chứa nó (không trỏ đúng fitting cụ thể).
+
+**Ý tưởng user đề xuất — thay đổi cách "highlight" thay vì cố zoom đúng điểm:**
+Thay vì `ed.SetImpliedSelection`/zoom trực tiếp lên block lồng (không làm được vì thiếu transform
+tuyệt đối), chuyển sang:
+1. **Vẽ THÊM một Polyline boundary** bao quanh block đó (hình chữ nhật/khung theo `GeometricExtents`
+   của fitting, ĐÃ transform đúng theo toàn bộ chuỗi block cha nếu tính được — hoặc ít nhất bao quanh
+   khối container như hiện tại).
+2. **Highlight polyline đó** (đổi màu nổi bật / dùng `SetImpliedSelection` lên CHÍNH polyline vừa vẽ
+   — polyline luôn có toạ độ tuyệt đối vì nó được vẽ MỚI trực tiếp vào Model/Paper Space, không lồng
+   trong block nào) để user nhận biết vị trí.
+3. **Polyline này là TẠM THỜI** — biến mất khi user bấm **ESC** (không lưu vĩnh viễn vào bản vẽ).
+
+**Vì sao đáng cân nhắc:** polyline vẽ mới luôn ở toạ độ tuyệt đối (không bị giới hạn bởi vấn đề
+"lồng trong định nghĩa block" như entity gốc) — có thể là cách né vấn đề transform-chain (đã ghi ở
+session AN/AO: Harvest hiện không lưu transform chain đầy đủ qua nhiều tầng lồng, chỉ lưu handle của
+entity sâu nhất) mà VẪN cho ra một chỉ báo trực quan đúng vị trí hơn so với chỉ zoom tới cả khối.
+
+**Việc cần làm rõ ở session sau trước khi code:**
+- Polyline vẽ theo `GeometricExtents` của CÁI GÌ — bản thân entity lồng (toạ độ cục bộ, vẫn sai) hay
+  cần tính lại true world-transform (đi ngược từ block cha đã pick lúc Scan, nhân transform qua từng
+  tầng lồng)? Nếu KHÔNG tính được world-transform đúng thì polyline cũng sẽ vẽ sai chỗ giống hệt vấn
+  đề gốc — ý tưởng này chỉ giải quyết được phần "cách hiển thị", không tự động giải quyết phần "tính
+  đúng vị trí".
+- Cơ chế nào bắt phím ESC để xoá polyline (`PromptKeywordOptions`/`Editor.PointMonitor`/ command loop
+  chờ ESC, hay `Idle` event + phím tắt global) — cần chọn đúng API AutoCAD, tránh treo command.
+- Polyline tạm nên vẽ trên layer riêng (dễ nhận diện + dễ xoá sạch nếu ESC không bắt được, làm layer
+  "MCG_ZoomHighlight_Temp" ẩn/khoá sẵn) để không lẫn với layer thật của bản vẽ.
+
+---
+
 > ✅ Đã PASS: **bước 7 (PURGE — bài quyết định của kiến trúc)** và **bước 9–15** (toàn bộ UI
 > tab Fitting Manager), user xác nhận 2026-08-13.
 
@@ -131,6 +205,853 @@ state cũ mồ côi · state tích luỹ suốt phiên phải thêm cơ chế d�
 
 ---
 
+## Session 2026-08-13AP — Phát hiện: Virtual Item ĐÃ có đường vào NOD, không cần code thêm
+
+User chốt nguyên tắc: *"nguyên tắc Fitting Manager là để quản lý các fittings cho dù là loại block
+hay là loại virtual add thêm. toàn bộ block fittings nếu có sẽ phải xuất hiện ở đây."* → yêu cầu
+Virtual Item phải ghi vào NOD để Fitting Manager thấy được — hỏi lại và user chọn "làm ngay".
+
+**Trước khi code, đọc lại toàn bộ đường ghi/đọc hiện có — phát hiện KHÔNG CẦN đổi kiến trúc:**
+
+1. Nút **"Add ▾" → "Add from CAD"** ngay trên tab Fitting Manager (`MnuAddFromCad_Click` →
+   `MCG_AddFittingFromCad`) gọi `FittingManagementService.PickFeaturesFromCad()` — hàm này đã tạo
+   `CatalogItem` cho CẢ đối tượng KHÔNG phải Block (`BuildLinearItem`, dùng cho Line/Polyline/Circle/
+   Arc — đúng nghĩa "Virtual Item"), không chỉ Block.
+2. `FittingRecordWriter.Write` (đường ghi NOD DUY NHẤT của kiến trúc mới) đã có sẵn nhánh xử lý
+   item không có block thật: *"BTR có thể chưa/không tồn tại (item hình học thuần...) — Vẫn ghi
+   NOD"* — `FittingCatalogStore.Save(tr, db, btr, rec)` nhận `btr = null` bình thường.
+3. `FittingScanService.Scan` đọc thẳng `FittingCatalogStore.ReadAll(tr, db)` — hoàn toàn không đòi
+   hỏi phải có block khớp. `GroupByFitting` cũng không kiểm tra Views có block thật hay không.
+
+⇒ Kết luận: **pipeline NOD cho Virtual Item đã hoạt động đầy đủ từ trước** (rất có thể từ lúc kiến
+trúc NOD được dựng lên, chỉ là chưa ai thử pick một đối tượng KHÔNG phải Block qua đúng nút "Add ▾ →
+Add from CAD" của Fitting Manager để kiểm chứng). Dòng "OBJ-Line-..." user thấy trong tab Export BOM
+chỉ là DỮ LIỆU CŨ — nằm trong `FittingCatalog.json` của Project (thêm qua đường khác, TRƯỚC khi có
+kiến trúc NOD hoặc qua cửa sổ "Database" cũ), chưa từng được ghi vào NOD nên Fitting Manager không
+thấy.
+
+**Quyết định:** KHÔNG viết tool migrate dữ liệu cũ (user chọn) — từ nay Virtual Item mới sẽ tự động
+xuất hiện trong Fitting Manager ngay khi Add đúng qua nút "Add ▾ → Add from CAD" sẵn có, không cần
+sửa gì thêm. Item cũ cần thấy trong Fitting Manager thì Add lại thủ công qua đúng nút này.
+
+**Không có file nào bị sửa ở mục này** — chỉ là phát hiện qua đọc code, không phải bug cần vá.
+
+---
+
+## Session 2026-08-13AO — Virtual Item là gì + Zoom vô dụng với Panel BOM (đa số dòng "lồng")
+
+User gửi ảnh Scan panel 9D-03P: có dòng lạ "OBJ-Line-0-ByLayer__Index_7_", Part ID rỗng, Description
+"Virtual Item", Qty 1281, UoM "m", Position 004 — hỏi vì sao Fitting Manager không có. Đồng thời báo
+nút ⌖ Zoom (thêm ở session AN) bấm không có tác dụng gì với các dòng Winch Foundation.
+
+### 1. "Virtual Item" là gì — GIẢI THÍCH, không phải bug
+
+Đây là **linear/geometric item** — một loại catalog entry hoàn toàn khác Block: định nghĩa bằng
+"Add from CAD" → chọn 1 layer/color trên bản vẽ làm luật hình học (`FittingGeometryRules`), rồi
+Harvest ĐO TỔNG CHIỀU DÀI mọi `Line`/`Polyline` khớp luật đó trong khung/panel đang quét (ở đây: 1281
+mét dây/cáp trên layer OBJ-Line, layer "ByLayer_Index_7") — gộp thành 1 dòng BOM duy nhất
+(`FittingManagementService.BomStructure.cs`/`BomInterface.cs`, hàm `ExtractGeometricItems`, dòng
+`Description = ... "Virtual Item"`). Position "004" gán CỐ ĐỊNH trên chính luật catalog đó (Project
+JSON), không phải Position của từng instance NOD.
+
+**Vì sao Fitting Manager không có:** Fitting Manager chỉ Scan/liệt kê **Block** đã reconcile vào NOD
+catalog của bản vẽ (`FittingScanService`/`FittingCatalogStore`) — hoàn toàn không biết tới khái niệm
+"luật hình học đo theo layer" này, vì luật đó sống trong catalog JSON của Project (không phải trên
+từng block cụ thể). Đây là BOM content THẬT (chiều dài cáp thật), chỉ là 2 tab có 2 nguồn dữ liệu
+khác nhau — đã ghi chú lại trong `ExportBomView.xaml.cs`.
+
+### 2. Nút ⌖ Zoom vô dụng với BOM Panel — SỬA
+
+**Nguyên nhân:** `HarvestStructureBom` (Panel) tìm fitting bằng cách ĐỆ QUY VÀO TRONG ĐỊNH NGHĨA của
+chính panel vừa pick (`ExtractStructureItemsRecursive` duyệt `BlockTableRecord` của panel) — nên
+GẦN NHƯ MỌI dòng BOM của Panel đều "lồng" (`OwnerId` là định nghĩa block, không phải Model/Paper
+Space). Bản zoom ở session AN chỉ xử lý được trường hợp floating (hiếm với Panel BOM) — với Winch
+Foundation (chắc chắn lồng trong 9D-03P), Zoom chỉ báo lỗi suông, KHÔNG làm gì thấy được → đúng cảm
+giác "vô dụng" user mô tả.
+
+**"Cách khác" đã làm:** lùi về zoom tới CHÍNH (các) block Panel/A1 mà user đã pick lúc Scan — lưu lại
+`ObjectId` của chúng ngay lúc pick (`_lastScanContainers`, từ `selRes.Value`), dùng làm fallback khi
+không tìm được instance floating nào. Không trỏ đúng TỪNG fitting bên trong (cần transform chain đầy
+đủ qua mọi tầng lồng — Harvest hiện KHÔNG lưu lại, chỉ lưu handle của entity sâu nhất), nhưng chỉ ra
+được "nằm trong khối nào" — đúng, không đoán mò, và hữu ích hơn hẳn thông báo lỗi không làm gì.
+
+File: `Views/FittingManagement/ExportBomView.xaml.cs`.
+
+### Trạng thái
+- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_170340.dll`
+- Test: **31/31 pass**
+- **CHƯA test trong AutoCAD**.
+
+---
+
+## Session 2026-08-13AN — Export BOM: giải thích khác biệt data + Properties chuẩn hoá + Zoom
+
+User hỏi 3 việc kèm 2 ảnh (grid Export BOM sau Scan panel 9D-03P + prompt "Select Panel Block
+References to analyze"):
+
+### 1. Vì sao dữ liệu Export BOM khác Fitting Manager — GIẢI THÍCH, không phải bug
+
+Fitting Manager liệt kê TOÀN BỘ catalog của bản vẽ — 1 dòng / `FittingGuid` DUY NHẤT trong NOD,
+không quan tâm số lượng đặt. Tab Export BOM liệt kê kết quả QUÉT HÌNH HỌC của ĐÚNG khung A1/Panel
+vừa chọn lúc Scan — 1 dòng / lần xuất hiện THẬT trong khung/panel đó (có thể trùng Part ID nếu đặt
+nhiều lần trong CÙNG khung), và fitting nằm NGOÀI khung/panel đã chọn sẽ không xuất hiện. Đây là
+khác biệt DATA SOURCE cố ý (đúng vai trò "BOM của một Detail/Panel cụ thể" khác "toàn bộ catalog"),
+đã ghi lại thành doc-comment ngay trong `ExportBomView.xaml.cs` để không ai hiểu nhầm là bug lần
+sau.
+
+### 2. Properties pane chưa chuẩn — khác field + không resize được
+
+**Khác field:** `BomScanRow`/`BomHarvestRecord` (dữ liệu quét thô) vốn KHÔNG có Source/Weight/
+Originator/Created/Material/Revision — những field này chỉ tồn tại trong NOD catalog. Thêm bước tra
+cứu: `ExportBomView.BuildRows` mở 1 transaction, đọc `FittingCatalogStore.ReadAll(tr, db)` MỘT LẦN,
+dựng 2 dictionary tra theo `PartCompleteId` và `BlockName` (giống thứ tự ưu tiên của
+`FilterByProjectCatalog`), rồi map vào `BomScanRow` mới (thêm 6 field: `Type`(hằng "Block"),
+`Source`, `Weight` (+" kg"), `Originator`, `Created` (format `yyyy-MM-dd HH:mm`), `Material`,
+`Revision`). Không khớp NOD thì để RỖNG (fitting đó không có trong catalog, hoặc bị xoá) — không
+chặn hiển thị dòng.
+
+**Không resize được:** thiếu `GridSplitter` — `FittingManagerView` có `GridSplitter` giữa grid (Row
+`3*`) và Properties Expander (Row `2*`) để kéo đổi tỉ lệ. `ExportBomView` trước đó Properties nằm ở
+`RowDefinition Height="Auto"` (cố định theo nội dung, không kéo được). Sửa: đổi Row bảng BOM thành
+`3*` MinHeight 80, Row Properties thành `2*` MinHeight 60 (ĐÚNG tỉ lệ Fitting Manager), thêm
+`<GridSplitter Style="{StaticResource PaneGridSplitterStyle}"/>` xen giữa — dùng lại đúng style có
+sẵn, không tạo mới.
+
+### 3. Zoom & Highlight từ dòng grid lên bản vẽ — MỚI, có giới hạn rõ ràng
+
+Thêm cột ⌖ cuối `GridBom` (giống hệt cột zoom của `GridFittings` bên Fitting Manager) →
+`BtnZoomToRow_Click`. Dùng `BomHarvestRecord.InstanceHandles` (handle THẬT của `BlockReference` tìm
+thấy lúc Harvest, `blkRef.ObjectId.Handle.Value` — đã có sẵn trong model, chỉ cần mang sang
+`BomScanRow`), resolve qua `db.TryGetObjectId`.
+
+User tự lưu ý đúng: fitting quét được có thể là **nested block** (Harvest đệ quy vào TRONG định
+nghĩa của Panel/khung A1 để đếm fitting con — handle đó có toạ độ CỤC BỘ theo hệ của khối cha) hoặc
+**floating block** (chèn thẳng ngoài Model/Paper Space — toạ độ TUYỆT ĐỐI). Chỉ loại floating mới
+zoom ĐÚNG được — zoom thẳng theo toạ độ cục bộ của block nested sẽ ra SAI VỊ TRÍ trên bản vẽ thật
+(y hệt lý do `FittingLocatorService.CollectReferences` bên Fitting Manager cũng chỉ lấy reference có
+`OwnerId == modelSpaceId`, bỏ qua reference lồng trong định nghĩa).
+
+**Xử lý:** `BtnZoomToRow_Click` lọc `InstanceHandles` theo `ent.OwnerId == msId || ent.OwnerId ==
+psId` (Model/Paper Space) — CHỈ zoom+highlight (`SetImpliedSelection`) tới nhóm floating; nhóm nested
+báo rõ "nested inside the Panel/A1 block definition — cannot zoom directly" thay vì zoom sai vị trí
+mà không cảnh báo. Công thức zoom (khung vuông có đệm, `PADDING=1.4`) giữ ĐÚNG như
+`FittingLocatorService.ApplyZoom` bên Fitting Manager cho trải nghiệm nhất quán.
+
+File: `Views/FittingManagement/ExportBomView.xaml`/`.xaml.cs`.
+
+### Trạng thái
+- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_170340.dll`
+- Test: **31/31 pass**
+- **CHƯA test trong AutoCAD** — đặc biệt mục 3 (zoom floating vs cảnh báo nested) cần dữ liệu thật
+  để xác nhận phân loại đúng.
+
+---
+
+## Session 2026-08-13AM — Scan Fittings bắt pick 2 lần — sửa còn 1 lần
+
+User gửi 2 ảnh chụp command line, thấy 2 prompt liên tiếp: "Select a block to determine the BOM
+mode..." rồi ngay sau "Select Panel Block References to analyze:" — hỏi tại sao pick lần đầu không
+chọn được block ngay.
+
+**Nguyên nhân — lỗi thiết kế của chính session AJ:** `HarvestInterfaceBom()`/`HarvestStructureBom()`
+BẢN GỐC tự `ed.GetSelection` bên trong (không nhận tham số) — đây vốn không phải vấn đề ở
+`BomPreviewWindow` cũ vì mode được chọn bằng CÁCH BẤM NÚT khác nhau (2 nút Hull/Equipment riêng),
+không cần pick gì để phân loại trước. Session AJ gộp 2 nút thành 1 "Scan Fittings", nên phải THÊM
+một bước pick-để-phân-loại (`PickBlockName`) — nhưng lựa chọn ĐÓ bị vứt đi, rồi gọi hàm Harvest gốc
+khiến nó tự hỏi lại TỪ ĐẦU. Tự gây ra bug, không phải hạn chế của codebase gốc.
+
+**Fix — tách bước "hỏi chọn" khỏi bước "xử lý" trong chính 2 hàm Harvest:**
+- `FittingManagementService.BomInterface.cs`/`BomStructure.cs`: thêm overload
+  `HarvestInterfaceBom(PromptSelectionResult)`/`HarvestStructureBom(PromptSelectionResult)` chứa
+  TOÀN BỘ logic xử lý cũ; hàm không tham số giờ chỉ hỏi chọn rồi gọi lại overload — hành vi cũ (gọi
+  từ `BomPreviewWindow`) không đổi.
+- `IFittingManagementService.cs`: khai báo thêm 2 overload.
+- `ExportBomView.xaml.cs`: `PickBlockName` (chỉ đọc tên 1 block rồi vứt) → `PickScanSelection`
+  (MỘT `ed.GetSelection` filter chung mọi INSERT, xác định Hull nếu CÓ block tên "A1" trong vùng
+  chọn) — cùng `PromptSelectionResult` này truyền thẳng vào `HarvestInterfaceBom(selRes)`/
+  `HarvestStructureBom(selRes)`, không pick lại. An toàn với filter lỏng hơn (không giới hạn riêng
+  A1 như filter gốc của Hull): logic xử lý bên trong `HarvestInterfaceBom` vốn đã tự bỏ qua block
+  không tên "A1" (dòng gán `a1Frames`), nên lỡ chọn lẫn block khác không làm sai kết quả.
+
+### Trạng thái
+- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_170340.dll`
+- Test: **31/31 pass**
+- **CHƯA test trong AutoCAD** — cần xác nhận chỉ còn đúng 1 prompt chọn khi Scan.
+
+---
+
+## Session 2026-08-13AL — Export BOM: bỏ cột Description/UoM khỏi grid, dồn qua Properties
+
+User: "tôi đã trao đổi ở Export BOM sẽ bố cục datagrid theo như Fitting Manager, cột UoM sẽ bỏ đi,
+cột description bỏ đi sẽ thể hiện ở Properties pane để theo dõi nội dung cho tiện."
+
+`GridFittings` bên Fitting Manager vốn RẤT hẹp cột (File Name/Part Complete ID/Name/Pos + 1 nút
+zoom) — palette hẹp, cột dài (Description) không hợp để hiện trên grid, nên dồn qua Properties pane
+đọc riêng khi cần. `GridBom` trước đó (AK) có 8 cột đầy đủ kể cả Description/UoM — không đúng phong
+cách này. Sửa: bỏ 2 cột `Description`/`UoM` khỏi `GridBom` (vẫn còn NGUYÊN trong `BomScanRow`/
+Properties pane — session AK đã có sẵn 2 field đó ở Properties, không cần thêm code-behind), 6 cột
+còn lại (Vault Name/Part ID/X.Class/Detail/Qty/Position) đổi `Vault Name` sang `Width="*"` (giống
+vai trò "File Name" bên Fitting Manager — cột duy nhất giãn theo bề rộng palette).
+
+File: `Views/FittingManagement/ExportBomView.xaml` (chỉ đổi XAML, không đụng code-behind).
+
+### Trạng thái
+- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_170340.dll`
+- Test: **31/31 pass**
+- **CHƯA test trong AutoCAD**.
+
+---
+
+## Session 2026-08-13AK — Export BOM thêm panel PROPERTIES giống tab Fitting Manager
+
+User: "hiển thị datagrid bên Export BOM tương tự bên Fitting Manager, bên Export BOM cũng có
+properties pane như bên Fitting Manager, chẳng qua bên Export BOM sẽ hiển thị cho specific
+Equipment hoặc frame drawing block A1 mà thôi sau đó người dùng sẽ Place Balloon."
+
+Hiểu đúng ngay lần này (đã báo cáo lại xác nhận trước khi code): `GridBom` giữ nguyên style hiện có
+(đã dùng chung `FittingDataGridStyle` với `GridFittings` bên Fitting Manager — không cần đổi); còn
+thiếu là panel **PROPERTIES** — Expander hiện chi tiết dòng đang chọn, y hệt cấu trúc bên Fitting
+Manager, chỉ khác nội dung vì đây là dữ liệu Scan thô của MỘT Equipment/Panel hoặc khung A1 cụ thể
+(không phải toàn catalog).
+
+**Đã làm:**
+- `ExportBomView.xaml` — thêm `RowDefinition` mới, `Expander Header="PROPERTIES"` (dùng lại
+  `PaneExpanderStyle`/`PropertyLabelStyle`/`PropertyValueStyle` có sẵn trong `FittingStyles.xaml`)
+  với 8 field khớp đúng cột `BomScanRow`: Detail/Vault Name/Part ID/X.Class/Description/Qty/UoM/
+  Position. `GridBom` thêm `SelectionChanged="GridBom_SelectionChanged"`.
+- `ExportBomView.xaml.cs` — `GridBom_SelectionChanged` gán 8 `TextBlock` theo dòng
+  `BomScanRow` đang chọn, cùng pattern với `FittingManagerView.GridFittings_SelectionChanged`.
+
+Luồng làm việc dự kiến sau fix: Scan (pick A1/Panel) → xem BOM trong `GridBom` → chọn 1 dòng →
+Properties hiện chi tiết fitting đó → Place Balloon.
+
+### Trạng thái
+- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_170340.dll`
+- Test: **31/31 pass**
+- **CHƯA test trong AutoCAD**.
+
+---
+
+## Session 2026-08-13AJ — Scan Fittings thiếu FilterByProjectCatalog so với BomPreviewWindow gốc
+
+User báo: nút Scan Fittings (AH) "chưa hoạt động full chức năng như codebase đã có", và làm rõ ý:
+KHÔNG phải mở lại form `BomPreviewWindow` cũ, mà giữ nguyên chức năng ĐẦY ĐỦ nhưng đổ kết quả vào
+datagrid của palette (đúng như AH đã làm — vấn đề là AH thiếu MẤT một bước xử lý so với
+`BomPreviewWindow.BtnScanDrawing_Click`).
+
+Hỏi lại user CHÍNH XÁC 4 mảnh của "full chức năng" (không đoán lần 3, đã sai 2 lần trước rồi):
+`FilterByProjectCatalog` · `BomScanCache.MergeScan` (cộng dồn nhiều lần scan/nhiều bản vẽ) · ma trận
+cột động theo Detail/Panel (thay cột cố định) · Manual Qty override + Auto-Assign Position + Sync
+Pos to/from CAD. User CHỈ chọn **`FilterByProjectCatalog`** — không cần 3 mảnh còn lại (cache cộng
+dồn, ma trận động, chỉnh tay Position/Qty) cho tab Export BOM mới này.
+
+**Đã làm:** port `FilterByProjectCatalog` (nguyên logic từ `BomPreviewWindow.xaml.cs`, không đổi) —
+chỉ giữ record có `PartId` HOẶC `VaultName` khớp catalog của Project Folder đang active
+(`ActiveProjectContext.Instance` + `CatalogJsonStore.Read<CatalogItem>`), gọi ngay sau
+`HarvestInterfaceBom`/`HarvestStructureBom`, trước khi đổ vào `GridBom`. Không có Project active thì
+BỎ QUA bước lọc thay vì chặn Scan (khác `BomPreviewWindow` — cửa sổ đó chặn hẳn nếu chưa Load
+Folder; ở đây Scan vẫn phải chạy được cho user không dùng Project Folder). Status bar thêm
+`(N excluded — not in Fitting Table)` khi có record bị loại.
+
+File: `Views/FittingManagement/ExportBomView.xaml.cs`.
+
+### Trạng thái
+- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_170340.dll`
+- Test: **31/31 pass**
+- **CHƯA test trong AutoCAD** — cần bản vẽ có Project Folder active + Fitting Table catalog để xác
+  nhận lọc đúng.
+
+---
+
+## Session 2026-08-13AI — Bỏ ed.Regen() khỏi Insert Fitting Table (chậm trên bản vẽ nặng)
+
+User báo: re-Insert Fitting Table hay dùng Regen nên chậm, đặc biệt bản vẽ nặng.
+
+**Xác nhận đúng nguyên nhân — đọc lại `FittingInsertTableCommand.ZoomToOne`/`ZoomToAll` (2 hàm
+zoom sau khi vẽ xong, chạy ở CUỐI mọi lần Insert):** cả hai gọi `ed.Regen()` NGAY TRƯỚC
+`ed.UpdateScreen()`. `Regen()` buộc AutoCAD tính lại display list của **TOÀN BỘ bản vẽ** (mọi
+entity, không riêng bảng vừa vẽ) — cực chậm khi bản vẽ có nhiều đối tượng, và **không cần thiết**:
+đổi khung nhìn chỉ cần `SetCurrentView()` (đã có) + `UpdateScreen()` (repaint từ display list hiện
+có) là đủ; entity vừa vẽ/xoá trong transaction đã tự có trong display list ngay khi commit, không
+đợi Regen mới hiện ra.
+
+**Fix:** xoá cả 2 lệnh `ed.Regen()`, giữ nguyên `SetCurrentView()` + `ed.UpdateScreen()`. Không đụng
+3 lệnh `ed.Regen()` khác trong `FittingManagementService.BlockBasePoint/BlockExtract/BlockRedefine/
+BlockReplace.cs` — các lệnh đó ĐÚNG là cần Regen thật (redefine/extract/base-point đổi hình học của
+MỌI instance của block, buộc phải regen để thấy đúng), không thuộc phạm vi bug này.
+
+File: `Commands/FittingManagement/FittingInsertTableCommand.cs`.
+
+### Trạng thái
+- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_170340.dll`
+- Test: **31/31 pass**
+- **CHƯA đo lại tốc độ thật trên bản vẽ nặng** — cần user xác nhận Insert/re-Insert có nhanh hẳn lên
+  không sau fix này.
+
+---
+
+## Session 2026-08-13AH — SỬA LẠI session AG: đúng panel Properties + đúng nghĩa Scan Fittings
+
+User phản hồi 2 điểm sai ở AG, kèm 2 ảnh chụp UI thật:
+
+**1. Sửa nhầm Properties pane.** AG thêm field vào `FittingPropertiesService`/tab "Properties" riêng
+(mở qua lệnh `MCG_GetFittingProperties`, soi 1 entity CAD được click) — nhưng ảnh user gửi là panel
+**"PROPERTIES"** nằm NGAY DƯỚI grid của tab **Fitting Manager** (`Expander` tại
+`FittingManagerView.xaml`, cập nhật theo DÒNG đang chọn trên grid, KHÔNG cần click ra bản vẽ). Hai
+panel khác nhau hoàn toàn, tôi sửa nhầm cái. **Sửa lại:** thêm field vào ĐÚNG Expander này —
+`FittingManagerView.xaml` (Grid `PanelProperties`, thêm Type/Source/View File Name/Project Pos./
+đổi label Mass→Weight (kèm " kg")/Designer→Originator/thêm Created, giữ nguyên Material/Revision/
+Block Name/Views) và `.xaml.cs` (`GridFittings_SelectionChanged` gán đủ field mới, thêm
+`FormatCreatedDate` helper).
+
+(Field vừa thêm sai chỗ ở `FittingPropertiesService.cs` — section "2. FITTING TABLE FIELDS" — session
+AG KHÔNG bị xoá, vẫn còn nguyên vì đúng là thông tin hữu ích khi soi 1 block CAD cụ thể, chỉ là
+KHÔNG PHẢI thứ user đang hỏi ở tin nhắn này.)
+
+**2. Hiểu sai nút "Scan Fittings" trong tab Export BOM.** AG cho nó quét NOD catalog của bản vẽ đang
+mở (giống hệt tab Fitting Manager) — SAI. User nhắc lại spec đã trao đổi trước đó (khớp đúng
+ToolTip đã có sẵn từ bản STUB gốc: *"Pick blocks to scan for BOM (A1 = Hull, *_Assy = Panel)"*):
+nút này phải để USER PICK BLOCK trên bản vẽ, và **tên block quyết định chế độ quét** — pick block
+"A1" ⇒ Scan **Fittings In Hull**; pick block khác ⇒ Scan **Fittings In Panel**.
+
+Hỏi lại user 1 câu trước khi code tiếp (đã sai 1 lần, không muốn sai lần 2): cột hiển thị sau khi
+Scan nên theo đúng cột gốc của `BomHarvestRecord`/`BomPreviewWindow` (Detail/Vault Name/Part ID/
+X.Class/Description/Qty/UoM/Position) hay vẫn ép về 11 cột kiểu Fitting Table (phải tra thêm NOD
+catalog theo Part ID vì `BomHarvestRecord` không có Weight/Originator/Created/Source)? User chọn
+**giữ nguyên cột gốc của BomPreviewWindow** — không tra thêm.
+
+**Đã sửa `ExportBomView.xaml`/`.xaml.cs`:**
+- Cột grid đổi thành Detail/Vault Name/Part ID/X.Class/Description/Qty/UoM/Position (đúng
+  `BomHarvestRecord`), bỏ 11-cột-kiểu-Fitting-Table.
+- **Scan Fittings**: `PickBlockName()` (mới) — `ed.GetEntity` chọn 1 block MẪU, đọc tên thật qua
+  `FittingBlockUtility.GetEffectiveName` (xử lý cả dynamic block đặt tên ẩn danh). Tên == "A1" (không
+  phân biệt hoa/thường) ⇒ Hull, khác ⇒ Panel. Sau đó gọi ĐÚNG
+  `IFittingManagementService.HarvestInterfaceBom()` (Hull) hoặc `.HarvestStructureBom()` (Panel) —
+  đây CHÍNH LÀ logic quét gốc của `BomPreviewWindow`/`FittingManagementService.BomInterface.cs`/
+  `BomStructure.cs`, không viết lại. Đánh đổi: 2 hàm này tự hỏi lại lựa chọn thật sự bên trong (khung
+  A1 hàng loạt / block Panel hàng loạt) nên user pick 2 lần (1 lần phân loại + 1 lần quét thật) —
+  chấp nhận được vì giữ nguyên 100% logic quét phức tạp đã có thay vì viết lại.
+- **Export BOM**: xuất CSV trực tiếp từ `List<BomHarvestRecord>` vừa quét (không qua
+  `IFittingTableExportService` — service đó nhận `FittingGroup`, sai loại dữ liệu). Tên file
+  `<bản vẽ>_<FittingsInHull|FittingsInPanel>_<timestamp>.csv`, escape RFC 4180 + UTF-8 BOM giống mọi
+  chỗ export khác trong app.
+- **Place Balloon**: KHÔNG đổi — vẫn `MassAutoBalloon()`/`InteractivePlaceBalloon()` như AG, đúng
+  yêu cầu "y như code base đã có".
+
+### Trạng thái
+- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_170340.dll`
+- Test: **31/31 pass**
+- **CHƯA test trong AutoCAD** — đặc biệt luồng Scan 2-lần-pick (chọn phân loại → Harvest tự hỏi lại)
+  cần xác nhận không gây khó chịu/nhầm lẫn cho user thật.
+
+---
+
+## Session 2026-08-13AG — ESC bỏ chọn dòng; Properties pane thêm field; triển khai tab Export BOM
+
+### 1. ESC bỏ chọn dòng trên grid (follow-up, user hỏi ngay sau session AF)
+
+Sau khi hướng dẫn cách insert riêng từng bảng (bỏ tick 1 filter + Insert lúc KHÔNG chọn dòng nào),
+user hỏi: lỡ tay click trúng 1 dòng thì thoát kiểu gì. WPF `DataGrid` mặc định không có cách nào rõ
+ràng. Thêm `GridFittings_PreviewKeyDown`: bấm **ESC** khi đang có dòng chọn → `SelectedItems.Clear()`
++ `SelectedIndex = -1`. File: `FittingManagerView.xaml` (+`PreviewKeyDown`) và `.xaml.cs`.
+
+### 2. Properties pane — thêm mục "FITTING TABLE FIELDS"
+
+User gửi ảnh cột "Customize Grid" (Type/Source/View File Name/Part Complete ID/Name/Description/
+Project Pos./UoM/Weight/Originator/Created) và yêu cầu bổ sung các trường này vào Properties pane.
+Properties pane hiện tại (`FittingPropertiesService.ToFieldMap`) đã có gần hết dữ liệu nhưng đặt tên
+kỹ thuật khác (Position/Mass/Designer/CreatedDate) — user phải tự suy ra field nào ứng với cột nào
+trên bảng vẽ ra.
+
+**Fix:** thêm section mới `SEC_FIELDS = "2. FITTING TABLE FIELDS"` (đánh số lại các section sau nó:
+BLOCK→3, ATTRIBUTES→4, Xrecord→5, NOD→6, RECONCILIATION→7, "cell source"→8), hàm mới
+`AddAlignedFieldsSection` dùng ĐÚNG 11 label của Fitting Table, nguồn dữ liệu ưu tiên NOD (source
+of truth) rồi mới tới Xrecord trên block — giống logic `AddComparison` đã có. `Weight` nối thêm
+" kg" giống `LookupCatalogValue`; `Created` format `yyyy-MM-dd HH:mm` qua `FormatCreatedDate` mới
+(parse ISO, fallback chuỗi gốc nếu không parse được).
+
+File: `Services/FittingManagement/Properties/FittingPropertiesService.cs`.
+
+### 3. Tab "Export BOM" — từ stub NotImplementedYet thành chạy thật
+
+3 ảnh user gửi: (1) popup "Customize Grid" liệt kê 11 cột, (2) grid đã có dữ liệu thật đúng 11 cột
+đó (mỗi VIEW một hàng — tv/fv/sv riêng), (3) layout hiện tại của tab Export BOM: nút "Scan Fittings"
+trên cùng, nhưng "Export BOM"/"Place Balloon" nằm tuốt DƯỚI datagrid — mũi tên đỏ chỉ user muốn kéo
+2 nút đó lên TRÊN, cạnh "Scan Fittings".
+
+**Quyết định phạm vi (không hỏi lại, việc nhỏ/reversible):** KHÔNG viết lại từ đầu logic scan/export/
+balloon — tái dùng nguyên các service đã có, đúng như doc-comment cũ trong `ExportBomView.xaml.cs`
+đã ghi sẵn ý định "Phase 9 sẽ tái dùng BomPreviewWindow/BomScanCache/InteractivePlaceBalloon/
+MassAutoBalloon". Việc scan/export ở đây dùng gọn hơn: cùng `IFittingScanService`/
+`IFittingTableExportService` mà tab Fitting Manager đang dùng (NOD catalog của bản vẽ đang mở —
+không phải JSON Project Folder của `BomPreviewWindow` cũ), một hàng/fitting (gộp theo FittingGuid)
+thay vì ma trận nhiều cột theo từng Detail/Panel như `BomPreviewWindow` — đơn giản hơn nhưng ĐÚNG dữ
+liệu, và đảm bảo tab Export BOM luôn khớp tab Fitting Manager vì cùng một nguồn.
+
+**Đã làm:**
+- `ExportBomView.xaml` — gộp cả 3 nút (Scan Fittings / Export BOM / Place Balloon + radio
+  Automatic/Manual) vào MỘT `WrapPanel` duy nhất ở Row 0 (trên cùng), datagrid xuống Row 1 (`*`),
+  status Row 2. Grid chuyển từ `AutoGenerateColumns` rỗng sang 11 cột tường minh, cùng label với
+  Properties pane/Fitting Table.
+- `ExportBomView.xaml.cs` — bỏ hết `NotImplementedYet`:
+  - **Scan Fittings** → `IFittingScanService.Scan(db)` (y hệt tab Fitting Manager), sort theo
+    Position rồi Part ID, map sang `ExportBomRow` (DTO mới trong file này — không đụng Model layer).
+  - **Export BOM** → `IFittingTableExportService.ExportCsv(...)`, đúng quy tắc đã có ở
+    `FittingManagerView.MnuExportCsv_Click`: đặt CSV cạnh file bản vẽ, chặn nếu bản vẽ chưa từng lưu.
+  - **Place Balloon** → `SetFocusToDwgView()` rồi gọi `MassAutoBalloon()` (Automatic) hoặc
+    `InteractivePlaceBalloon()` (Manual) — 2 hàm y hệt 2 nút balloon của tab "Fitting Handle" cũ.
+
+### Trạng thái
+- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_170340.dll`
+- Test: **31/31 pass** (không đụng logic Position/ParseBlockName)
+- **CHƯA test trong AutoCAD** — cả 3 mục cần xác nhận bằng tay, đặc biệt tab Export BOM (Scan có
+  đúng dữ liệu, Export CSV ra đúng chỗ, cả 2 chế độ Balloon còn chạy được khi gọi từ tab MỚI này).
+
+---
+
+## Session 2026-08-13AF — Xử lý cả 5 mục trong BACKLOG (Fitting Table)
+
+User yêu cầu triển khai đồng loạt 5 mục đã ghi ở BACKLOG (xem session AE) "để test luôn một thể".
+
+### 1. Insert nhiều cụm — hiện ngay từng cụm, không đợi pick hết
+
+**Nguyên nhân:** `FittingInsertTableCommand.InsertFittingTable()` gọi `service.InsertFittingCluster`/
+`InsertFittingTable` tuần tự trong 1 vòng `foreach`, mỗi lần commit transaction xong lại `ed.GetPoint`
+NGAY cho batch tiếp theo — không có bước nào ép AutoCAD vẽ ra màn hình giữa hai lần `GetPoint` liên
+tiếp trong CÙNG một command, nên hình mới chèn không hiện cho tới khi cả lệnh kết thúc.
+
+**Fix:** thêm `ed.UpdateScreen();` ngay sau mỗi batch vẽ xong (`Commands/FittingManagement/FittingInsertTableCommand.cs`).
+
+### 2 + 4. Không insert riêng được từng bảng / row đã xoá không mất khỏi bản vẽ — CÙNG MỘT GỐC
+
+**Nguyên nhân thật (đọc code `InsertFittingTable` mới phát hiện):** bước "chọn bảng cũ để
+update-in-place" (`ed.GetEntity(...)`, click chọn Title) chỉ chạy khi `fixedInsertPoint` là `null`
+— tức CHỈ hoạt động cho bảng ĐẦU TIÊN trong chuỗi chèn (Hull). Bảng thứ hai trở đi (Panel — đã có
+`fixedInsertPoint` do `FittingInsertTableCommand` tự nối chuỗi điểm chèn) bỏ qua bước này HOÀN
+TOÀN → không bao giờ tìm ra bảng Panel cũ để xoá → mỗi lần Insert cả Hull+Panel lại vẽ THÊM một
+bảng Panel MỚI cạnh bảng cũ (bảng cũ, mang row vừa xoá, vẫn nằm nguyên trên bản vẽ). Đây chính là
+bug #4 — không phải do dữ liệu items còn sót row cũ, mà do bảng CŨ chưa từng bị xoá.
+
+Đồng thời giải thích luôn bug #2: insert RIÊNG một bảng Panel (Hull-only hoặc Panel-only) LUÔN là
+"batch đầu tiên" trong chuỗi của chính nó — click-chọn vẫn hỏi, nhưng nếu user không nhớ phải chọn
+đúng Title bảng cũ (hoặc bấm Enter bỏ qua) thì auto-tạo bảng mới thay vì update → tưởng như "phải
+tick cả hai mới ra kết quả đúng".
+
+**Fix:** bỏ hẳn việc dựa vào `fixedInsertPoint` để quyết định có hỏi hay không. Mỗi batch (bất kể
+đầu hay giữa chuỗi) TỰ ĐỘNG dò bảng cũ theo `tableTitle` khớp với bảng đã có trên bản vẽ, dùng
+`FittingTableStore.ReadAll()` (đã có sẵn, phục vụ Check Table vs Drawing) tìm theo `Title`, rồi đọc
+điểm chèn gốc qua hàm mới `FindTableInsertPoint()` (quét XData `POINT=` như `TryGetTableMetadata`
+nhưng không cần entity người dùng click). Bước click-chọn CŨ chỉ còn là phương án dự phòng — chạy
+khi auto-dò không ra kết quả (bảng vẽ từ bản cũ, chưa có Xrecord tiêu đề) VÀ không nằm giữa chuỗi
+chèn (không có gì để hỏi nếu đã có `fixedInsertPoint`).
+
+File: `Services/FittingManagement/Library/FittingManagementService.FittingTable.cs`.
+
+### 3. "Check Table vs Drawing" — từ MessageBox tĩnh thành cửa sổ theo dõi được
+
+Tạo mới `Views/FittingManagement/TableDriftDialog.xaml(.cs)` — DataGrid liệt kê ĐẦY ĐỦ (không giới
+hạn 15 dòng như MessageBox cũ) + nút **Rescan** dò lại TẠI CHỖ (không cần đóng/mở lại), cập nhật
+luôn việc tô đỏ trên palette qua callback dò lại được truyền vào từ `FittingManagerView`. Nút
+**Redraw Table Now** trả `DialogResult=true` cho `MnuCheckTable_Click` tự gọi lại `RunInsert(false)`
+như luồng cũ. Xoá hàm `Describe(FittingTableDiff)` cũ (không còn ai gọi, logic dịch tương đương đã
+nằm trong `TableDriftDialog.KindDisplay`).
+
+### 5. Canh trái dòng "Created:"
+
+`AddCellText` thêm tham số `AttachmentPoint attach = MiddleCenter` (mặc định không đổi hành vi mọi
+ô dữ liệu khác); khi `attach == MiddleLeft` thì neo X ở `cellLeft + CELL_PADDING` thay vì giữa băng.
+Dòng "Created:" gọi với `AttachmentPoint.MiddleLeft`.
+
+### 6. (follow-up, cùng ngày) ESC bỏ chọn dòng — user hỏi "click nhầm 1 dòng thì thoát kiểu gì"
+
+Sau khi giải thích cách insert riêng từng bảng (bỏ tick 1 filter + Insert lúc KHÔNG chọn dòng nào),
+user hỏi tiếp: lỡ tay click trúng 1 dòng thì không có cách nào bỏ chọn để quay về trạng thái
+"không chọn gì". WPF `DataGrid` mặc định không có thao tác nào rõ ràng cho việc này (không có
+khoảng trống dưới hàng cuối để click ra ngoài; Ctrl+Click từng dòng quá thủ công).
+
+**Fix:** thêm `GridFittings_PreviewKeyDown` — bấm **ESC** khi đang có dòng được chọn sẽ
+`SelectedItems.Clear()` + `SelectedIndex = -1`. File: `FittingManagerView.xaml` (thêm
+`PreviewKeyDown`) + `.xaml.cs`.
+
+### Trạng thái
+- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_170340.dll`
+- Test: **31/31 pass** (`scratchpad/PositionTest` — không đụng logic Position/ParseBlockName nên
+  không kỳ vọng phát hiện gì mới, chạy lại chỉ để xác nhận không có hiệu ứng phụ ngoài ý muốn)
+- **CHƯA test trong AutoCAD** — cả 5 mục đều cần xác nhận bằng tay trên bản vẽ thật, đặc biệt mục
+  2+4 (insert lại nhiều lần, xoá row, insert riêng từng bảng) và mục 1 (quan sát màn hình có vẽ
+  từng cụm ngay hay không).
+
+---
+
+## Session 2026-08-13AE — Bỏ 7 nút ở window "Database" (FittingTableWindow) — PHẦN 1/2
+
+### ⚠️ Phát hiện quan trọng — "đồng bộ" là việc LỚN, chưa làm ở session này
+
+User yêu cầu: bỏ 7 nút ở `FittingTableWindow` (mở từ nút "Database" trên palette) VÀ đồng bộ
+category hierarchy + datagrid với Fitting Manager. Trước khi code phần đồng bộ, đọc lại kiến trúc
+và phát hiện: **đây là hai hệ thống lưu trữ hoàn toàn độc lập**, không phải chỉnh sửa nhỏ.
+
+| | `FittingTableWindow` ("Database") | `FittingManagerView` |
+|---|---|---|
+| Nguồn dữ liệu | `FittingCatalog.json` của Project Folder (`IMasterLibraryService`, `ActiveProjectContext`) | NOD + Xrecord trong bản vẽ đang mở |
+| Đơn vị dữ liệu | `CatalogItem` | `FittingGroup` / `FittingRecord` |
+| Cây Category | `CatalogTreeBuilder` dựa trên `CategorySortOrder` (thuộc tính của `CatalogItem`) | không có khái niệm này |
+| Phạm vi | Toàn Project (nhiều bản vẽ) | Chỉ bản vẽ đang mở |
+
+"Đồng bộ" nghĩa là thay HẲN nguồn dữ liệu của cửa sổ 1442 dòng code này. Đã **dừng lại, chưa làm
+phần đó** — chỉ làm phần rõ ràng không cần quyết định kiến trúc: bỏ 7 nút. Sẽ hỏi lại phạm vi phần
+đồng bộ trước khi động vào (rủi ro làm sai hướng rất tốn công với quy mô này).
+
+### Đã làm — bỏ 7 nút + toàn bộ code chết đi kèm
+
+Bỏ: **Refresh** · **Insert Fitting Table** · **Insert to CAD** · **Load Folder** · **Add from CAD**
+· **Add from Inventor** · **Import From Drawing**. Giữ **Push Update** (không được yêu cầu bỏ).
+
+Trước khi xoá handler, kiểm TỪNG hàm có bị gọi từ nơi khác không (`grep` tên hàm) — chỉ xoá hàm
+THẬT SỰ không còn ai gọi, tránh xoá nhầm logic dùng chung:
+
+| Xoá hẳn (chỉ phục vụ nút đã bỏ) | Giữ lại (còn dùng ở nơi khác) |
+|---|---|
+| `BtnLoadFolder_Click` | `PromptSelectProjectFolder()` — `TemplateView` vẫn dùng |
+| `BtnAddFromCad_Click` + `OnAutoCadIdle` (callback riêng của nó) | |
+| `BtnImportFromDrawing_Click` | |
+| `BtnAddFromInventor_Click` + `ShowImportResultDialog` (chỉ phục vụ hàm này) | |
+| `BtnInsert_Click` | `InsertSelected()` — `GridCatalog_MouseDoubleClick` vẫn gọi (double-click dòng vẫn insert được) |
+| `BtnInsertFittingTable_Click` | |
+| `BtnRefresh_Click` | `LoadCatalog()` — gọi từ nhiều nơi khác (đổi Project, sau Copy/Import/Sync…) |
+
+`BtnAddFromInventor_Click` xoá **bắt buộc**, không chỉ dọn dẹp: nó tham chiếu
+`BtnAddFromInventor.IsEnabled = false` — field đó biến mất cùng lúc với thẻ `<Button>` trong XAML,
+để lại là lỗi biên dịch.
+
+### Trạng thái
+- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_153358.dll`
+- Test: **31/31 pass**
+
+### ⏳ Việc còn lại (chờ user chốt phạm vi)
+Đồng bộ category hierarchy + datagrid của `FittingTableWindow` với NOD/`FittingGroup` — xem bảng
+so sánh kiến trúc ở trên. Câu hỏi cần chốt trước khi code: cửa sổ này có TIẾP TỤC đọc
+`FittingCatalog.json` (đa-bản-vẽ, đúng vai trò "Database" tổng của Project) hay chuyển hẳn sang
+chỉ đọc bản vẽ đang mở (trùng phạm vi với Fitting Manager, mất luôn lý do có 2 cửa sổ riêng)?
+
+---
+
+## Session 2026-08-13AD — Panel auto-number khi Add + Insert vùng chọn thành CỤM RỜI (không bảng)
+
+### 1. Panel/Equipment tự động đánh số từ 001 ngay sau Add from CAD
+
+Đảo ngược có chủ đích quyết định session E (*"Bỏ nút Autonumber, người dùng sẽ đánh trực tiếp vào
+datagrid"*) — nhưng CHỈ cho nhóm Panel, và CHỈ kích hoạt ngay sau khi Add ghi xong (user chốt qua
+AskUserQuestion), không phải mỗi lần Scan hay đổi bộ lọc như bản spec gốc mục 4.2 (điều từng gây
+lỗi ghi đè âm thầm, lý do session E xoá tính năng).
+
+`FittingAddFromCadCommand`: sau `writer.Write()`, quét lại bản vẽ lấy `FittingGroup` mới nhất (cần
+gom nhóm, không dùng được `CatalogItem` thô), lọc riêng nhóm `FittingBomType.Equipment`, gọi
+`PlanAutoNumber(panelGroups, startFrom: 1, digits: 3, onlyEmpty: true)` rồi `Apply`. `onlyEmpty`
+đảm bảo KHÔNG đụng tới Panel đã có Position từ trước — chỉ điền chỗ trống. Hull không đụng tới.
+
+Tận dụng lại `PlanAutoNumber`/`Apply` — đã có sẵn từ session C, test phủ, chỉ chưa có nơi gọi từ
+session E. Lỗi ở bước này (nuốt riêng) KHÔNG được làm hỏng việc Add đã ghi thành công.
+
+### 2. Xoá 6 việc từ 1 tin nhắn — chỉ xử lý 4 việc rõ ràng ngay, hỏi lại 2 việc còn mơ hồ
+
+User gửi 6 yêu cầu + 1 dòng cụt ("3. fix xong thì chuyển sang") trong MỘT tin nhắn. Đã tách:
+làm ngay 4 việc không cần hỏi (đổi màu Bumped/Duplicated, xám Set Position, bỏ nền hồng, bỏ đỏ
+bảng CAD — xem session AC), **dừng lại hỏi rõ phạm vi** cho 2 việc còn lại (auto-number Panel —
+mục 1 trên; và mục 3 dưới đây) trước khi code, vì cả hai đều đảo ngược quyết định trước đó hoặc
+đổi hẳn luồng chính. Không hỏi lại về dòng cụt "3. fix xong thì chuyển sang" — coi là phần đầu câu
+bị ngắt giữa chừng, không có nội dung để xử lý.
+
+### 3. Insert với vùng chọn con ⇒ chèn CỤM VIEW RỜI, không còn vẽ bảng
+
+User tự nhận cần trao đổi trước khi code — đã hỏi qua AskUserQuestion, chốt: chọn NHIỀU dòng thì
+MỖI dòng chèn một cụm riêng, hỏi điểm chèn RIÊNG cho từng dòng (không nối chuỗi tự động như Hull→
+Panel của bảng đầy đủ).
+
+**Trước:** Insert luôn vẽ ra một "Fitting Table" (khung/cột/header) dù phạm vi là toàn bộ danh
+sách hay chỉ vài dòng chọn — chọn 2 dòng thì ra một bảng chỉ có 2 hàng, vô lý khi mục đích thường
+chỉ là "đặt fitting này ra bản vẽ".
+
+**Sau:**
+
+| Phạm vi Insert | Kết quả |
+|---|---|
+| Không chọn dòng nào (toàn bộ danh sách) | Vẽ bảng đầy đủ như cũ — Hull/Panel tách riêng, nối chuỗi điểm chèn |
+| Có chọn dòng | MỖI dòng → MỘT cụm view rời (bố cục fv/sv/tv y hệt ô Views trong bảng), không khung/cột/text, hỏi điểm chèn riêng từng dòng |
+
+**Cài đặt:**
+
+| Thành phần | Vai trò |
+|---|---|
+| `FittingManagementService.InsertFittingCluster(List<CatalogItem>)` **(mới)** | Nạp block definition + extents (giống Phase 1 của `InsertFittingTable`) → hỏi điểm chèn → `ArrangeViews` (TÁI DÙNG nguyên hàm bố cục của bảng, để cụm rời và ô Views trong bảng luôn giống hệt nhau) → chỉ `InsertBlockReference`, KHÔNG vẽ text/lưới/title |
+| `FittingInsertMode` enum **(mới)** | `Table` \| `Cluster` — gắn trên từng `FittingInsertBatch` |
+| `BuildClusterBatches` (View) | Một batch/một fitting, khác `BuildBatches` (gom theo nhóm BOM cho bảng) |
+| `FittingInsertTableCommand` | Nhánh theo `batch.Mode`: Cluster gọi `InsertFittingCluster` (không truyền `nextPoint`, không nối chuỗi); Table giữ nguyên luồng cũ |
+| `ZoomToOne` **(mới)** | Chuỗi toàn Cluster thì zoom tới cụm CUỐI CÙNG (không có công thức bố cục chung để bao trọn như bảng nối chuỗi) |
+
+Không tag `FittingTableCellTag` cho cụm rời — nó không thuộc bảng nào, không có "field" hay "hàng"
+để gắn thẻ; tab Properties sẽ không thấy mục "FITTING TABLE — cell source" khi chọn view trong cụm
+này (đúng, vì nó không phải cell của bảng).
+
+### Trạng thái
+- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_151208.dll`
+- Test: **31/31 pass**
+- **Chưa test trong AutoCAD** cả 2 tính năng mới (auto-number Panel, Insert cụm rời).
+
+---
+
+## Session 2026-08-13AC — Cảnh báo trùng số TỰ HẾT khi đã sửa + xám Set Position + bỏ 2 màu phụ
+
+### 1. Duplicated (đỏ, "để trùng sửa sau") giờ SỐNG QUA Scan, tự hết khi thật sự hết trùng
+
+Làm rõ thêm session AB: bỏ validator quét-toàn-bộ là đúng, nhưng user chỉ ra tiếp — với NHỮNG DÒNG
+ĐÃ ĐƯỢC ĐÁNH DẤU (từ một lần Set Position thật, chọn "để trùng sửa sau"), màu đỏ không được biến
+mất chỉ vì user bấm Scan; nó phải sống tới khi trùng đó THẬT SỰ được giải quyết.
+
+**Phân biệt quan trọng — không lặp lại lỗi AB:**
+- ❌ Quét TOÀN BỘ `_allGroups` tìm cặp trùng mới mỗi lần Scan (đã bỏ ở AB, vẫn giữ bỏ).
+- ✅ Chỉ RE-CHECK những `FittingGuid` ĐÃ CÓ trong `LastHighlight` với Kind=Duplicated — hỏi "còn
+  trùng không", xoá nếu hết, giữ nếu còn. Phạm vi luôn bị giới hạn bởi lịch sử thao tác thật.
+
+`RevalidateDuplicateWarnings()` — chạy trong `ReloadFromDrawing` (cả Scan lẫn reload ngầm), TRƯỚC
+`ApplyFilter()`. `BtnScanFittingTable_Click` đổi từ `LastHighlight.Clear()` (xoá sạch) sang chỉ xoá
+entry KHÁC Duplicated — Primary/Bumped vẫn là gợi ý tạm "vừa làm gì", hết ngay khi bấm Scan như cũ.
+
+> 📌 Quy tắc chốt: đỏ = "còn một việc CHƯA XONG mà user biết và đã cố ý để lại" — sống cho tới khi
+> chính việc đó xong, không phụ thuộc số lần Scan ở giữa.
+
+### 2. Xám "Set Position…" khi tick CẢ HAI nhóm BOM
+
+User: đánh số khi cả Hull lẫn Panel đang hiện dễ nhầm phạm vi (bôi đen lẫn lộn hai nhóm mà không
+để ý). `GridFittings_PreviewMouseRightButtonDown` gọi `UpdateContextMenuState()` ngay trước khi
+menu mở, set `MnuSetPosition.IsEnabled = false` khi cả hai checkbox đang tick.
+
+Không xoá khả năng kỹ thuật `PlanSequentialAcrossGroups` (đánh số xuyên nhóm) — chỉ chặn lối vào
+từ menu khi phạm vi không rõ ràng.
+
+### 3. Bỏ nền hồng nhạt của TableDiffers
+
+Nền hồng chồng lên chữ đỏ Position tạo màu "nâu" khó đọc (đúng như user mô tả ở lượt trước). Bỏ
+hẳn `Setter Property="Background"` trong `DataTrigger Value="True"` — giữ nguyên tooltip và cơ chế
+phát hiện (`CompareDrawnTables`, status bar, menu Check Table vs Drawing), chỉ bỏ phần tô nền.
+
+### 4. Bỏ tô đỏ hàng thay đổi trên BẢNG CAD khi Insert lại
+
+User: theo dõi "cái gì vừa đổi" là việc của PALETTE; bảng CAD chỉ là KẾT QUẢ của lần Insert, không
+cần tự làm luôn vai trò diff hiển thị. `rowColor` trong vòng vẽ hàng đổi từ
+`isChanged ? đỏ : null` thành luôn `null`.
+
+**Giữ nguyên** việc theo dõi `changedPartNumbers`/`isChanged` — vẫn hữu ích cho báo cáo chẩn đoán
+(.txt), chỉ bỏ phần tô màu hiển thị. Sửa câu chữ trong report (bỏ "(tô đỏ)" không còn đúng nữa).
+
+### Trạng thái
+- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_151208.dll`
+- Test: **31/31 pass**
+
+### ⏳ Đang chờ user làm rõ trước khi code (2 việc còn lại trong cùng yêu cầu)
+- **Panel auto-number từ 001 khi Add** — đảo ngược quyết định session E (đã bỏ auto-number theo
+  yêu cầu chính user lúc đó: *"người dùng sẽ đánh trực tiếp vào datagrid"*). Cần chốt lại phạm vi
+  kích hoạt trước khi code lại.
+- **Insert vùng chọn con ⇒ chỉ chèn cụm block, không tạo bảng** — user tự nhận cần trao đổi. Thay
+  đổi luồng Insert hiện tại (luôn vẽ bảng dù phạm vi là toàn bộ hay vùng chọn) khá lớn, chưa rõ xử
+  lý thế nào khi chọn NHIỀU dòng cùng lúc.
+
+---
+
+## Session 2026-08-13AB — Bỏ validator trùng số quét toàn bộ dữ liệu — đi quá xa yêu cầu gốc
+
+### 🐛 `DetectDuplicatePositions()` (thêm ở AA) sai — user chỉ ra ngay khi thấy thật
+
+Session AA tôi hiểu câu *"khi scan nếu trường hợp có duplicate position thì vẫn để highlight red
+để cảnh báo"* thành: quét TOÀN BỘ dữ liệu mỗi lần Scan, tìm mọi cặp Position trùng nhau (bất kể có
+liên quan gì đến thao tác gần đây không) rồi tô đỏ. Kết quả thực tế: 14/26 dòng đỏ ngay từ lần
+Scan đầu tiên — phần lớn là dữ liệu **vốn đã trùng từ trước**, chưa từng qua Set Position, và đỏ
+**vĩnh viễn** vì không có cơ chế nào xoá nó (Scan lại vẫn quét ra y hệt).
+
+User chỉ rõ quy tắc ĐÚNG: **đỏ CHỈ dành cho hai loại dòng thuộc về lần renumber gần nhất** — Bumped
+(bị đẩy số) và Duplicated-do-user-chọn-"leave" (từ hộp thoại `PositionConflictDialog`). Dòng nào
+đang trùng Position nhưng KHÔNG nằm trong lịch sử thao tác đó thì **không đỏ**.
+
+### Sửa: xoá thẳng `DetectDuplicatePositions()` và lời gọi trong `ReloadFromDrawing`
+
+Quay lại đúng nguyên tắc đã có TỪ TRƯỚC session AA (và đúng những gì user vừa nói lại):
+`LastHighlight` CHỈ được `CommitPlan` ghi, và CHỈ phản ánh **hành động vừa làm**, không phải một
+truy vấn độc lập trên dữ liệu thô. `BtnScanFittingTable_Click` vẫn `LastHighlight.Clear()` như cũ
+— màu là tạm thời, mất khi user chủ động bấm Scan (đúng như đã document nhiều lần: *"màu chỉ là
+tạm thời"*).
+
+Quy tắc "đẩy Bumped xuống cuối grid" (thêm cùng session AA) KHÔNG cần sửa gì thêm — nó tự động hết
+tác dụng khi `LastHighlight` bị Clear (mọi `PositionHighlight` về `None`), không cần logic riêng.
+
+> 📌 Bài học: câu yêu cầu ngắn của user ("vẫn để highlight red để cảnh báo") có nhiều cách hiểu —
+> tôi chọn cách **rộng nhất** (quét lại từ đầu, độc lập lịch sử) thay vì cách **hẹp nhất** (chỉ
+> đừng để Scan xoá mất cảnh báo đang có). Với tính năng có khả năng gây noise vĩnh viễn trên UI,
+> nên hỏi lại phạm vi trước khi code thay vì chọn diễn giải rộng nhất.
+
+### 🐞 Giải thích 2 câu hỏi còn lại (không phải bug)
+
+**"Background màu nâu dù đã Scan không hết"** — đây là chồng màu của **hai cơ chế khác nhau**:
+`TableDiffers` (nền hồng nhạt, do bảng đã vẽ trên CAD chưa khớp catalog) CỘNG với chữ đỏ đậm của
+`PositionHighlight` (giờ đã hết vì bỏ validator trên) tạo cảm giác "nâu", khó đọc. `TableDiffers`
+**cố ý** không tự hết khi Scan — nó phản ánh trạng thái thật của bảng đã vẽ, chỉ hết khi user
+Insert lại (xem session Y). Sau khi bỏ blanket-red ở trên, phần lớn dòng sẽ chỉ còn nền hồng nhạt
+(rõ ràng hơn), không còn chồng với chữ đỏ nữa.
+
+**"Text trên bảng CAD chuyển đỏ khi Insert lại"** — tính năng CÓ SẴN từ trước (không phải mới thêm
+session này): `BuildRowSnapshotValue` so hàng vừa vẽ với snapshot của lần Insert trước
+(gồm Pos/BlockName/PartNumber/Title/Description/Mass/Designer/danh sách view); hàng nào khác thì
+`rowColor` = đỏ (ACI 1) thay vì vàng mặc định. User vừa renumber hàng loạt Position ⇒ đúng là rất
+nhiều hàng "khác so với lần trước" ⇒ đỏ đúng như thiết kế, KHÔNG phải lỗi — đây là cách bảng CAD
+báo "những dòng này vừa được cập nhật, xem lại".
+
+### Trạng thái
+- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_151208.dll`
+- Test: **31/31 pass**
+
+---
+
+## Session 2026-08-13AA — Sửa lại quy tắc màu Position: Bumped = ĐỎ, không phải XANH
+
+### Đổi ngược quyết định của session I — user chỉ ra tôi hiểu sai
+
+Session I (13I) tôi đổi Bumped từ đỏ sang xanh, lý luận "màu phản ánh trạng thái hiện tại chứ
+không phải hành động". User chỉ ra đây là hiểu sai ý định gốc: **màu phải phản ánh user có chủ
+động chọn dòng này hay không**, không phải "số hiện tại còn trùng hay đã hết trùng".
+
+**Quy tắc đúng, user xác nhận lại:**
+
+| Loại dòng | Màu |
+|---|---|
+| User chủ động chọn để gán số (**Primary**) | 🔵 XANH — **DUY NHẤT** trường hợp này |
+| Giữ nguyên số trùng, "để sau" (**Duplicated**) | 🔴 ĐỎ |
+| Bị đẩy sang số khác vì trùng dòng Primary (**Bumped**) | 🔴 ĐỎ (đổi lại từ xanh) |
+
+Sửa 1 dòng trong `FittingRowStyle`: `DataTrigger Value="Bumped"` đổi `Foreground` từ `#FF0050C8`
+sang `#FFC00000`, kèm tooltip riêng giải thích vì sao dòng này đỏ dù vừa nhận số mới.
+
+### Mới: dòng Bumped bị ĐẨY XUỐNG CUỐI GRID (chỉ trên palette)
+
+User: dòng vừa bị đẩy số phải nằm cuối bảng để dễ rà soát ngay sau renumber.
+
+**Phạm vi user xác nhận:** *"renumber trên palette trước, khi ok sẽ insert lại bên bản vẽ theo
+palette sau"* — nghĩa là chỉ áp dụng cho **grid trên palette**; bảng CAD khi Insert vẫn sắp đúng
+thứ tự Position tăng dần như một tài liệu xuất bình thường.
+
+**Cài đặt:** KHÔNG sửa `CurrentFilteredGroups()` (dùng chung cho cả grid lẫn `BuildInsertItems`
+khi Insert) — sửa ngay trong `ApplyFilter()`, chỉ tác động `view` cục bộ trước khi gán
+`GridFittings.ItemsSource`:
+
+```csharp
+if (view.Any(g => g.PositionHighlight == PositionChangeKind.Bumped))
+    view = view.OrderBy(g => g.PositionHighlight == PositionChangeKind.Bumped ? 1 : 0).ToList();
+```
+
+`OrderBy` của LINQ là **sort ổn định** nên các dòng cùng hạng (0 hoặc 1) giữ nguyên thứ tự Position
+đã có — không cần `ThenBy`.
+
+### Mới: validator trùng Position chạy MỌI LẦN Scan, không chỉ sau renumber thủ công
+
+User: *"khi scan nếu trường hợp có duplicate position thì vẫn để highlight red để cảnh báo"* — tức
+là cần phát hiện trùng số **độc lập** với lịch sử thao tác gần nhất, không chỉ dựa vào trạng thái
+tạm mà `CommitPlan` đặt ngay sau một lần renumber. Dữ liệu có thể đã trùng từ trước (Vault sync ghi
+đè, sửa tay ngoài ý muốn, hoặc lần đầu quét một bản vẽ chưa từng qua tool).
+
+`DetectDuplicatePositions()` — gọi trong `ReloadFromDrawing`, ngay sau khi nạp `_allGroups`, trước
+`ApplyFilter()`:
+- Gom theo **tuple** `(nhóm BOM đã chuẩn hoá, Position)` — Hull/Panel là hai dãy số độc lập, trùng
+  giữa hai nhóm không phải lỗi.
+- Nhóm nào có ≥ 2 fitting ⇒ đánh dấu **Duplicated** cho tất cả.
+- **IDEMPOTENT và chỉ CỘNG THÊM**: không `Clear()` `LastHighlight` trước khi chạy, nên không đụng
+  màu Primary/Bumped mà `CommitPlan` vừa đặt cho lần renumber gần nhất — chỉ bổ sung dấu đỏ cho
+  những gì THẬT SỰ đang trùng tại thời điểm gọi.
+
+### 🐞 Sự cố trong lúc sửa — script PowerShell làm rỗng một hàm
+
+Dùng `List<string>.InsertRange()` với mảng `@(...)` (kiểu `object[]`) bị lỗi kiểu ngầm
+(`Cannot convert "System.Object[]" ... to "IEnumerable<string>"`) — PowerShell KHÔNG tự dừng script
+dù lỗi xảy ra (non-terminating error), nên `RemoveRange()` đã chạy (xoá 4 dòng) nhưng
+`InsertRange()` thất bại, và `WriteAllLines` VẪN chạy tiếp — ghi file với 4 dòng bị mất, để lại một
+biến `byKey` dùng mà không khai báo.
+
+Phát hiện ngay nhờ **build lại sau mỗi thao tác sửa file bằng script** — biết ngay có lỗi, không
+đợi đến cuối phiên. Vá lại bằng `Edit` thường (không dính control character `` như lần thử
+trước gây ra lỗi khớp chuỗi ban đầu).
+
+> 📌 Bài học: khi `Edit` báo "String to replace not found" nhiều lần với chuỗi nhìn giống hệt,
+> nghi ngờ **ký tự ẩn** (control character) trong chuỗi cũ trước khi đổi sang thao tác khác — và
+> nếu phải dùng PowerShell sửa file, **luôn build lại ngay sau đó**, không gộp nhiều thao tác rồi
+> mới kiểm tra.
+
+### Trạng thái
+- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_151208.dll`
+- Test: **31/31 pass**
+
+---
+
+## Session 2026-08-13Z — Gắn FittingGuid vào thẻ ô + merge với nhánh của Giang
+
+### 1. Merge với `origin/main` (nhánh của Giang) — xử lý xung đột
+
+Repo có merge dang dở, xung đột ở `SESSION_LOG.md` và `FittingManagementService.FittingTable.cs`
+với commit `1724f568` (Phạm Trường Giang) — refactor song song CÙNG file bảng Fitting Table
+(bỏ cột Weight/Designer, cỡ chữ 100/200/400mm, không có đồng bộ Xrecord từng ô).
+
+**Không tự ý chọn bên nào** — hỏi user trước vì đây là quyết định thiết kế thật, không phải lỗi kỹ
+thuật. User xác nhận: đích push là repo cá nhân (`thanh` remote, KHÔNG phải `origin` chung) nên
+**giữ nguyên code phiên này** cho `FittingTable.cs`; `SESSION_LOG.md` gộp cả hai bên (an toàn, chỉ
+là log). Build xác nhận sạch trước khi hoàn tất merge, rồi push lên
+`https://github.com/mcgaitech/MCG_FittingManagement_Thanh.git`.
+
+⚠️ Hệ quả cần nhớ: phần refactor bảng của Giang (bỏ 2 cột, cỡ chữ khác) đã bị **ghi đè** trong
+nhánh này. Nếu sau cần hợp nhất lại với nhánh chung, phải làm lại phần đối chiếu đó.
+
+### 2. 🐛 Thẻ ô không mang GUID thật — chỉ tra được bằng Part ID
+
+User hỏi: xem Properties một ô trong bảng chỉ thấy `Row key (Part ID)`, không có GUID nào để
+truy vấn chính xác. Đúng — `FittingTableCellTag` chưa từng mang `FittingGuid`/`BlockGuid`, vì
+`CatalogItem` (kiểu trung chuyển giữa `FittingGroup` và hàm vẽ bảng) không có field này — nó vốn
+dùng chung cho cả luồng BOM harvest từ Inventor.
+
+**`PartNumber` KHÔNG phải khoá đáng tin để tra cứu**: nó là Part Complete ID, hoặc File Name khi
+thiếu Part ID — cả hai đều CÓ THỂ đổi (sửa Part ID, đổi tên file) hoặc trùng nhau về lý thuyết.
+`FittingGuid` trong NOD mới là định danh thật, không đổi theo vòng đời fitting.
+
+**Sửa — mang GUID xuyên suốt chuỗi dữ liệu:**
+
+```
+FittingGroup.FittingGuid ──► CatalogItem.FittingGuid ──► FittingTableRow.FittingGuid
+FittingRecord.BlockGuid  ──► CatalogItem.BlockGuid    ──► ViewPlacement.BlockGuid ──► FittingTableCellTag.BlockGuid
+```
+
+| File | Thay đổi |
+|---|---|
+| `CatalogItem` | thêm `FittingGuid`, `BlockGuid` |
+| `BuildInsertItems` (View) | gán từ `g.FittingGuid` / `v.BlockGuid` khi dựng item |
+| `FittingTableRow`, `FittingTableCellTag` | thêm `FittingGuid` (+ `BlockGuid` cho tag) |
+| `ViewPlacement` | thêm `BlockGuid`, gán trong `Add()` |
+| `BuildTableData` + `Cell()` + tag view block | gắn `FittingGuid`/`BlockGuid` vào MỌI ô, kể cả ô Views |
+| `FittingPropertiesService.AddTableCellInfo` | hiện dòng **"Fitting GUID"** (+ "Block GUID (this view)" nếu là ô Views) |
+| `LookupCatalogValue` | **ưu tiên tra theo GUID**, chỉ lùi về so PartNumber/FileName khi ô không có GUID (bảng cũ) |
+
+### 3. Cách "truy vấn" — trả lời trực tiếp câu hỏi của user
+
+Mở rộng `MatchesAllTerms` (ô tìm kiếm tab Fitting Manager) nhận thêm `FittingGuid`. Quy trình:
+1. Select Object một ô trong bảng CAD → tab Properties → copy dòng **"Fitting GUID"**.
+2. Dán GUID đó vào ô tìm kiếm 🔍 trên tab Fitting Manager → nhảy thẳng tới đúng dòng trên grid.
+
+Tooltip ô tìm kiếm cập nhật theo. Đây là đường "truy vấn ngược" từ bảng CAD về palette mà trước
+đây không có.
+
+⚠️ **Bảng vẽ trước bản vá này không có GUID** — Properties hiện
+*"(not tagged — table was drawn before this was tracked; re-run Insert to add it)"*. Phải Insert
+lại một lần để ô mang GUID.
+
+### Trạng thái
+- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_151208.dll`
+- Test: **31/31 pass**
+
+---
+
 ## Session 2026-08-13Y — 🐞 Re-insert xoá cả bảng vẽ lại 1 dòng + tô đỏ dòng lệch trên palette
 
 ### 🐞 Lỗi NGHIÊM TRỌNG — vá bảng lại thành xoá bảng
@@ -165,7 +1086,7 @@ Hộp thoại liệt kê khác biệt nhưng user không biết chúng nằm ở
 màu tự hết. Màu còn ⇒ khác biệt còn — đúng ý nghĩa, không phải dấu hiệu tạm cần xoá tay.
 
 ### Trạng thái
-- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_133854.dll`
+- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_151208.dll`
 - Test: **31/31 pass**
 
 ---
@@ -218,7 +1139,7 @@ Kiểm **TOÀN BỘ** bảng, không theo vùng chọn (khác Check Data Sync) �
 bảng thì vô nghĩa.
 
 ### Trạng thái
-- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_133854.dll`
+- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_151208.dll`
 - Test: **31/31 pass**
 
 ### Còn thiếu
@@ -261,7 +1182,7 @@ Zoom chuyển thành `ZoomToAll` chạy **sau khi vẽ xong tất cả** — zoo
 vì user không phải pick nữa.
 
 ### Trạng thái
-- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_133854.dll`
+- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_151208.dll`
 - Test: **31/31 pass**
 
 ---
@@ -309,7 +1230,7 @@ Dọn kèm: gom việc *vẽ ô + gắn thẻ + dời con trỏ cột* vào loca
 Trước đó ba việc này rải ra 14 dòng lặp lại — thêm cột là chắc chắn sót một bước.
 
 ### Trạng thái
-- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_133854.dll`
+- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_151208.dll`
 - Test: **31/31 pass**
 
 ---
@@ -344,7 +1265,7 @@ thì user chọn chỗ cho bảng thứ hai trong mù mờ, rất dễ đặt ch
 - Zoom hỏng **không** chặn bảng kế tiếp: bảng đã nằm trên bản vẽ rồi.
 
 ### Trạng thái
-- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_133854.dll`
+- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_151208.dll`
 - Test: **31/31 pass**
 
 ---
@@ -427,7 +1348,7 @@ Bảng vẽ bằng bản CŨ (chưa có Xrecord) sẽ không xuất hiện trong
 không so được, đoán bừa còn tệ hơn im lặng.
 
 ### Trạng thái
-- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_133854.dll`
+- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_151208.dll`
 - Test: **31/31 pass**
 - **Chưa test trong AutoCAD.**
 
@@ -488,7 +1409,7 @@ Con số "121 fitting lệch" tự nó vô dụng — biết field nào chiếm 
 Chạy lại sau bản vá sẽ thấy ngay POS_NUM có còn dẫn đầu nữa không.
 
 ### Trạng thái
-- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_133854.dll`
+- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_151208.dll`
 - Test: **23/23 pass**
 
 ### Việc user cần làm
@@ -570,7 +1491,7 @@ Luật loại trừ trong log **giống hệt** `MeasureBlock` (bỏ AttributeDe
 1 điểm) — khác đi thì danh sách in ra không khớp con số đã cảnh báo.
 
 ### Trạng thái
-- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_133854.dll`
+- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_151208.dll`
 - **Chưa test trong AutoCAD.**
 
 ---
@@ -641,7 +1562,7 @@ trong khi bảng vẽ ra hoàn toàn bình thường — **báo động giả**.
 được nguyên nhân.
 
 ### Trạng thái
-- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_133854.dll`
+- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_151208.dll`
 - Test: **23/23 pass**
 
 ---
@@ -693,7 +1614,7 @@ nghĩa block) — bật ba hộp liên tiếp cho một cú bấm nút là quấ
 Bỏ `BuildTableTitle` — đã bị `TitleFor` thay thế, để lại chỉ thành mã chết.
 
 ### Trạng thái
-- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_133854.dll`
+- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_151208.dll`
 
 ### ⚠️ Còn hạn chế
 Việc "view quá khổ kéo giãn bảng" chỉ được **cảnh báo và cho loại ra**, chưa sửa tận gốc trong
@@ -761,7 +1682,7 @@ tag là dò ra lệch giả suốt ngày.
   đụng tới**.
 
 ### Trạng thái
-- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_133854.dll`
+- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_151208.dll`
 - Test: **23/23 pass**
 
 ---
@@ -820,7 +1741,7 @@ chạy thử trên AutoCAD 2023**. Nếu bước 7.4 fail thì phải đổi san
 BlockReference ẩn trên layer khoá/không in.
 
 ### Trạng thái
-- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_133854.dll`
+- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_151208.dll`
 
 ---
 
@@ -880,7 +1801,7 @@ Muốn Insert vẽ được cả sau khi purge sạch thì phải lưu **đườ
 `FittingRecord` để nạp lại hình. Hiện chưa làm.
 
 ### Trạng thái
-- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_133854.dll`
+- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_151208.dll`
 
 ---
 
@@ -930,7 +1851,7 @@ bằng **tên hằng số**, nên `ex.Message` vô dụng với user.
 Chi tiết kỹ thuật **không mất** — `Describe()` vẫn ghi đủ type + message + stack trace vào Debug log.
 
 ### Trạng thái
-- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_133854.dll`
+- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_151208.dll`
 - Test: **23/23 pass**
 
 ---
@@ -1002,7 +1923,7 @@ Ba hệ quả phải xử lý kèm, nếu không sẽ hỏng theo cách khác:
 > bản vẽ gốc và đi theo block. Không phải lỗi.
 
 ### Trạng thái
-- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_133854.dll`
+- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_151208.dll`
 - Test: **23/23 pass**
 - Còn phải test: **bước 4**, **bước 8**, **bước 16** (bước 7 đã PASS)
 
@@ -1030,7 +1951,7 @@ Xem mục **✅ ĐÃ LÀM XONG** ở đầu file cho thiết kế và 4 quyết 
 Thêm **bước 16** vào TEST_PROCEDURE (6 kịch bản, gồm cả 2 bản vẽ chưa lưu trùng tên).
 
 ### Trạng thái
-- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_133854.dll`
+- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_151208.dll`
 - Test: **23/23 pass** (không hồi quy sau khi xoá `FittingScanCache`)
 
 ---

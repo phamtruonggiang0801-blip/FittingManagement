@@ -17,6 +17,26 @@ namespace MCG_FittingManagement.Services.FittingManagement
         // ====================================================================
         public List<BomHarvestRecord> HarvestStructureBom()
         {
+            Document promptDoc = Application.DocumentManager.MdiActiveDocument;
+            Editor promptEd = promptDoc.Editor;
+
+            PromptSelectionOptions pso = new PromptSelectionOptions();
+            pso.MessageForAdding = "\nSelect Panel Block References to analyze: ";
+            TypedValue[] filter = { new TypedValue((int)DxfCode.Start, "INSERT") };
+            PromptSelectionResult psr = promptEd.GetSelection(pso, new SelectionFilter(filter));
+
+            return HarvestStructureBom(psr);
+        }
+
+        /// <summary>
+        /// Overload nhận sẵn SELECTION đã chọn từ trước — dùng khi caller đã tự hỏi chọn 1 lần cho
+        /// mục đích khác (vd tab Export BOM: 1 lần pick vừa để XÁC ĐỊNH chế độ Hull/Panel, vừa LÀ
+        /// chính selection dùng để quét luôn, không bắt user pick lại lần 2 — bug đã báo "pick 2
+        /// lần mới được"). <see cref="HarvestStructureBom()"/> (không tham số) tự hỏi rồi gọi lại
+        /// đúng hàm này, nên hai lối vào luôn cùng một logic xử lý.
+        /// </summary>
+        public List<BomHarvestRecord> HarvestStructureBom(PromptSelectionResult psr)
+        {
             Debug.WriteLine($"{LOG_PREFIX} Bắt đầu HarvestStructureBom...");
             List<BomHarvestRecord> rawRecords = new List<BomHarvestRecord>();
             try
@@ -29,11 +49,6 @@ namespace MCG_FittingManagement.Services.FittingManagement
 
                 using (DocumentLock docLock = doc.LockDocument())
                 {
-                    PromptSelectionOptions pso = new PromptSelectionOptions();
-                    pso.MessageForAdding = "\nSelect Panel Block References to analyze: ";
-                    TypedValue[] filter = { new TypedValue((int)DxfCode.Start, "INSERT") };
-                    PromptSelectionResult psr = ed.GetSelection(pso, new SelectionFilter(filter));
-
                     if (psr.Status != PromptStatus.OK) return rawRecords;
 
                     using (var tr = db.TransactionManager.StartTransaction())

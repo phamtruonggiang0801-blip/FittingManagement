@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
 using Autodesk.AutoCAD.ApplicationServices;
 using Autodesk.AutoCAD.DatabaseServices;
 using Autodesk.AutoCAD.EditorInput;
@@ -56,14 +57,21 @@ namespace MCG_FittingManagement.Commands.FittingManagement
             {
                 if (batch?.Items == null || batch.Items.Count == 0) continue;
 
+                bool isCluster = batch.Mode == FittingInsertMode.Cluster;
+                string label = isCluster ? "Fitting" : "Table";
+
                 if (batches.Count > 1)
-                    ed.WriteMessage($"\n--- Table {drawn + 1} of {batches.Count}: {batch.Title} ---");
+                    ed.WriteMessage($"\n--- {label} {drawn + 1} of {batches.Count}: {batch.Title} ---");
 
                 try
                 {
-                    FittingTableInsertResult res = service.InsertFittingTable(batch.Items, batch.Title, nextPoint);
+                    // Cluster KHÔNG nhận điểm chèn dựng sẵn — user chốt: hỏi điểm chèn RIÊNG cho
+                    // từng fitting, không nối chuỗi như bảng Hull→Panel.
+                    FittingTableInsertResult res = isCluster
+                        ? service.InsertFittingCluster(batch.Items)
+                        : service.InsertFittingTable(batch.Items, batch.Title, nextPoint);
 
-                    // User bấm ESC ở bảng đầu ⇒ dừng hẳn, đừng vẽ những bảng còn lại ở đâu đó.
+                    // User bấm ESC ⇒ dừng hẳn, đừng vẽ/chèn những batch còn lại ở đâu đó.
                     if (res == null)
                     {
                         ed.WriteMessage("\nCancelled.");
@@ -73,25 +81,41 @@ namespace MCG_FittingManagement.Commands.FittingManagement
                     drawn++;
                     last = res;
 
-                    // Điểm chèn bảng kế: sát mép phải bảng vừa vẽ + khe hở, CÙNG cao độ để hai
-                    // bảng thẳng hàng đỉnh.
-                    nextPoint = new Point3d(
-                        res.InsertPointX + res.TableWidth + FittingManagementService.TABLE_GAP,
-                        res.InsertPointY,
-                        res.InsertPointZ);
+                    // Ép AutoCAD vẽ ra màn hình NGAY sau mỗi batch — không đợi cả lệnh xong. Trước
+                    // đây thiếu dòng này nên khi Insert nhiều cụm/bảng, không gì hiện ra cho tới khi
+                    // user pick xong ĐIỂM CUỐI CÙNG (bug đã báo — tưởng lệnh treo, chỉ là màn hình
+                    // chưa được yêu cầu vẽ lại giữa hai lần GetPoint liên tiếp trong cùng 1 command).
+                    ed.UpdateScreen();
+
+                    // Chuỗi điểm chèn tự động (bảng kế sát mép phải, cùng cao độ) CHỈ áp dụng cho
+                    // bảng — cụm rời luôn hỏi điểm chèn độc lập nên không có gì để nối chuỗi.
+                    if (!isCluster)
+                    {
+                        nextPoint = new Point3d(
+                            res.InsertPointX + res.TableWidth + FittingManagementService.TABLE_GAP,
+                            res.InsertPointY,
+                            res.InsertPointZ);
+                    }
                 }
                 catch (Exception ex)
                 {
-                    // Một bảng hỏng KHÔNG được chặn bảng còn lại — bảng trước đã nằm trên bản vẽ,
+                    // Một batch hỏng KHÔNG được chặn batch còn lại — thứ trước đã nằm trên bản vẽ,
                     // bắt làm lại từ đầu là mất công vô ích.
-                    Debug.WriteLine($"{LOG_PREFIX} LỖI khi vẽ bảng '{batch.Title}': {ex.Message}");
+                    Debug.WriteLine($"{LOG_PREFIX} LỖI khi chèn '{batch.Title}': {ex.Message}");
                     Debug.WriteLine($"{LOG_PREFIX} Stack trace:\n{ex.StackTrace}");
-                    ed.WriteMessage($"\nCould not draw table '{batch.Title}': {FittingErrorText.Describe(ex)}");
+                    ed.WriteMessage($"\nCould not insert '{batch.Title}': {FittingErrorText.Describe(ex)}");
                 }
             }
 
-            // Vẽ xong TẤT CẢ mới zoom — zoom giữa chừng không còn ý nghĩa vì user đâu phải pick nữa.
-            if (last != null && last.HasBounds) ZoomToAll(ed, batches.Count, last);
+            // Vẽ/chèn xong TẤT CẢ mới zoom — zoom giữa chừng không còn ý nghĩa vì user đâu phải
+            // pick nữa. Cluster không có công thức bố cục chung (mỗi cái ở một chỗ user tự chọn)
+            // nên chỉ zoom tới cái CUỐI CÙNG; bảng thì zoom bao trọn cả chuỗi như trước.
+            if (last != null && last.HasBounds)
+            {
+                bool allClusters = batches.All(b => b.Mode == FittingInsertMode.Cluster);
+                if (allClusters) ZoomToOne(ed, last);
+                else ZoomToAll(ed, batches.Count, last);
+            }
 
             Debug.WriteLine($"{LOG_PREFIX} Lệnh hoàn thành — vẽ {drawn}/{batches.Count} bảng.");
         }
@@ -106,6 +130,39 @@ namespace MCG_FittingManagement.Commands.FittingManagement
         /// Dùng khung VUÔNG theo cạnh lớn: tỉ lệ khung nhìn do viewport quyết định, đặt rộng/cao
         /// riêng thì AutoCAD tự co một chiều và bảng bị cắt mất (đã vấp ở FittingLocatorService).
         /// </summary>
+        /// <summary>Đưa khung nhìn về ĐÚNG MỘT cụm/bảng vừa chèn — dùng cho chuỗi toàn Cluster.</summary>
+        private static void ZoomToOne(Editor ed, FittingTableInsertResult res)
+        {
+            const double PADDING = 1.3;
+
+            try
+            {
+                double size = Math.Max(res.TableWidth, res.TableHeight) * PADDING;
+                var center = new Point2d(
+                    res.InsertX + res.TableWidth / 2.0,
+                    res.InsertY - res.TableHeight / 2.0);
+
+                using (ViewTableRecord view = ed.GetCurrentView())
+                {
+                    view.CenterPoint = center;
+                    view.Width = size;
+                    view.Height = size;
+                    ed.SetCurrentView(view);
+                }
+
+                // KHÔNG gọi ed.Regen() — Regen tính lại toàn bộ display list của CẢ bản vẽ (mọi
+                // entity, không riêng bảng vừa vẽ), cực chậm trên bản vẽ nặng (bug đã báo). Đổi
+                // viewport bằng SetCurrentView() rồi UpdateScreen() là đủ để hiện đúng khung nhìn
+                // mới — entity vừa vẽ/xoá đã tự có trong display list ngay khi transaction commit,
+                // không cần Regen mới hiện ra.
+                ed.UpdateScreen();
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"{LOG_PREFIX} Không zoom tới cụm vừa chèn: {ex.Message}");
+            }
+        }
+
         private static void ZoomToAll(Editor ed, int tableCount, FittingTableInsertResult last)
         {
             const double PADDING = 1.15;
@@ -128,7 +185,11 @@ namespace MCG_FittingManagement.Commands.FittingManagement
                     ed.SetCurrentView(view);
                 }
 
-                ed.Regen();
+                // KHÔNG gọi ed.Regen() — Regen tính lại toàn bộ display list của CẢ bản vẽ (mọi
+                // entity, không riêng bảng vừa vẽ), cực chậm trên bản vẽ nặng (bug đã báo). Đổi
+                // viewport bằng SetCurrentView() rồi UpdateScreen() là đủ để hiện đúng khung nhìn
+                // mới — entity vừa vẽ/xoá đã tự có trong display list ngay khi transaction commit,
+                // không cần Regen mới hiện ra.
                 ed.UpdateScreen();
             }
             catch (Exception ex)

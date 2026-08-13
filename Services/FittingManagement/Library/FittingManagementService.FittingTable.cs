@@ -106,6 +106,104 @@ namespace MCG_FittingManagement.Services.FittingManagement
         /// chọn điểm chèn). Dùng khi chèn nhiều bảng trong một lượt: user pick MỘT lần cho bảng
         /// đầu, các bảng sau tự xếp cạnh — bắt pick lại cho từng bảng là phiền vô ích.
         /// </param>
+        /// <summary>
+        /// Chèn CỤM VIEW của MỘT fitting theo đúng bố cục fv/sv/tv — KHÔNG vẽ bảng/lưới/text nào
+        /// cả, chỉ đặt hình chiếu ra bản vẽ ở tỉ lệ thật 1:1.
+        ///
+        /// Dùng khi user Insert với vùng chọn là MỘT phần danh sách (không phải toàn bộ): trước
+        /// đây luồng này vẫn vẽ ra một "bảng" chỉ có vài hàng — user chốt (2026-08-13) thấy vô lý,
+        /// vì mục đích lúc đó thường chỉ là "đặt hình fitting này ra bản vẽ", không cần khung/cột
+        /// gì cả. Bảng đầy đủ (có Title/Header/cột dữ liệu) CHỈ còn vẽ khi KHÔNG chọn dòng nào —
+        /// tức là user đang muốn xuất toàn bộ danh sách như một tài liệu.
+        ///
+        /// Tái dùng NGUYÊN <see cref="ArrangeViews"/> — cùng một quy tắc bố cục với bảng, để cụm
+        /// chèn rời và cụm trong ô Views của bảng luôn giống hệt nhau.
+        /// </summary>
+        public FittingTableInsertResult InsertFittingCluster(List<CatalogItem> viewsOfOneFitting)
+        {
+            var blockItems = viewsOfOneFitting?
+                .Where(i => i != null && i.EntityType == "Block" && !string.IsNullOrEmpty(i.BlockName))
+                .OrderBy(i => i.BlockName, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            if (blockItems == null || blockItems.Count == 0)
+                throw new InvalidOperationException("No view block to insert for this fitting.");
+
+            Debug.WriteLine($"{LOG_PREFIX} InsertFittingCluster ({blockItems.Count} view(s))...");
+
+            Document doc = Application.DocumentManager.MdiActiveDocument;
+            if (doc == null) throw new InvalidOperationException("Không có drawing nào đang mở.");
+            Database db = doc.Database;
+            Editor ed = doc.Editor;
+
+            using (DocumentLock loc = doc.LockDocument())
+            {
+                var viewSizes = new Dictionary<CatalogItem, (ObjectId btrId, double minX, double minY, double width, double height)>();
+                var missingViews = new List<string>();
+
+                using (Transaction tr = db.TransactionManager.StartTransaction())
+                {
+                    BlockTable bt = (BlockTable)tr.GetObject(db.BlockTableId, OpenMode.ForRead);
+                    foreach (CatalogItem item in blockItems)
+                    {
+                        string effectivePath = ResolveBlockFilePath(item);
+                        ObjectId btrId = FittingBlockUtility.ResolveOrLoadBlockDefinition(db, tr, bt, item.BlockName, effectivePath);
+                        if (btrId.IsNull) { missingViews.Add(item.BlockName); continue; }
+
+                        var btr = (BlockTableRecord)tr.GetObject(btrId, OpenMode.ForWrite);
+                        btr.Units = db.Insunits;
+                        if (!TryComputeLocalExtents(tr, btr, out double minX, out double minY, out double maxX, out double maxY))
+                            continue;
+                        viewSizes[item] = (btrId, minX, minY, maxX - minX, maxY - minY);
+                    }
+                    tr.Commit();
+                }
+
+                if (viewSizes.Count == 0)
+                {
+                    throw new InvalidOperationException(
+                        "No view could be loaded for this fitting.\n\n" +
+                        $"Blocks not found: {string.Join(", ", missingViews.Distinct())}");
+                }
+
+                PromptPointOptions ppo = new PromptPointOptions(
+                    $"\nSelect insertion point for this fitting ({viewSizes.Count} view(s)) (or press ESC to cancel): ");
+                PromptPointResult ppr = ed.GetPoint(ppo);
+                if (ppr.Status != PromptStatus.OK)
+                {
+                    Debug.WriteLine($"{LOG_PREFIX} InsertFittingCluster bị hủy.");
+                    return null;
+                }
+                Point3d insertPoint = ppr.Value;
+
+                ViewLayout layout = ArrangeViews(blockItems, viewSizes, VIEW_GAP);
+
+                using (Transaction tr = db.TransactionManager.StartTransaction())
+                {
+                    foreach (ViewPlacement p in layout.Placements)
+                    {
+                        FittingBlockUtility.InsertBlockReference(db, tr, p.BtrId,
+                            new Point3d(insertPoint.X + p.InsertX, insertPoint.Y + p.InsertY, insertPoint.Z));
+                    }
+
+                    tr.Commit();
+                }
+
+                Debug.WriteLine($"{LOG_PREFIX} InsertFittingCluster THÀNH CÔNG — {layout.Placements.Count} view(s), " +
+                                $"kích thước {layout.Width:F0}×{layout.Height:F0}.");
+
+                return new FittingTableInsertResult
+                {
+                    TableWidth = layout.Width,
+                    TableHeight = layout.Height,
+                    InsertX = insertPoint.X,
+                    InsertY = insertPoint.Y,
+                    InsertPointX = insertPoint.X,
+                    InsertPointY = insertPoint.Y,
+                    InsertPointZ = insertPoint.Z
+                };
+            }
+        }
+
         public FittingTableInsertResult InsertFittingTable(IList<CatalogItem> projectItems,
             string tableTitle = null, Point3d? fixedInsertPoint = null)
         {
@@ -210,46 +308,78 @@ namespace MCG_FittingManagement.Services.FittingManagement
                         "click \"Push Update\" to export the .dwg files into the Project Folder, then insert the table again.");
                 }
 
-                // Update-in-place (CHỈ 1 CLICK): hỏi user có muốn UPDATE 1 Fitting Table đã có sẵn
-                // không — bằng cách CLICK CHỌN Title (hoặc bất kỳ entity nào) của bảng đó (không tự
-                // động quét/đoán cả bản vẽ, tránh xóa nhầm bảng khác). Enter/không chọn gì -> coi như
-                // chèn bảng MỚI (vẫn hỏi điểm chèn như cũ, xem bên dưới).
-                // Điểm chèn đã được chỉ định sẵn ⇒ bỏ qua luôn bước hỏi bảng cũ. Hỏi ở đây sẽ phá
-                // đúng cái mà fixedInsertPoint sinh ra để tránh: bắt user thao tác thêm.
-                PromptEntityResult per = null;
-                if (!fixedInsertPoint.HasValue)
+                // Update-in-place: TỰ ĐỘNG tìm bảng cũ CÙNG TIÊU ĐỀ (tableTitle) đã có sẵn trên bản
+                // vẽ, không còn bắt user click chọn nữa.
+                //
+                // Trước đây bước "chọn bảng cũ" chỉ hỏi khi fixedInsertPoint null — tức CHỈ hoạt
+                // động cho bảng ĐẦU TIÊN trong chuỗi (Hull). Các bảng sau (Panel, đã có
+                // fixedInsertPoint từ chuỗi chèn nối tiếp) bỏ qua bước này HOÀN TOÀN ⇒ bảng Panel cũ
+                // không bao giờ bị xóa, mỗi lần Insert-cả-hai lại vẽ THÊM một bảng Panel mới đè cạnh
+                // bảng cũ (bug đã báo: xóa 1 row trong catalog rồi Insert lại — row đó "không mất" vì
+                // đó là bảng CŨ chưa từng bị xóa, không phải bảng vừa vẽ). Đồng thời user không insert
+                // riêng được từng bảng — vì bảng Panel-riêng cũng chỉ chạy được ở "vị trí bảng đầu
+                // tiên" (fixedInsertPoint null) nên mỗi lần Insert-Panel-riêng lại ra bảng mới chồng
+                // lên, không update bảng Panel đã có.
+                //
+                // Tự dò theo Title khớp CẢ HAI trường hợp trên, không phụ thuộc thứ tự/vị trí trong
+                // chuỗi chèn — mỗi batch tự tìm ĐÚNG bảng của riêng mình.
+                string oldTableGuid = null;
+                string oldCreatedIso = null;
+                Point3d? oldInsertPoint = null;
+                try
+                {
+                    using (var trFind = db.TransactionManager.StartTransaction())
+                    {
+                        FittingTableData found = FittingTableStore.ReadAll(trFind, db)
+                            .FirstOrDefault(t => string.Equals(t.Title, tableTitle, StringComparison.OrdinalIgnoreCase));
+                        if (found != null)
+                        {
+                            oldTableGuid = found.TableGuid;
+                            oldCreatedIso = found.CreatedIso;
+                            oldInsertPoint = FindTableInsertPoint(trFind, db, found.TableGuid);
+                            Debug.WriteLine($"{LOG_PREFIX} Tự động tìm thấy bảng cũ '{tableTitle}' (Table ID={oldTableGuid}) để update in-place.");
+                        }
+                        trFind.Commit();
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Debug.WriteLine($"{LOG_PREFIX} LỖI tự dò bảng cũ theo tiêu đề (bỏ qua, coi như bảng mới): {ex.Message}");
+                }
+
+                // Không tự tìm được — thường vì bảng vẽ bằng bản cũ chưa có Xrecord tiêu đề (trước khi
+                // có FittingTableStore). Chỉ hỏi CLICK CHỌN khi đây KHÔNG phải bảng nằm giữa chuỗi
+                // chèn nối tiếp (fixedInsertPoint null) — hỏi giữa chuỗi vô nghĩa vì user đâu còn cơ
+                // hội tương tác nữa (điểm chèn đã được tính sẵn).
+                if (oldTableGuid == null && !fixedInsertPoint.HasValue)
                 {
                     PromptEntityOptions peo = new PromptEntityOptions(
                         "\nSelect the Fitting Table's Title to update it in place (or press ENTER to insert a new table): ");
                     peo.AllowNone = true;
-                    per = ed.GetEntity(peo);
+                    PromptEntityResult per = ed.GetEntity(peo);
                     if (per.Status == PromptStatus.Cancel)
                     {
                         Debug.WriteLine($"{LOG_PREFIX} InsertFittingTable bị hủy (ở bước chọn bảng cũ để update).");
                         return null;
                     }
-                }
-
-                string oldTableGuid = null;
-                string oldCreatedIso = null;
-                Point3d? oldInsertPoint = null;
-                if (per != null && per.Status == PromptStatus.OK)
-                {
-                    using (var trPeek = db.TransactionManager.StartTransaction())
+                    if (per.Status == PromptStatus.OK)
                     {
-                        if (trPeek.GetObject(per.ObjectId, OpenMode.ForRead) is Entity pickedEnt)
+                        using (var trPeek = db.TransactionManager.StartTransaction())
                         {
-                            var meta = TryGetTableMetadata(pickedEnt);
-                            oldTableGuid = meta.guid;
-                            oldCreatedIso = meta.createdIso;
-                            oldInsertPoint = meta.point;
+                            if (trPeek.GetObject(per.ObjectId, OpenMode.ForRead) is Entity pickedEnt)
+                            {
+                                var meta = TryGetTableMetadata(pickedEnt);
+                                oldTableGuid = meta.guid;
+                                oldCreatedIso = meta.createdIso;
+                                oldInsertPoint = meta.point;
+                            }
+                            trPeek.Commit();
                         }
-                        trPeek.Commit();
+                        if (oldTableGuid == null)
+                            ed.WriteMessage("\nSelected entity does not belong to a Fitting Table — inserting a new table instead.");
+                        else
+                            Debug.WriteLine($"{LOG_PREFIX} Sẽ update bảng cũ (Table ID={oldTableGuid}).");
                     }
-                    if (oldTableGuid == null)
-                        ed.WriteMessage("\nSelected entity does not belong to a Fitting Table — inserting a new table instead.");
-                    else
-                        Debug.WriteLine($"{LOG_PREFIX} Sẽ update bảng cũ (Table ID={oldTableGuid}).");
                 }
 
                 // 1-CLICK UPDATE: nếu đã xác định được bảng cũ VÀ nó có lưu điểm chèn gốc, dùng LUÔN vị
@@ -409,14 +539,17 @@ namespace MCG_FittingManagement.Services.FittingManagement
                             double rowBottom = rowTop - rowHeights[r];
                             curX = left;
 
-                            // So sánh với snapshot bảng cũ (nếu có) — hàng MỚI hoặc dữ liệu KHÁC so với
-                            // lần trước sẽ được tô ĐỎ để user biết ngay chỗ nào vừa Update.
+                            // So sánh với snapshot bảng cũ (nếu có) — vẫn GHI LẠI hàng nào vừa đổi
+                            // cho báo cáo chẩn đoán (.txt), nhưng KHÔNG còn tô đỏ trên bản vẽ nữa
+                            // (user chốt): việc theo dõi "cái gì vừa đổi" là việc của PALETTE
+                            // (LastHighlight/PositionHighlight); bảng CAD chỉ là KẾT QUẢ của lần
+                            // Insert, không tự làm luôn vai trò diff hiển thị.
                             string rowValue = BuildRowSnapshotValue(rep, rows[r]);
                             newSnapshot[rep.PartNumber] = rowValue;
                             bool isChanged = oldSnapshot != null &&
                                 (!oldSnapshot.TryGetValue(rep.PartNumber, out string oldValue) || oldValue != rowValue);
                             if (isChanged) changedPartNumbers.Add(rep.PartNumber);
-                            Color rowColor = isChanged ? Color.FromColorIndex(ColorMethod.ByAci, 1) : null; // ACI 1 = đỏ
+                            Color rowColor = null;
 
                             // Ô "Views" — CỘT ĐẦU TIÊN theo yêu cầu user. Canh CHÍNH XÁC theo local extents
                             // từng view (minX/minY), không phải đoán origin nằm ở góc nào — tránh chồng lấn
@@ -440,6 +573,7 @@ namespace MCG_FittingManagement.Services.FittingManagement
 
                             // Khoá hàng dùng cho thẻ ô — trùng khoá gom hàng của bảng.
                             string rowKey = rep.PartNumber ?? "";
+                            string rowGuid = rep.FittingGuid ?? "";
 
                             foreach (ViewPlacement p in layout.Placements)
                             {
@@ -455,6 +589,8 @@ namespace MCG_FittingManagement.Services.FittingManagement
                                     TableGuid = tableGuid,
                                     TableTitle = tableTitle,
                                     PartNumber = rowKey,
+                                    FittingGuid = rowGuid,
+                                    BlockGuid = p.BlockGuid ?? "",
                                     Field = "Views",
                                     Value = p.BlockName ?? ""
                                 });
@@ -473,6 +609,7 @@ namespace MCG_FittingManagement.Services.FittingManagement
                                     TableGuid = tableGuid,
                                     TableTitle = tableTitle,
                                     PartNumber = rowKey,
+                                    FittingGuid = rowGuid,
                                     Field = field,
                                     Value = value ?? ""
                                 });
@@ -500,11 +637,12 @@ namespace MCG_FittingManagement.Services.FittingManagement
                             DateTimeStyles.RoundtripKind, out DateTime parsedCreated) ? parsedCreated : DateTime.Now;
                         string createdLabel = $"Created: {createdDisplay:yyyy-MM-dd HH:mm}";
                         // Dòng "Created" nằm NGOÀI bảng, ngay dưới đáy — dựng một ô ảo cao bằng
-                        // chính dòng chữ để MiddleCenter đặt nó đúng chỗ.
+                        // chính dòng chữ. Canh TRÁI (user chốt) — không giữa băng như trước.
                         double createdBandH = createdTextHeight + createdPad * 2;
                         allTableEntityIds.Add(AddCellText(tr, ms, createdLabel,
                             left, bottom - createdBandH, tableWidth, createdBandH, createdTextHeight, z,
-                            Color.FromColorIndex(ColorMethod.ByAci, 8))); // ACI 8 — xám đậm, không nổi bật
+                            Color.FromColorIndex(ColorMethod.ByAci, 8), // ACI 8 — xám đậm, không nổi bật
+                            AttachmentPoint.MiddleLeft));
 
                         // Gắn metadata (Table ID + Created GỐC + điểm chèn GỐC) lên MỌI entity vừa vẽ —
                         // dùng để nhận diện + xóa đúng bảng này VÀ vẽ lại đúng vị trí khi user Update ở
@@ -781,6 +919,7 @@ namespace MCG_FittingManagement.Services.FittingManagement
                 data.Rows.Add(new FittingTableRow
                 {
                     PartNumber = rep.PartNumber ?? "",
+                    FittingGuid = rep.FittingGuid ?? "",
                     Position = rep.ProjectPosNum ?? "",
                     VaultName = rep.BlockName ?? "",
                     Title = rep.Title ?? "",
@@ -800,6 +939,9 @@ namespace MCG_FittingManagement.Services.FittingManagement
         private sealed class ViewPlacement
         {
             public string BlockName;
+
+            /// <summary>GUID định danh THẬT của view block này trong NOD — cần cho thẻ ô Views.</summary>
+            public string BlockGuid;
             public ObjectId BtrId;
 
             /// <summary>Điểm chèn (không phải góc boundary) — lệch so với gốc cụm.</summary>
@@ -966,6 +1108,7 @@ namespace MCG_FittingManagement.Services.FittingManagement
             layout.Placements.Add(new ViewPlacement
             {
                 BlockName = v.BlockName,
+                BlockGuid = v.BlockGuid,
                 BtrId = sz.btrId,
                 InsertX = insertX,
                 InsertY = insertY
@@ -979,19 +1122,24 @@ namespace MCG_FittingManagement.Services.FittingManagement
 
         private static ObjectId AddCellText(Transaction tr, BlockTableRecord ms, string text,
             double cellLeft, double cellBottom, double cellWidth, double cellHeight,
-            double textHeight, double z, Color color = null)
+            double textHeight, double z, Color color = null,
+            AttachmentPoint attach = AttachmentPoint.MiddleCenter)
         {
             MText mt = new MText();
             mt.SetDatabaseDefaults();
 
             // MIDDLE-CENTER trong ô (user chốt) — trước đây neo TopLeft nên chữ dính mép trên,
-            // nhìn lệch hẳn so với hình chiếu vốn nằm giữa ô.
-            mt.Location = new Point3d(cellLeft + cellWidth / 2.0, cellBottom + cellHeight / 2.0, z);
+            // nhìn lệch hẳn so với hình chiếu vốn nằm giữa ô. Dòng "Created" ở cuối bảng là NGOẠI LỆ
+            // — user chốt canh TRÁI (MiddleLeft), không giữa băng như các ô dữ liệu khác.
+            double anchorX = attach == AttachmentPoint.MiddleLeft
+                ? cellLeft + CELL_PADDING
+                : cellLeft + cellWidth / 2.0;
+            mt.Location = new Point3d(anchorX, cellBottom + cellHeight / 2.0, z);
             double usable = Math.Max(cellWidth - CELL_PADDING * 2, 1);
             mt.Width = usable;
             mt.TextHeight = textHeight;
             mt.Contents = BreakLongTokens(text, usable, textHeight);
-            mt.Attachment = AttachmentPoint.MiddleCenter;
+            mt.Attachment = attach;
             mt.Layer = FITTING_TABLE_LAYER;
             // Vàng là màu mặc định của text ô dữ liệu (user chốt); hàng vừa thay đổi truyền đỏ đè lên.
             mt.Color = color ?? Color.FromColorIndex(ColorMethod.ByAci, CELL_TEXT_COLOR);
@@ -1160,6 +1308,22 @@ namespace MCG_FittingManagement.Services.FittingManagement
             return count;
         }
 
+        /// <summary>Duyệt Model Space tìm điểm chèn GỐC của bảng mang <paramref name="tableGuid"/> —
+        /// dùng khi tự động dò ra bảng cũ qua tiêu đề (không qua click chọn) nên chưa có điểm chèn nào
+        /// trong tay, phải đọc lại từ XData của chính entity nào đó thuộc bảng. Trả về null nếu bảng
+        /// vẽ bằng bản cũ chưa từng lưu điểm chèn (trước khi có tính năng 1-click update).</summary>
+        private static Point3d? FindTableInsertPoint(Transaction tr, Database db, string tableGuid)
+        {
+            var ms = (BlockTableRecord)tr.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForRead);
+            foreach (ObjectId id in ms)
+            {
+                if (!(tr.GetObject(id, OpenMode.ForRead) is Entity ent)) continue;
+                var meta = TryGetTableMetadata(ent);
+                if (meta.guid == tableGuid && meta.point.HasValue) return meta.point;
+            }
+            return null;
+        }
+
         /// <summary>Duyệt <paramref name="ms"/> tìm entity đầu tiên mang <paramref name="tableGuid"/> có
         /// lưu snapshot dữ liệu hàng (thường là headerBg cũ) — đọc TRƯỚC khi xóa bảng cũ, dùng để so
         /// sánh phát hiện hàng thay đổi (tô đỏ). Trả về null nếu bảng cũ chưa từng lưu snapshot (vd tạo
@@ -1301,7 +1465,7 @@ namespace MCG_FittingManagement.Services.FittingManagement
             if (oldTableGuid != null)
             {
                 sb.AppendLine(changedPartNumbers.Count > 0
-                    ? $"Changed rows (tô đỏ): {string.Join(", ", changedPartNumbers)}"
+                    ? $"Changed rows: {string.Join(", ", changedPartNumbers)}"
                     : "Changed rows: none");
                 if (removedPartNumbers.Count > 0)
                     sb.AppendLine($"Removed since last update (không còn trong bảng mới): {string.Join(", ", removedPartNumbers)}");

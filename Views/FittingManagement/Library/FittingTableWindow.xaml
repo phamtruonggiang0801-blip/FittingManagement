@@ -74,7 +74,9 @@
             <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                 <TextBlock Text="Project:" Margin="0,0,5,0" VerticalAlignment="Center" FontWeight="SemiBold"/>
                 <TextBox x:Name="TxtActiveProject" Width="160" IsReadOnly="True" Background="#FFE8E8E8" Margin="0,0,5,0" VerticalContentAlignment="Center" ToolTip="Current Project Folder — use Load Folder to change it."/>
-                <Button x:Name="BtnLoadFolder" Content="Load Folder" Width="95" Height="26" Click="BtnLoadFolder_Click" ToolTip="Pick a Project Folder — finds or creates FittingCatalog.json inside it."/>
+                <!-- BtnLoadFolder bỏ theo yêu cầu user (2026-08-13) — chờ chốt hướng đồng bộ dữ
+                     liệu với Fitting Manager trước khi quyết định TxtActiveProject có còn ý nghĩa
+                     không (xem SESSION_LOG). -->
             </StackPanel>
         </Grid>
 
@@ -262,20 +264,14 @@
                 <ColumnDefinition Width="*"/>
             </Grid.ColumnDefinitions>
 
-            <StackPanel Grid.Column="0" Orientation="Horizontal">
-                <Button x:Name="BtnAddFromCad" Content="➕ Add from CAD" Width="130" Margin="0,0,10,0" Click="BtnAddFromCad_Click" Background="#FF28A745" Foreground="White" FontWeight="Bold" Height="28"/>
-                <Button x:Name="BtnAddFromInventor" Content="➕ Add from Inventor" Width="150" Margin="0,0,10,0" Click="BtnAddFromInventor_Click" Background="#FF6F42C1" Foreground="White" FontWeight="Bold" Height="28"
-                        ToolTip="Import fittings from an Inventor (.idw) file into the open Project Folder — pick Equipment/Hull, then pick the file."/>
-                <Button x:Name="BtnImportFromDrawing" Content="➕ Import from Drawing" Width="165" Margin="0,0,10,0" Click="BtnImportFromDrawing_Click" Background="#FF0078D4" Foreground="White" FontWeight="Bold" Height="28"
-                        ToolTip="Reuse fittings from an old project drawing: pick a .dwg file, auto-detect the fitting table inside it, then choose which fittings to add to this project."/>
-            </StackPanel>
+            <!-- Add from CAD / Add from Inventor / Import From Drawing: bỏ theo yêu cầu user
+                 (2026-08-13) — 3 lối thêm fitting này giờ chỉ còn ở tab Fitting Manager, tránh
+                 hai nơi cùng ghi dữ liệu theo hai đường khác nhau (JSON catalog vs NOD). -->
+            <StackPanel Grid.Column="0" Orientation="Horizontal"/>
 
             <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right">
                 <Button x:Name="BtnUpdateLibrary" Content="Push Update" Width="100" Margin="0,0,10,0" Click="BtnUpdateLibrary_Click"/>
-                <Button x:Name="BtnRefresh" Content="Refresh" Width="70" Margin="0,0,10,0" Click="BtnRefresh_Click"/>
-                <Button x:Name="BtnInsertFittingTable" Content="Insert Fitting Table" Width="150" Margin="0,0,10,0" Click="BtnInsertFittingTable_Click"
-                        ToolTip="Insert a grid table of ALL fittings in the Project (or the selected Category) — one row per fitting, with Pos/Part Number/Title/Views/Description/Material/Mass/UoM."/>
-                <Button x:Name="BtnInsert" Content="Insert to CAD" Width="120" Style="{StaticResource PrimaryButtonStyle}" Click="BtnInsert_Click"/>
+                <!-- Refresh / Insert Fitting Table / Insert to CAD: bỏ theo yêu cầu user (2026-08-13). -->
             </StackPanel>
         </Grid>
     </Grid>

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
+using Autodesk.AutoCAD.EditorInput;
 using MCG_FittingManagement.Models.FittingManagement;
 
 namespace MCG_FittingManagement.Services.FittingManagement
@@ -61,9 +62,23 @@ namespace MCG_FittingManagement.Services.FittingManagement
         FittingTableInsertResult InsertFittingTable(IList<CatalogItem> projectItems, string tableTitle = null,
             Autodesk.AutoCAD.Geometry.Point3d? fixedInsertPoint = null);
 
+        /// <summary>
+        /// Chèn CỤM VIEW của MỘT fitting (bố cục fv/sv/tv) — KHÔNG vẽ bảng/lưới/text. Dùng khi
+        /// Insert với vùng chọn là một phần danh sách (xem ghi chú đầy đủ tại nơi cài đặt).
+        /// Trả về null nếu user huỷ chọn điểm chèn.
+        /// </summary>
+        FittingTableInsertResult InsertFittingCluster(List<CatalogItem> viewsOfOneFitting);
+
         // --- Giai đoạn 3.2: BOM Harvester & Ballooning ---
         List<BomHarvestRecord> HarvestStructureBom();
         List<BomHarvestRecord> HarvestInterfaceBom();
+
+        /// <summary>Overload nhận sẵn selection đã chọn từ trước (xem ghi chú đầy đủ tại nơi cài
+        /// đặt) — tránh bắt user pick 2 lần khi caller đã tự hỏi chọn 1 lần cho mục đích khác.</summary>
+        List<BomHarvestRecord> HarvestStructureBom(PromptSelectionResult selection);
+
+        /// <summary>Overload nhận sẵn selection — xem <see cref="HarvestStructureBom(PromptSelectionResult)"/>.</summary>
+        List<BomHarvestRecord> HarvestInterfaceBom(PromptSelectionResult selection);
         void MassAutoBalloon();
         void InteractivePlaceBalloon();
 

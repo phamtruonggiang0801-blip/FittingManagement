@@ -174,7 +174,17 @@ namespace MCG_FittingManagement.Views.FittingManagement
         private void BtnScanFittingTable_Click(object sender, RoutedEventArgs e)
         {
             FittingReAddMarker.Clear();  // dấu vàng "vừa add lại"
-            LastHighlight.Clear();      // màu xanh/đỏ của lần gán Position gần nhất
+
+            // Chỉ xoá dấu "vừa làm gì" (Primary xanh / Bumped đỏ) — đây là gợi ý TẠM THỜI, ý nghĩa
+            // hết ngay khi user xem xong. KHÔNG đụng tới Duplicated: đó là CẢNH BÁO đang còn hiệu
+            // lực (user chọn "để trùng, sửa sau"), phải giữ đỏ tới khi thật sự hết trùng — việc đó
+            // do RevalidateDuplicateWarnings() trong ReloadFromDrawing tự lo, không phải ở đây.
+            var transient = LastHighlight
+                .Where(kv => kv.Value != PositionChangeKind.Duplicated)
+                .Select(kv => kv.Key)
+                .ToList();
+            foreach (string key in transient) LastHighlight.Remove(key);
+
             ReloadFromDrawing(silent: false);
         }
 
@@ -199,6 +209,14 @@ namespace MCG_FittingManagement.Views.FittingManagement
                 FittingDocumentState.For(doc).ScanResult = result;
 
                 _allGroups = result.Groups ?? new List<FittingGroup>();
+
+                // Cảnh báo "để trùng, sửa sau" (Duplicated) phải TỰ HẾT khi user đã sửa xong —
+                // không đợi user bấm Scan lần nữa mới biết. Đây là re-check TRÊN NHỮNG DÒNG ĐÃ
+                // ĐƯỢC ĐÁNH DẤU TỪ TRƯỚC (qua CommitPlan), KHÔNG phải quét lại toàn bộ dữ liệu tìm
+                // trùng mới — làm vậy sẽ lại tô đỏ tràn lan mọi cặp trùng không liên quan, đúng
+                // lỗi đã sửa ở session AB.
+                RevalidateDuplicateWarnings();
+
                 ApplyFilter();
 
                 string extra = result.ReconciledCount > 0
@@ -220,6 +238,42 @@ namespace MCG_FittingManagement.Views.FittingManagement
                 Debug.WriteLine($"{LOG_PREFIX} LỖI Scan: {ex.Message}");
                 if (silent) SetStatus("Could not reload — " + FittingErrorText.DescribeShort(ex));
                 else MessageBox.Show(FittingErrorText.Describe(ex), "Scan failed", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
+        /// <summary>
+        /// Với MỖI entry đang là <see cref="PositionChangeKind.Duplicated"/> trong
+        /// <see cref="LastHighlight"/>, kiểm lại: fitting đó có CÒN trùng Position với ai trong
+        /// cùng nhóm BOM không. Còn trùng ⇒ giữ đỏ. Hết trùng (user đã sửa, hoặc fitting không còn
+        /// tồn tại) ⇒ xoá khỏi LastHighlight — cảnh báo tự hết đúng lúc, không cần user tự đoán.
+        ///
+        /// CHỈ xét những entry ĐÃ ĐƯỢC ĐÁNH DẤU TỪ TRƯỚC (do <c>CommitPlan</c> đặt khi user chọn
+        /// "để trùng, sửa sau") — KHÔNG quét toàn bộ <see cref="_allGroups"/> tìm cặp trùng mới.
+        /// Quét toàn bộ đã thử và bị loại ở session AB: nó tô đỏ mọi cặp trùng bất kể có liên quan
+        /// gì đến một hành động cụ thể của user hay không, biến thành nhiễu vĩnh viễn cho dữ liệu
+        /// vốn đã trùng từ trước, chưa từng qua Set Position.
+        /// </summary>
+        private void RevalidateDuplicateWarnings()
+        {
+            List<string> tracked = LastHighlight
+                .Where(kv => kv.Value == PositionChangeKind.Duplicated)
+                .Select(kv => kv.Key)
+                .ToList();
+            if (tracked.Count == 0) return;
+
+            foreach (string guid in tracked)
+            {
+                FittingGroup g = _allGroups.FirstOrDefault(x => x.FittingGuid == guid);
+
+                bool stillClashing = g != null
+                    && !string.IsNullOrWhiteSpace(g.Position)
+                    && _allGroups.Any(other =>
+                        other.FittingGuid != guid
+                        && FittingBomType.Normalize(other.BomType) == FittingBomType.Normalize(g.BomType)
+                        && string.Equals((other.Position ?? "").Trim(), g.Position.Trim(),
+                            StringComparison.OrdinalIgnoreCase));
+
+                if (!stillClashing) LastHighlight.Remove(guid);
             }
         }
 
@@ -719,42 +773,30 @@ namespace MCG_FittingManagement.Views.FittingManagement
                     return;
                 }
 
-                int deleted = diffs.Count(d => d.Kind == "deleted-in-drawing");
-                int edited = diffs.Count(d => d.Kind == "edited-in-drawing");
-                int stale = diffs.Count(d => d.Kind == "changed" || d.Kind == "extra-in-table");
-
-                string detail = string.Join("\n", diffs
-                    .OrderBy(d => d.Kind, StringComparer.Ordinal)
-                    .Take(15)
-                    .Select(d => "  • " + Describe(d)));
-                if (diffs.Count > 15) detail += $"\n  … and {diffs.Count - 15} more";
-
-                string question =
-                    $"The drawn Fitting Table no longer matches:\n\n" +
-                    $"  • {deleted} cell/view DELETED from the drawing\n" +
-                    $"  • {edited} hand-edited on the drawing\n" +
-                    $"  • {stale} value(s) out of date versus the palette\n\n" +
-                    detail + "\n\n" +
-                    "The affected rows are now highlighted in RED on the palette.\n\n" +
-                    "Re-draw the WHOLE table now to restore it?\n" +
-                    "You will be asked to pick the old table so it is rebuilt in place, keeping every " +
-                    "row; changed rows are highlighted in RED on the drawing too.";
-
-                if (deleted + edited > 0)
+                // Cửa sổ TRACKABLE thay cho MessageBox tĩnh (user báo: xem 1 lần rồi "chết", không
+                // theo dõi được biến động) — có nút Rescan dò lại TẠI CHỖ, không phải đóng-mở lại.
+                // Rescan bên trong CŨNG cập nhật luôn việc tô đỏ trên palette (SetTableDiffs), không
+                // chỉ cập nhật danh sách hiển thị trong dialog.
+                var dlg = new TableDriftDialog(diffs, () =>
                 {
-                    question += "\n\n⚠ Re-drawing OVERWRITES any hand edits made directly on the table.";
-                }
+                    Document d2 = AcadApp.DocumentManager.MdiActiveDocument;
+                    List<FittingTableDiff> fresh = d2 != null
+                        ? _syncService.CompareDrawnTables(d2.Database, _allGroups)
+                        : new List<FittingTableDiff>();
+                    SetTableDiffs(fresh);
+                    return fresh;
+                });
+                dlg.ShowDialog();
 
-                if (MessageBox.Show(question, "Table differs from the drawing",
-                        MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
+                if (!dlg.RedrawRequested)
                 {
-                    SetStatus($"Table still differs — {diffs.Count} item(s) unresolved.");
+                    SetStatus($"Table still differs — {_lastTableDiffs.Count} item(s) unresolved.");
                     return;
                 }
 
-                // Vẽ lại đi qua đúng luồng Insert (có sẵn bước chọn bảng cũ để dựng lại ĐÚNG chỗ và
-                // tô ĐỎ hàng thay đổi), nhưng BỎ QUA vùng chọn — user vừa chuột phải một dòng, lấy
-                // theo vùng chọn là vẽ lại bảng chỉ có đúng dòng đó.
+                // Vẽ lại đi qua đúng luồng Insert (tự dò bảng cũ theo tiêu đề để dựng lại ĐÚNG chỗ),
+                // nhưng BỎ QUA vùng chọn — user vừa chuột phải một dòng, lấy theo vùng chọn là vẽ lại
+                // bảng chỉ có đúng dòng đó.
                 RunInsert(useSelection: false);
             }
             catch (Exception ex)
@@ -762,22 +804,6 @@ namespace MCG_FittingManagement.Views.FittingManagement
                 Debug.WriteLine($"{LOG_PREFIX} LỖI Check Table: {ex.Message}");
                 MessageBox.Show(FittingErrorText.Describe(ex), "Table check failed",
                     MessageBoxButton.OK, MessageBoxImage.Error);
-            }
-        }
-
-        /// <summary>Một dòng mô tả khác biệt, đủ để user tìm ra chỗ hỏng trên bản vẽ.</summary>
-        private static string Describe(FittingTableDiff d)
-        {
-            switch (d.Kind)
-            {
-                case "deleted-in-drawing":
-                    return $"[{d.PartNumber}] {d.Field}: DELETED (was \"{d.InTable}\")";
-                case "edited-in-drawing":
-                    return $"[{d.PartNumber}] {d.Field}: now \"{d.InTable}\", was drawn as \"{d.InCatalog}\"";
-                case "extra-in-table":
-                    return $"[{d.PartNumber}]: row is no longer in the catalog";
-                default:
-                    return $"[{d.PartNumber}] {d.Field}: table=\"{d.InTable}\" catalog=\"{d.InCatalog}\"";
             }
         }
 
@@ -951,9 +977,13 @@ namespace MCG_FittingManagement.Views.FittingManagement
 
                 if (!ConfirmInsert(rows.Count, pre, out bool excludeOversized)) return;
 
-                // Hull và Panel là HAI bảng riêng trên bản vẽ — gộp chung một bảng là sai nghiệp vụ.
-                List<FittingInsertBatch> batches = BuildBatches(
-                    rows, excludeOversized ? pre.OversizedBlocks : null);
+                HashSet<string> exclude = excludeOversized ? pre.OversizedBlocks : null;
+
+                // scoped (đã chọn dòng cụ thể) ⇒ mỗi dòng là MỘT cụm view rời, không có bảng nào cả.
+                // Không chọn gì (toàn bộ danh sách) ⇒ vẽ bảng đầy đủ, Hull/Panel tách riêng như cũ.
+                List<FittingInsertBatch> batches = scoped
+                    ? BuildClusterBatches(rows, exclude)
+                    : BuildBatches(rows, exclude);
 
                 if (batches.Count == 0)
                 {
@@ -971,9 +1001,11 @@ namespace MCG_FittingManagement.Views.FittingManagement
                 Autodesk.AutoCAD.Internal.Utils.SetFocusToDwgView();
                 doc.SendStringToExecute("MCG_InsertFittingTable ", true, false, true);
 
-                string what = batches.Count > 1
-                    ? $"{batches.Count} tables ({string.Join(", ", batches.Select(b => b.Title))})"
-                    : $"a table for {rows.Count} fitting(s)";
+                string what = scoped
+                    ? $"{batches.Count} fitting cluster(s) — one insertion point per fitting"
+                    : batches.Count > 1
+                        ? $"{batches.Count} tables ({string.Join(", ", batches.Select(b => b.Title))})"
+                        : $"a table for {rows.Count} fitting(s)";
                 SetStatus($"Drawing {what} — follow the prompts on the command line.");
             }
             catch (Exception ex)
@@ -1352,6 +1384,35 @@ namespace MCG_FittingManagement.Views.FittingManagement
             return batches;
         }
 
+        /// <summary>
+        /// Một batch RIÊNG cho MỖI fitting đang chọn — mỗi batch chỉ chứa view của đúng một
+        /// fitting, không gom theo nhóm BOM như <see cref="BuildBatches"/> (không cần, vì không vẽ
+        /// bảng nên không có khái niệm "tiêu đề bảng theo nhóm" ở đây).
+        /// </summary>
+        private static List<FittingInsertBatch> BuildClusterBatches(List<FittingGroup> rows,
+            HashSet<string> excludeBlocks)
+        {
+            var batches = new List<FittingInsertBatch>();
+
+            foreach (FittingGroup g in rows)
+            {
+                if (g == null) continue;
+
+                List<CatalogItem> items = BuildInsertItems(
+                    new List<FittingGroup> { g }, excludeBlocks, out _);
+                if (items.Count == 0) continue;
+
+                batches.Add(new FittingInsertBatch
+                {
+                    Items = items,
+                    Title = g.FileName ?? g.PartCompleteId ?? g.FittingGuid ?? "",
+                    Mode = FittingInsertMode.Cluster
+                });
+            }
+
+            return batches;
+        }
+
         /// <summary>Tiêu đề khớp với bảng có sẵn trên bản vẽ.</summary>
         private static string TitleFor(string normalizedBomType)
         {
@@ -1400,6 +1461,8 @@ namespace MCG_FittingManagement.Views.FittingManagement
                         EntityType = "Block",        // bắt buộc — hàm kia lọc theo trường này
                         BlockName = v.BlockName,
                         PartNumber = partNumber,
+                        FittingGuid = g.FittingGuid,
+                        BlockGuid = v.BlockGuid,
                         Title = g.Name ?? "",
                         Description = g.Description ?? "",
                         Mass = g.Mass ?? "",
@@ -1601,6 +1664,19 @@ namespace MCG_FittingManagement.Views.FittingManagement
                 g.TableDiffers = _tableDiffKeys.Count > 0 && MatchesDiffKey(g);
             }
 
+            // Đẩy dòng vừa bị Bumped (renumber gần nhất) xuống CUỐI GRID để user rà soát ngay,
+            // thay vì chúng nằm lẫn giữa bảng theo đúng thứ tự Position tăng dần như bình thường.
+            //
+            // CHỈ đổi thứ tự HIỂN THỊ trên palette — KHÔNG sửa `view` bằng cách gọi lại
+            // CurrentFilteredGroups() với logic khác, vì hàm đó còn được dùng để build danh sách
+            // Insert ra bảng CAD (BuildInsertItems); bảng vẽ ra vẫn phải đúng thứ tự Position tăng
+            // dần như một tài liệu xuất bình thường. OrderBy của LINQ ỔN ĐỊNH nên các dòng cùng
+            // hạng (0 hoặc 1) giữ nguyên thứ tự Position đã có từ CurrentFilteredGroups().
+            if (view.Any(g => g.PositionHighlight == PositionChangeKind.Bumped))
+            {
+                view = view.OrderBy(g => g.PositionHighlight == PositionChangeKind.Bumped ? 1 : 0).ToList();
+            }
+
             GridFittings.ItemsSource = view;
         }
 
@@ -1709,9 +1785,13 @@ namespace MCG_FittingManagement.Views.FittingManagement
         {
             foreach (Regex re in terms)
             {
+                // FittingGuid vào cuối: dán GUID lấy từ tab Properties (mục "2. FITTING TABLE —
+                // cell source" khi Select Object một ô trong bảng đã vẽ) là nhảy thẳng tới đúng
+                // dòng — cách để "truy vấn" ngược từ bảng CAD về grid.
                 bool hit = re.IsMatch(g.FileName ?? "")
                            || re.IsMatch(g.PartCompleteId ?? "")
-                           || re.IsMatch(g.Name ?? "");
+                           || re.IsMatch(g.Name ?? "")
+                           || re.IsMatch(g.FittingGuid ?? "");
                 if (!hit) return false;
             }
             return true;
@@ -1781,27 +1861,76 @@ namespace MCG_FittingManagement.Views.FittingManagement
             DependencyObject node = e.OriginalSource as DependencyObject;
             while (node != null && !(node is DataGridRow)) node = VisualTreeHelper.GetParent(node);
 
-            if (!(node is DataGridRow row)) return;   // bấm vào vùng trống: giữ nguyên vùng chọn
-            if (row.IsSelected) return;
+            if (node is DataGridRow row && !row.IsSelected)
+            {
+                GridFittings.SelectedItems.Clear();
+                row.IsSelected = true;
+            }
+
+            UpdateContextMenuState();
+        }
+
+        /// <summary>
+        /// ESC bỏ chọn toàn bộ dòng đang chọn — không có phím tắt nào khác làm việc này (bấm ra
+        /// ngoài vùng dòng không ăn thua vì DataGrid không có khoảng trống dưới hàng cuối; Ctrl+Click
+        /// từng dòng để bỏ chọn từng cái một là quá bất tiện khi lỡ chọn nhầm).
+        ///
+        /// Quan trọng cho Insert: "không chọn dòng nào" = vẽ cả bảng theo bộ lọc; còn chọn nhầm 1
+        /// dòng thì Insert chỉ vẽ đúng dòng đó dưới dạng cụm rời — user cần cách thoát chắc chắn.
+        /// </summary>
+        private void GridFittings_PreviewKeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Key != Key.Escape) return;
+            if (GridFittings.SelectedItems.Count == 0) return;
 
             GridFittings.SelectedItems.Clear();
-            row.IsSelected = true;
+            GridFittings.SelectedIndex = -1;
+            e.Handled = true;
+        }
+
+        /// <summary>
+        /// "Set Position…" bị XÁM khi đang tick CẢ HAI nhóm BOM cùng lúc (user chốt).
+        ///
+        /// Đánh số xuyên hai nhóm về mặt kỹ thuật vẫn làm được (PlanSequentialAcrossGroups), nhưng
+        /// khi cả hai bộ lọc đang bật thì rất dễ vô tình bôi đen lẫn lộn Hull/Panel mà không để ý —
+        /// chặn tại đây buộc user lọc riêng MỘT nhóm trước khi đánh số, tránh nhầm lẫn phạm vi.
+        /// </summary>
+        private void UpdateContextMenuState()
+        {
+            bool bothTicked = ChkFilterHull?.IsChecked == true && ChkFilterPanel?.IsChecked == true;
+            if (MnuSetPosition != null) MnuSetPosition.IsEnabled = !bothTicked;
         }
 
         private void GridFittings_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
             var g = GridFittings.SelectedItem as FittingGroup;
 
+            TxtPropType.Text        = g == null ? "" : "Block";
+            TxtPropSource.Text      = g?.Source ?? "";
+            TxtPropFileName.Text    = g?.FileName ?? "";
             TxtPropPartId.Text      = g?.PartCompleteId ?? "";
             TxtPropName.Text        = g?.Name ?? "";
             TxtPropDescription.Text = g?.Description ?? "";
-            TxtPropMass.Text        = g?.Mass ?? "";
-            TxtPropMaterial.Text    = g?.Material ?? "";
-            TxtPropDesigner.Text    = g?.Designer ?? "";
-            TxtPropRevision.Text    = g?.Revision ?? "";
+            TxtPropPos.Text         = g?.Position ?? "";
             TxtPropUoM.Text         = g?.UoM ?? "";
+            TxtPropMass.Text        = g == null ? "" : (string.IsNullOrWhiteSpace(g.Mass) ? "0" : g.Mass) + " kg";
+            TxtPropDesigner.Text    = g?.Designer ?? "";
+            TxtPropCreated.Text     = g == null ? "" : FormatCreatedDate(g.CreatedDate);
+            TxtPropMaterial.Text    = g?.Material ?? "";
+            TxtPropRevision.Text    = g?.Revision ?? "";
             TxtPropBlockName.Text   = g?.BlockName ?? "";
             TxtPropViews.Text       = g == null ? "" : $"{g.ViewCount} ({g.ViewTypeSummary})";
+        }
+
+        /// <summary>ISO 8601 → "yyyy-MM-dd HH:mm", cùng định dạng với mọi nơi khác trong app (Fitting
+        /// Table, Properties tab...). Giữ chuỗi gốc nếu không parse được.</summary>
+        private static string FormatCreatedDate(string iso)
+        {
+            if (string.IsNullOrWhiteSpace(iso)) return "";
+            return DateTime.TryParse(iso, CultureInfo.InvariantCulture,
+                DateTimeStyles.RoundtripKind, out DateTime d)
+                ? d.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)
+                : iso;
         }
 
         private void SetStatus(string text)

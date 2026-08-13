@@ -9,6 +9,8 @@ using Autodesk.AutoCAD.Runtime;
 using MCG_FittingManagement.Models.FittingManagement;
 using MCG_FittingManagement.Services.FittingManagement;
 using MCG_FittingManagement.Services.FittingManagement.Import;
+using MCG_FittingManagement.Services.FittingManagement.Position;
+using MCG_FittingManagement.Services.FittingManagement.Scan;
 using MCG_FittingManagement.Utilities.FittingManagement;
 using Exception = System.Exception;
 // File này dùng MessageBox (WPF) nên phải kéo cả System.Windows vào — mà 'Application' tồn tại ở
@@ -136,13 +138,41 @@ namespace MCG_FittingManagement.Commands.FittingManagement
                     FittingDataChangedNotifier.Notify();
                 }
 
+                // ---- Auto-number fitting Panel MỚI THÊM còn thiếu Position (user chốt 2026-08-13) ----
+                // CHỈ nhóm Panel/Equipment — Hull vẫn phải tự tay đánh số (spec gốc mục 4.2 chỉ nói
+                // riêng Equipment; Hull không có yêu cầu này). onlyEmpty=true nên KHÔNG đụng tới
+                // fitting Panel nào đã có Position từ trước, chỉ điền chỗ trống bắt đầu từ 001.
+                //
+                // Phải QUÉT LẠI ngay sau khi ghi để có FittingGroup đã gom nhóm mới nhất —
+                // PlanAutoNumber nhận IList<FittingGroup>, không nhận CatalogItem thô.
+                int autoNumbered = 0;
+                try
+                {
+                    FittingScanResult freshScan = new FittingScanService().Scan(doc.Database);
+                    List<FittingGroup> panelGroups = freshScan.Groups
+                        .Where(g => FittingBomType.Normalize(g.BomType) == FittingBomType.Equipment)
+                        .ToList();
+
+                    PositionPlan autoPlan = new FittingPositionService()
+                        .PlanAutoNumber(panelGroups, startFrom: 1, digits: 3, onlyEmpty: true);
+
+                    if (autoPlan.IsValid && autoPlan.Changes.Count > 0)
+                        autoNumbered = new FittingPositionService().Apply(doc.Database, autoPlan);
+                }
+                catch (Exception autoEx)
+                {
+                    // Chỉ là tiện ích phụ — lỗi ở đây KHÔNG được làm hỏng việc Add đã ghi thành công.
+                    Debug.WriteLine($"{LOG_PREFIX} Auto-number Panel LỖI (bỏ qua): {autoEx.Message}");
+                }
+
                 string carried = scope.HasCarried
                     ? $", {scope.CarriedItems.Count} block(s) carried their data from another drawing"
                     : "";
+                string autoNote = autoNumbered > 0 ? $", {autoNumbered} Panel fitting(s) auto-numbered from 001" : "";
 
                 ed.WriteMessage($"\nAdded {result.Written} view block(s) to this drawing's catalog " +
                                 $"({enriched} item(s) got data from Vault{carried}, " +
-                                $"{result.ReAddedBlockGuids.Count} block(s) re-added).");
+                                $"{result.ReAddedBlockGuids.Count} block(s) re-added{autoNote}).");
                 ed.WriteMessage("\nPress Scan on the palette to see them, or use the Properties tab to inspect the data.");
 
                 Debug.WriteLine($"{LOG_PREFIX} Lệnh hoàn thành THÀNH CÔNG — {result.Written} record, " +

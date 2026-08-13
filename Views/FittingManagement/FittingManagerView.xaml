@@ -10,17 +10,18 @@
                 <ResourceDictionary Source="FittingStyles.xaml"/>
             </ResourceDictionary.MergedDictionaries>
 
-            <!-- Tô màu theo kết quả lần gán Position gần nhất.
-                 🔵 XANH = vừa được đánh số mới   🔴 ĐỎ = ĐANG còn trùng số, cần dọn.
-                 Màu nói về trạng thái HIỆN TẠI của dòng chứ không phải việc tool đã làm gì với nó
-                 — vì vậy dòng bị đẩy số (Bumped) cũng xanh: nó vừa nhận số mới và hết trùng. -->
+            <!-- Tô màu theo kết quả lần gán Position gần nhất (user chốt lại 2026-08-13).
+                 🔵 XANH = dòng USER CHỦ ĐỘNG CHỌN để gán số mới (Primary) — DUY NHẤT trường hợp này.
+                 🔴 ĐỎ   = mọi dòng KHÁC bị động tới: giữ nguyên số trùng (Duplicated) HOẶC bị đẩy
+                           sang số khác vì trùng với dòng Primary (Bumped). Màu phản ánh "đây có phải
+                           dòng user chủ động chọn hay không", không phải "số hiện tại còn trùng hay
+                           đã hết trùng" — nên Bumped vẫn đỏ dù nó vừa nhận số mới không còn trùng ai. -->
             <Style x:Key="FittingRowStyle" TargetType="DataGridRow">
                 <Style.Triggers>
-                    <!-- Lệch giữa bảng đã vẽ và bản vẽ/catalog → tô NỀN đỏ nhạt.
-                         Dùng nền chứ không dùng màu chữ vì màu chữ đã dành cho trạng thái Position;
-                         một dòng có thể vừa trùng số vừa lệch bảng, phải thấy được cả hai. -->
+                    <!-- Lệch giữa bảng đã vẽ và bản vẽ/catalog: KHÔNG tô nền nữa (user chốt — nền
+                         hồng nhạt chồng lên chữ đỏ của Position tạo màu "nâu" khó đọc). Vẫn giữ
+                         cảnh báo bằng tooltip + status bar; chi tiết xem menu Check Table vs Drawing. -->
                     <DataTrigger Binding="{Binding TableDiffers}" Value="True">
-                        <Setter Property="Background" Value="#FFFFE0E0"/>
                         <Setter Property="ToolTip" Value="This fitting differs between the drawn table and the drawing/catalog — right-click → Check Table vs Drawing."/>
                     </DataTrigger>
                     <DataTrigger Binding="{Binding PositionHighlight}" Value="Primary">
@@ -28,8 +29,9 @@
                         <Setter Property="FontWeight" Value="SemiBold"/>
                     </DataTrigger>
                     <DataTrigger Binding="{Binding PositionHighlight}" Value="Bumped">
-                        <Setter Property="Foreground" Value="#FF0050C8"/>
+                        <Setter Property="Foreground" Value="#FFC00000"/>
                         <Setter Property="FontWeight" Value="SemiBold"/>
+                        <Setter Property="ToolTip" Value="This row was pushed to a new Position because it clashed with a row you renumbered. Moved to the bottom of the list for review."/>
                     </DataTrigger>
                     <DataTrigger Binding="{Binding PositionHighlight}" Value="Duplicated">
                         <Setter Property="Foreground" Value="#FFC00000"/>
@@ -113,7 +115,7 @@
                         Click="BtnClearSearch_Click" ToolTip="Clear the search box"/>
                 <TextBox x:Name="TxtSearch" Height="20" BorderThickness="0" Background="Transparent"
                          VerticalContentAlignment="Center" TextChanged="TxtSearch_TextChanged"
-                         ToolTip="Search File Name, Part Complete ID and Name.&#x0a;&#x0a;• Plain text: substring match, e.g.  stopper&#x0a;• With * or ? : match the whole cell, e.g.  CAS-0012*  or  *Stopper&#x0a;• Several words: ALL must match, e.g.  CAS-001* eye"/>
+                         ToolTip="Search File Name, Part Complete ID, Name and Fitting GUID.&#x0a;&#x0a;• Plain text: substring match, e.g.  stopper&#x0a;• With * or ? : match the whole cell, e.g.  CAS-0012*  or  *Stopper&#x0a;• Several words: ALL must match, e.g.  CAS-001* eye&#x0a;• Paste a Fitting GUID (from the Properties tab) to jump straight to that row"/>
             </DockPanel>
         </Border>
 
@@ -122,7 +124,8 @@
                   RowStyle="{StaticResource FittingRowStyle}"
                   SelectionChanged="GridFittings_SelectionChanged"
                   CellEditEnding="GridFittings_CellEditEnding"
-                  PreviewMouseRightButtonDown="GridFittings_PreviewMouseRightButtonDown">
+                  PreviewMouseRightButtonDown="GridFittings_PreviewMouseRightButtonDown"
+                  PreviewKeyDown="GridFittings_PreviewKeyDown">
 
             <!-- Menu chuột phải: đường chính để đánh Position cho cả nhóm. Sửa trực tiếp trên ô
                  Pos vẫn dùng được, nhưng chọn nhiều dòng rồi bấm phải là thao tác tự nhiên hơn. -->
@@ -213,37 +216,60 @@
                         <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
                         <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
                         <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
                     </Grid.RowDefinitions>
 
-                    <TextBlock Grid.Row="0" Grid.Column="0" Text="Part Complete ID" Style="{StaticResource PropertyLabelStyle}"/>
-                    <TextBlock Grid.Row="0" Grid.Column="1" x:Name="TxtPropPartId" Style="{StaticResource PropertyValueStyle}"/>
+                    <!-- Cùng 11 field/label với cột Fitting Table (Type/Source/View File Name/Part
+                         Complete ID/Name/Description/Project Pos./UoM/Weight/Originator/Created) —
+                         user chốt 2026-08-13, muốn chọn 1 dòng trên grid là thấy NGAY đúng những gì
+                         sẽ lên bảng, không phải đoán field kỹ thuật. Giữ thêm Material/Revision/
+                         Block Name/Views vì vẫn hữu ích, không nằm trong 11 cột chuẩn. -->
+                    <TextBlock Grid.Row="0" Grid.Column="0" Text="Type" Style="{StaticResource PropertyLabelStyle}"/>
+                    <TextBlock Grid.Row="0" Grid.Column="1" x:Name="TxtPropType" Style="{StaticResource PropertyValueStyle}"/>
 
-                    <TextBlock Grid.Row="1" Grid.Column="0" Text="Name" Style="{StaticResource PropertyLabelStyle}"/>
-                    <TextBlock Grid.Row="1" Grid.Column="1" x:Name="TxtPropName" Style="{StaticResource PropertyValueStyle}"/>
+                    <TextBlock Grid.Row="1" Grid.Column="0" Text="Source" Style="{StaticResource PropertyLabelStyle}"/>
+                    <TextBlock Grid.Row="1" Grid.Column="1" x:Name="TxtPropSource" Style="{StaticResource PropertyValueStyle}"/>
 
-                    <TextBlock Grid.Row="2" Grid.Column="0" Text="Description" Style="{StaticResource PropertyLabelStyle}"/>
-                    <TextBlock Grid.Row="2" Grid.Column="1" x:Name="TxtPropDescription" Style="{StaticResource PropertyValueStyle}"/>
+                    <TextBlock Grid.Row="2" Grid.Column="0" Text="View / File Name" Style="{StaticResource PropertyLabelStyle}"/>
+                    <TextBlock Grid.Row="2" Grid.Column="1" x:Name="TxtPropFileName" Style="{StaticResource PropertyValueStyle}"/>
 
-                    <TextBlock Grid.Row="3" Grid.Column="0" Text="Mass" Style="{StaticResource PropertyLabelStyle}"/>
-                    <TextBlock Grid.Row="3" Grid.Column="1" x:Name="TxtPropMass" Style="{StaticResource PropertyValueStyle}"/>
+                    <TextBlock Grid.Row="3" Grid.Column="0" Text="Part Complete ID" Style="{StaticResource PropertyLabelStyle}"/>
+                    <TextBlock Grid.Row="3" Grid.Column="1" x:Name="TxtPropPartId" Style="{StaticResource PropertyValueStyle}"/>
 
-                    <TextBlock Grid.Row="4" Grid.Column="0" Text="Material" Style="{StaticResource PropertyLabelStyle}"/>
-                    <TextBlock Grid.Row="4" Grid.Column="1" x:Name="TxtPropMaterial" Style="{StaticResource PropertyValueStyle}"/>
+                    <TextBlock Grid.Row="4" Grid.Column="0" Text="Name" Style="{StaticResource PropertyLabelStyle}"/>
+                    <TextBlock Grid.Row="4" Grid.Column="1" x:Name="TxtPropName" Style="{StaticResource PropertyValueStyle}"/>
 
-                    <TextBlock Grid.Row="5" Grid.Column="0" Text="Designer" Style="{StaticResource PropertyLabelStyle}"/>
-                    <TextBlock Grid.Row="5" Grid.Column="1" x:Name="TxtPropDesigner" Style="{StaticResource PropertyValueStyle}"/>
+                    <TextBlock Grid.Row="5" Grid.Column="0" Text="Description" Style="{StaticResource PropertyLabelStyle}"/>
+                    <TextBlock Grid.Row="5" Grid.Column="1" x:Name="TxtPropDescription" Style="{StaticResource PropertyValueStyle}"/>
 
-                    <TextBlock Grid.Row="6" Grid.Column="0" Text="Revision" Style="{StaticResource PropertyLabelStyle}"/>
-                    <TextBlock Grid.Row="6" Grid.Column="1" x:Name="TxtPropRevision" Style="{StaticResource PropertyValueStyle}"/>
+                    <TextBlock Grid.Row="6" Grid.Column="0" Text="Project Pos." Style="{StaticResource PropertyLabelStyle}"/>
+                    <TextBlock Grid.Row="6" Grid.Column="1" x:Name="TxtPropPos" Style="{StaticResource PropertyValueStyle}"/>
 
                     <TextBlock Grid.Row="7" Grid.Column="0" Text="UoM" Style="{StaticResource PropertyLabelStyle}"/>
                     <TextBlock Grid.Row="7" Grid.Column="1" x:Name="TxtPropUoM" Style="{StaticResource PropertyValueStyle}"/>
 
-                    <TextBlock Grid.Row="8" Grid.Column="0" Text="Block Name" Style="{StaticResource PropertyLabelStyle}"/>
-                    <TextBlock Grid.Row="8" Grid.Column="1" x:Name="TxtPropBlockName" Style="{StaticResource PropertyValueStyle}"/>
+                    <TextBlock Grid.Row="8" Grid.Column="0" Text="Weight" Style="{StaticResource PropertyLabelStyle}"/>
+                    <TextBlock Grid.Row="8" Grid.Column="1" x:Name="TxtPropMass" Style="{StaticResource PropertyValueStyle}"/>
 
-                    <TextBlock Grid.Row="9" Grid.Column="0" Text="Views" Style="{StaticResource PropertyLabelStyle}"/>
-                    <TextBlock Grid.Row="9" Grid.Column="1" x:Name="TxtPropViews" Style="{StaticResource PropertyValueStyle}"/>
+                    <TextBlock Grid.Row="9" Grid.Column="0" Text="Originator" Style="{StaticResource PropertyLabelStyle}"/>
+                    <TextBlock Grid.Row="9" Grid.Column="1" x:Name="TxtPropDesigner" Style="{StaticResource PropertyValueStyle}"/>
+
+                    <TextBlock Grid.Row="10" Grid.Column="0" Text="Created" Style="{StaticResource PropertyLabelStyle}"/>
+                    <TextBlock Grid.Row="10" Grid.Column="1" x:Name="TxtPropCreated" Style="{StaticResource PropertyValueStyle}"/>
+
+                    <TextBlock Grid.Row="11" Grid.Column="0" Text="Material" Style="{StaticResource PropertyLabelStyle}"/>
+                    <TextBlock Grid.Row="11" Grid.Column="1" x:Name="TxtPropMaterial" Style="{StaticResource PropertyValueStyle}"/>
+
+                    <TextBlock Grid.Row="12" Grid.Column="0" Text="Revision" Style="{StaticResource PropertyLabelStyle}"/>
+                    <TextBlock Grid.Row="12" Grid.Column="1" x:Name="TxtPropRevision" Style="{StaticResource PropertyValueStyle}"/>
+
+                    <TextBlock Grid.Row="13" Grid.Column="0" Text="Block Name" Style="{StaticResource PropertyLabelStyle}"/>
+                    <TextBlock Grid.Row="13" Grid.Column="1" x:Name="TxtPropBlockName" Style="{StaticResource PropertyValueStyle}"/>
+
+                    <TextBlock Grid.Row="14" Grid.Column="0" Text="Views" Style="{StaticResource PropertyLabelStyle}"/>
+                    <TextBlock Grid.Row="14" Grid.Column="1" x:Name="TxtPropViews" Style="{StaticResource PropertyValueStyle}"/>
                 </Grid>
             </ScrollViewer>
         </Expander>

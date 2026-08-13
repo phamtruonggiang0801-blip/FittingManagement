@@ -758,24 +758,6 @@ namespace MCG_FittingManagement.Views.FittingManagement
             return menu;
         }
 
-        // =========================================================
-        // Load Folder — chọn Project Folder; tự tìm/tạo FittingCatalog.json bên trong (không cần nút
-        // "Create Project" riêng — file catalog tự sinh lần đầu có thao tác ghi, GetMasterCatalogItems
-        // đã tự trả rỗng nếu file chưa tồn tại).
-        // =========================================================
-        private void BtnLoadFolder_Click(object sender, RoutedEventArgs e)
-        {
-            string chosen = PromptSelectProjectFolder();
-            if (chosen == null) return;
-
-            _projectContext.ProjectFolderPath = chosen;
-            // Setter chỉ bắn ProjectChanged nếu path thật sự đổi — gọi LoadCatalog() luôn để chọn lại
-            // đúng folder đang active cũng hoạt động như 1 thao tác refresh.
-            RefreshRecentTracker();
-            UpdateActiveProjectLabel();
-            LoadCatalog();
-        }
-
         /// <summary>
         /// Hiện hộp thoại chọn Project Folder — dùng chung cho Load Folder ở đây và bước hỏi folder lần
         /// đầu khi Import IDW (xem <see cref="TemplateView"/>). Trả về null nếu user hủy.
@@ -790,199 +772,10 @@ namespace MCG_FittingManagement.Views.FittingManagement
                 ActiveProjectContext.Instance.ProjectFolderPath);
         }
 
-        // =========================================================
-        // Add from CAD — pick virtual item & save to master
-        // =========================================================
-        private void BtnAddFromCad_Click(object sender, RoutedEventArgs e)
-        {
-            this.Hide();
-            Autodesk.AutoCAD.Internal.Utils.SetFocusToDwgView();
-            Autodesk.AutoCAD.ApplicationServices.Application.Idle += OnAutoCadIdle;
-        }
-
-        /// <summary>
-        /// Import from Drawing — tái sử dụng fitting từ bản vẽ dự án cũ: mở cửa sổ chọn file .dwg,
-        /// quét bảng fitting table trong đó rồi chọn fitting để thêm vào project đang active.
-        /// </summary>
-        private void BtnImportFromDrawing_Click(object sender, RoutedEventArgs e)
-        {
-            Debug.WriteLine($"{LOG_PREFIX} Mở Import from Drawing...");
-            if (!_projectContext.HasActiveProject)
-            {
-                MessageBox.Show("No Project Folder is open.\n\nClick \"Load Folder\" before importing.",
-                    "Notice", MessageBoxButton.OK, MessageBoxImage.Information);
-                return;
-            }
-
-            var win = new ImportFromDrawingWindow(_masterService) { Owner = this };
-            win.ShowDialog();
-
-            // Chỉ nạp lại grid khi thật sự có item mới — tránh reload thừa toàn bộ catalog.
-            if (win.ImportedSomething)
-            {
-                Debug.WriteLine($"{LOG_PREFIX} Import from Drawing xong — nạp lại catalog.");
-                LoadCatalog();
-            }
-        }
-
-        private void OnAutoCadIdle(object sender, EventArgs e)
-        {
-            Autodesk.AutoCAD.ApplicationServices.Application.Idle -= OnAutoCadIdle;
-            try
-            {
-                // Pick nhiều đối tượng, gom block theo PartNumber (CAS): cùng số = 1 fitting (nhiều view),
-                // khác số = fitting riêng.
-                var items = _fittingService.PickFeaturesFromCad();
-                if (items == null || items.Count == 0) return;
-
-                // Tra Vault theo mã CAS trong tên block để điền sẵn Part Number / Title / Description...
-                // Chỉ điền field trống nên block đã có attribute không bị ghi đè. Vault hỏng/không thấy
-                // thì trả 0 và user nhập tay như cũ — KHÔNG chặn luồng Add from CAD.
-                int enriched = 0;
-                try
-                {
-                    WaitCursor.Set(true);
-                    enriched = _fittingService.EnrichItemsFromVault(items);
-                }
-                catch (Exception vex) { Debug.WriteLine($"{LOG_PREFIX} Tra Vault lỗi (bỏ qua): {vex.Message}"); }
-                finally { WaitCursor.Set(false); }
-
-                if (items.Count == 1)
-                {
-                    // Add ĐƠN LẺ (1 fitting): giữ UX cũ — mở dialog nhập chi tiết ngay.
-                    var draftItem = items[0];
-                    var virtualWin = new VirtualItemWindow(_masterService, draftItem) { Owner = this };
-                    if (virtualWin.ShowDialog() == true)
-                    {
-                        _recentTracker?.Track(draftItem.BlockName);
-                        LoadCatalog();
-                    }
-                }
-                else
-                {
-                    // ≥2 fitting: THÊM NHANH thẳng vào catalog (giá trị trích tự động), sửa sau bằng
-                    // Edit Properties — tránh mở hàng loạt dialog.
-                    if (!_projectContext.HasActiveProject)
-                    {
-                        MessageBox.Show("Load a folder first.", "Notice", MessageBoxButton.OK, MessageBoxImage.Information);
-                        return;
-                    }
-                    // Export .dwg cho TỪNG block trước khi ghi catalog — nhánh này trước đây chỉ
-                    // MergeIntoMaster nên item không có FilePath lẫn file .dwg; sang bản vẽ khác là
-                    // "Insert Fitting Table" / "Insert to CAD" không load được view nào.
-                    foreach (var it in items)
-                    {
-                        if (it.EntityType != "Block" || string.IsNullOrEmpty(it.BlockName)) continue;
-
-                        // Nhúng đủ bộ attribute chuẩn TRƯỚC khi export, để file .dwg mang theo attribute
-                        // (đồng nhất với nhánh Add đơn lẻ ở VirtualItemWindow).
-                        try { _masterService.EmbedBimAttributesInDrawing(it); }
-                        catch (Exception ex) { Debug.WriteLine($"{LOG_PREFIX} Lỗi embed attribute '{it.BlockName}': {ex.Message}"); }
-
-                        it.FilePath = Path.Combine(_masterService.MasterLibraryFolder, it.BlockName + ".dwg");
-                    }
-
-                    var exportable = items.Where(i => i.EntityType == "Block" && !string.IsNullOrEmpty(i.BlockName)).ToList();
-                    var pushResult = exportable.Count > 0
-                        ? _masterService.PushBlocksFromCurrentDrawing(exportable)
-                        : null;
-
-                    // Block nào export hụt thì bỏ FilePath — thà rỗng còn hơn trỏ vào file không tồn tại.
-                    int exportFailed = 0;
-                    foreach (var it in exportable)
-                    {
-                        if (!string.IsNullOrEmpty(it.FilePath) && File.Exists(it.FilePath)) continue;
-                        it.FilePath = "";
-                        exportFailed++;
-                    }
-
-                    _masterService.MergeIntoMaster(items);
-                    foreach (var it in items) _recentTracker?.Track(it.BlockName);
-                    LoadCatalog();
-
-                    string note = $"Added {items.Count} fitting(s).";
-                    if (enriched > 0) note += $"\nFilled {enriched} fitting(s) from Vault (Part Number / Title / Description).";
-                    if (exportable.Count > 0) note += $"\nExported {exportable.Count - exportFailed}/{exportable.Count} block(s) to the Project Folder.";
-                    if (exportFailed > 0) note += $"\n⚠ {exportFailed} block(s) could not be exported to .dwg — reselect them and click \"Push Update\".";
-                    note += "\n\nUse right-click → Edit Properties to fill in Title / Description, etc.";
-                    MessageBox.Show(note, "Add from CAD", MessageBoxButton.OK, MessageBoxImage.Information);
-                }
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show(ex.Message, "Error", MessageBoxButton.OK, MessageBoxImage.Error);
-            }
-            finally
-            {
-                this.Show();
-            }
-        }
-
-        // =========================================================
-        // Add from Inventor — import fitting từ file .idw vào Project Folder đang mở. Trước đây nằm ở
-        // tab Palette; nay gộp vào cửa sổ cạnh "Add from CAD". KHÔNG tự hỏi/tạo Project Folder — yêu
-        // cầu Load Folder trước (khác behavior cũ ở tab). KHÔNG hỏi BOM Type nữa — mặc định HULL, user
-        // đổi sau bằng right-click → Edit Properties trên grid.
-        // =========================================================
-        private async void BtnAddFromInventor_Click(object sender, RoutedEventArgs e)
-        {
-            if (!_projectContext.HasActiveProject)
-            {
-                MessageBox.Show("Load a folder first.", "Notice", MessageBoxButton.OK, MessageBoxImage.Information);
-                return;
-            }
-
-            // Cửa sổ 2 tab: chọn .idw từ Local HOẶC search trực tiếp trên Vault (tải về nếu chưa có local).
-            var sourceWin = new IdwSourceWindow { Owner = this };
-            if (sourceWin.ShowDialog() != true || sourceWin.SelectedIdwPaths.Length == 0) return;
-            string[] idwPaths = sourceWin.SelectedIdwPaths;
-
-            // KHÔNG hỏi BOM Type khi import (yêu cầu user) — mặc định HULL, đổi sau bằng
-            // right-click → Edit Properties trên grid. Để mặc định HULL thay vì rỗng vì fitting rỗng
-            // BOM_TYPE sẽ bị Hull BOM bỏ qua khi scan, dễ tưởng là quét sót.
-            const string bomType = "HULL";
-
-            // File từ Vault đã là latest (vừa tải); file Local vẫn refresh-to-latest như trước.
-            const bool pullFromVault = true;
-            string originalTitle = this.Title;
-            BtnAddFromInventor.IsEnabled = false;
-            Mouse.OverrideCursor = Cursors.AppStarting;
-            var progress = new Progress<string>(msg => this.Title = $"MacGregor Fitting Table — {msg}");
-
-            try
-            {
-                ImportResult result = await _fittingService.ImportIdwFilesAsync(idwPaths, bomType, pullFromVault, progress);
-                ShowImportResultDialog("Import IDW", result);
-                LoadCatalog();
-            }
-            catch (Exception ex)
-            {
-                FileLogger.LogException(LOG_PREFIX, "BtnAddFromInventor_Click", ex);
-                MessageBox.Show($"Import error: {ex.Message}\n\nSee log: {FileLogger.LogPath}",
-                    "Import IDW Error", MessageBoxButton.OK, MessageBoxImage.Error);
-            }
-            finally
-            {
-                Mouse.OverrideCursor = null;
-                BtnAddFromInventor.IsEnabled = true;
-                this.Title = originalTitle;
-            }
-        }
-
-        /// <summary>
-        /// Dialog kết quả import — CHỈ con số, không kèm đường dẫn log, không hỏi mở thư mục log.
-        /// Chi tiết lỗi đã có sẵn trong plugin.log; user thường không cần và trước đây hộp thoại dài
-        /// lê thê rồi còn bật thêm cửa sổ Explorer.
-        /// </summary>
-        private void ShowImportResultDialog(string title, ImportResult result)
-        {
-            string message = $"Success: {result.SuccessCount}";
-            if (result.SkippedCount > 0) message += $"\nSkipped: {result.SkippedCount} (already in the project)";
-            if (result.FailCount > 0) message += $"\nFailed:  {result.FailCount}";
-
-            var icon = result.FailCount > 0 ? MessageBoxImage.Warning : MessageBoxImage.Information;
-            MessageBox.Show(message, $"{title} Result", MessageBoxButton.OK, icon);
-        }
+        // Add from CAD / Import from Drawing / Add from Inventor: bỏ (2026-08-13) — chỉ còn thêm
+        // fitting qua tab Fitting Manager, tránh hai nơi ghi dữ liệu theo hai đường khác nhau
+        // (JSON catalog ở đây vs NOD trong bản vẽ). Đã xoá cùng: OnAutoCadIdle (chỉ phục vụ Add from
+        // CAD), ShowImportResultDialog (chỉ phục vụ Add from Inventor).
 
         // =========================================================
         // Copy to... — copy fitting(s) đang chọn (block .dwg + Accessories nhúng trong CatalogItem) sang
@@ -1053,9 +846,9 @@ namespace MCG_FittingManagement.Views.FittingManagement
         }
 
         // =========================================================
-        // Insert / Refresh
+        // Insert — nút "Insert to CAD" đã bỏ (2026-08-13); double-click dòng trên grid vẫn insert
+        // được (giữ InsertSelected() cho lối vào đó).
         // =========================================================
-        private void BtnInsert_Click(object sender, RoutedEventArgs e) => InsertSelected();
         private void GridCatalog_MouseDoubleClick(object sender, System.Windows.Input.MouseButtonEventArgs e) => InsertSelected();
 
         private void InsertSelected()
@@ -1091,52 +884,9 @@ namespace MCG_FittingManagement.Views.FittingManagement
             catch (Exception ex) { MessageBox.Show(ex.Message); }
         }
 
-        // =========================================================
-        // Insert Fitting Table — chèn bảng lưới TOÀN BỘ fitting trong Project (hoặc trong Category
-        // đang chọn trên TreeCategories, nếu có). Sau khi chèn, báo luôn đường dẫn file chẩn đoán .txt
-        // (kích thước + kiểm tra overlap từng view) để user gửi lại đánh giá thay vì phải chụp màn hình.
-        // =========================================================
-        private void BtnInsertFittingTable_Click(object sender, RoutedEventArgs e)
-        {
-            if (!_projectContext.HasActiveProject)
-            {
-                MessageBox.Show("No active project. Load a folder first.", "Notice", MessageBoxButton.OK, MessageBoxImage.Information);
-                return;
-            }
-
-            // Nếu user đang chọn 1 Category cụ thể trên TreeCategories (khác "All Fittings"), chỉ lấy
-            // fitting trong category đó — mirror đúng logic ApplyFilters().
-            IEnumerable<CatalogItem> candidateSource = _fullCatalog;
-            if (TreeCategories.SelectedItem is CategoryNode selectedNode && selectedNode.CategoryName != "All Fittings")
-                candidateSource = selectedNode.Items;
-
-            var projectItems = candidateSource.Where(i => i.EntityType == "Block").ToList();
-            if (projectItems.Count == 0)
-            {
-                MessageBox.Show("No fitting in the selected category.", "Notice", MessageBoxButton.OK, MessageBoxImage.Information);
-                return;
-            }
-
-            // Title bảng = tên Category user đang chọn (vì 1 bản vẽ có thể chứa nhiều Fitting Table,
-            // mỗi bảng ứng với 1 category khác nhau); "All Fittings" (không chọn category cụ thể) ->
-            // fallback tên Project Folder.
-            string tableTitle = (TreeCategories.SelectedItem is CategoryNode titleNode && titleNode.CategoryName != "All Fittings")
-                ? titleNode.CategoryName
-                : _projectContext.ProjectDisplayName;
-
-            Autodesk.AutoCAD.Internal.Utils.SetFocusToDwgView();
-            try
-            {
-                // Chèn xong KHÔNG hiện dialog nào (theo yêu cầu user) — kể cả khi phát hiện view quá khổ:
-                // nguyên nhân đã truy xong và tool đã tự xử lý (bỏ entity suy biến khi tính extents), nên
-                // cảnh báo chỉ còn gây phiền. Dữ liệu chẩn đoán vẫn được ghi đầy đủ vào
-                // <Project Folder>\FittingTableDiagnostics.txt và plugin.log để tra khi cần.
-                _fittingService.InsertFittingTable(projectItems, tableTitle);
-            }
-            catch (Exception ex) { MessageBox.Show(ex.Message, "Error", MessageBoxButton.OK, MessageBoxImage.Error); }
-        }
-
-        private void BtnRefresh_Click(object sender, RoutedEventArgs e) => LoadCatalog();
+        // Insert Fitting Table / Refresh: bỏ (2026-08-13) — vẽ bảng nay chỉ làm ở tab Fitting
+        // Manager (đúng nguồn dữ liệu NOD); LoadCatalog() vẫn còn, gọi từ nơi khác (đổi Project,
+        // sau khi sửa/copy/import...).
 
         // =========================================================
         // Edit Properties — mở VirtualItemWindow ở chế độ edit cho item(s) đang chọn (Master fields)

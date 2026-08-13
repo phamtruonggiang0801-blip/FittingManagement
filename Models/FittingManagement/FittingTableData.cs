@@ -18,6 +18,9 @@ namespace MCG_FittingManagement.Models.FittingManagement
         /// <summary>Khoá gom hàng của bảng (Part Complete ID, hoặc File Name khi thiếu Part ID).</summary>
         public string PartNumber { get; set; }
 
+        /// <summary>GUID định danh THẬT của fitting trong NOD — nguồn tra cứu chính xác, không phụ thuộc Part ID có đổi hay không.</summary>
+        public string FittingGuid { get; set; }
+
         public string Position { get; set; }
         public string VaultName { get; set; }
         public string Title { get; set; }
@@ -57,6 +60,12 @@ namespace MCG_FittingManagement.Models.FittingManagement
 
         /// <summary>Khoá hàng — Part Complete ID, hoặc File Name khi fitting chưa có Part ID.</summary>
         public string PartNumber { get; set; }
+
+        /// <summary>GUID định danh THẬT của fitting trong NOD — dùng để tra cứu chính xác, thay cho việc chỉ dựa vào PartNumber.</summary>
+        public string FittingGuid { get; set; }
+
+        /// <summary>GUID của đúng view block này (rỗng với ô chữ, chỉ có ở ô Views).</summary>
+        public string BlockGuid { get; set; }
 
         /// <summary>Tên cột, vd "Pos", "Description". Rỗng = ô Views.</summary>
         public string Field { get; set; }

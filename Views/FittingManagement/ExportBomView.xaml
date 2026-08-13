@@ -11,44 +11,134 @@
     <Grid Margin="4">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
-            <RowDefinition Height="*" MinHeight="100"/>
+            <RowDefinition Height="3*" MinHeight="80"/>
             <RowDefinition Height="Auto"/>
-            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="2*" MinHeight="60"/>
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <!-- ===== Row 0: Scan ===== -->
-        <WrapPanel Grid.Row="0" Margin="1,0,1,2">
+        <!-- ===== Row 0: TOÀN BỘ nút — đưa lên TRÊN datagrid (user chốt 2026-08-13) =====
+             Trước đây rải làm 3 hàng (Scan trên cùng, Export ở giữa, Balloon dưới đáy sau cả
+             DataGrid) — user báo layout ngược đời: nút thao tác lại nằm SAU bảng dữ liệu nó
+             tạo ra. Gom hết vào một WrapPanel duy nhất ngay trên đầu. -->
+        <WrapPanel Grid.Row="0" Margin="1,0,1,4">
             <Button x:Name="BtnScanFittings" Content="Scan Fittings" Style="{StaticResource ToolbarPrimaryButtonStyle}"
-                    Click="BtnScanFittings_Click" ToolTip="Pick blocks to scan for BOM (A1 = Hull, *_Assy = Panel)"/>
+                    Click="BtnScanFittings_Click"
+                    ToolTip="Pick a block first — A1 = Fittings In Hull, any other block = Fittings In Panel"/>
+            <Button x:Name="BtnExportBom" Content="Export BOM" Style="{StaticResource ToolbarButtonStyle}"
+                    Click="BtnExportBom_Click" Margin="6,0,0,0"/>
+            <Button x:Name="BtnPlaceBalloon" Content="Place Balloon" Style="{StaticResource ToolbarButtonStyle}"
+                    Click="BtnPlaceBalloon_Click" Margin="12,0,0,0"/>
+            <RadioButton x:Name="RdoBalloonAuto" Content="Automatic" GroupName="BalloonMode" IsChecked="True"
+                         FontWeight="Normal" VerticalAlignment="Center" Margin="4,0,10,0"/>
+            <RadioButton x:Name="RdoBalloonManual" Content="Manual" GroupName="BalloonMode"
+                         FontWeight="Normal" VerticalAlignment="Center"/>
         </WrapPanel>
 
         <!-- ===== Row 1: Bảng BOM =====
-             Cột được dựng ĐỘNG lúc chạy vì header đổi theo tình huống scan (spec mục 4.3):
-               - Block "A1"        → Position | Vault Name | Part ID | X.Class | Description | Detail
-               - Block "9D-04P_Assy" → ... + "<panel>Quantity" + "<panel>Position"
-             Bảng READ-ONLY: dữ liệu chỉ binding từ tab Fitting Manager, không cho sửa tại đây. -->
+             Bố cục THEO tab Fitting Manager (user chốt 2026-08-13) — grid palette hẹp nên chỉ giữ
+             cột cốt lõi, cột dài/ít cần liếc mắt nhanh (Description) dồn qua Properties pane bên
+             dưới thay vì chiếm chỗ trên grid; UoM cũng bỏ (đa số "pcs", không đáng 1 cột riêng) —
+             cả hai VẪN xem được ở Properties pane khi chọn dòng. Cột Vault Name mang `Width="*"`
+             giống "File Name" bên Fitting Manager (cột duy nhất giãn theo bề rộng palette). Cột
+             cuối là nút ⌖ Zoom & Highlight — giống hệt cột zoom của GridFittings bên Fitting
+             Manager (user hỏi 2026-08-13: "có cách nào highlight/zoom từ row lên bản vẽ không"). -->
         <DataGrid x:Name="GridBom" Grid.Row="1" Style="{StaticResource FittingDataGridStyle}"
-                  IsReadOnly="True" AutoGenerateColumns="False" RowHeaderWidth="0"/>
+                  IsReadOnly="True" AutoGenerateColumns="False" RowHeaderWidth="0"
+                  SelectionChanged="GridBom_SelectionChanged">
+            <DataGrid.Columns>
+                <DataGridTextColumn Header="Vault Name" Binding="{Binding VaultName}" Width="*"/>
+                <DataGridTextColumn Header="Part ID" Binding="{Binding PartId}" Width="110"/>
+                <DataGridTextColumn Header="X.Class" Binding="{Binding XClass}" Width="*"/>
+                <DataGridTextColumn Header="Detail" Binding="{Binding Detail}" Width="60"/>
+                <DataGridTextColumn Header="Qty" Binding="{Binding Quantity}" Width="45"/>
+                <DataGridTextColumn Header="Position" Binding="{Binding Position}" Width="65"/>
+                <DataGridTemplateColumn Header="" Width="26">
+                    <DataGridTemplateColumn.CellTemplate>
+                        <DataTemplate>
+                            <Button Width="20" Height="18" Margin="0" Padding="0" FontSize="12"
+                                    Content="⌖" ToolTip="Zoom to and highlight this fitting"
+                                    Click="BtnZoomToRow_Click"/>
+                        </DataTemplate>
+                    </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+            </DataGrid.Columns>
+        </DataGrid>
 
-        <!-- ===== Row 2: Export ===== -->
-        <WrapPanel Grid.Row="2" Margin="1,4,1,2">
-            <Button x:Name="BtnExportBom" Content="Export BOM" Style="{StaticResource ToolbarButtonStyle}"
-                    Click="BtnExportBom_Click"/>
-        </WrapPanel>
+        <GridSplitter Grid.Row="2" Style="{StaticResource PaneGridSplitterStyle}"/>
 
-        <!-- ===== Row 3: Ballooning =====
-             Automatic / Manual loại trừ lẫn nhau ⇒ RadioButton (khác bộ lọc ở tab Fitting Manager,
-             nơi có thể chọn cả hai nên phải dùng CheckBox).
-             Manual = Place Balloon, Automatic = Mass Auto Balloon (spec mục 4.3). -->
-        <WrapPanel Grid.Row="3" Margin="1,2,1,2" VerticalAlignment="Center">
-            <Button x:Name="BtnPlaceBalloon" Content="Place Balloon" Style="{StaticResource ToolbarButtonStyle}"
-                    Click="BtnPlaceBalloon_Click"/>
-            <RadioButton x:Name="RdoBalloonAuto" Content="Automatic" GroupName="BalloonMode" IsChecked="True"
-                         FontWeight="Normal" VerticalAlignment="Center" Margin="4,0,10,4"/>
-            <RadioButton x:Name="RdoBalloonManual" Content="Manual" GroupName="BalloonMode"
-                         FontWeight="Normal" VerticalAlignment="Center" Margin="0,0,0,4"/>
-        </WrapPanel>
+        <!-- ===== Row 3: PROPERTIES — cùng kiểu Expander + cùng field/label với tab Fitting Manager
+             (Type/Source/.../Weight/Originator/Created/Material/Revision — user chốt 2026-08-13:
+             "khác trường data" so với chuẩn bên Fitting Manager). Phần Detail/Vault Name/Part ID/
+             X.Class/Description/Qty/UoM/Position là dữ liệu Scan thô của MỘT Equipment/Panel/khung
+             A1 cụ thể, không phải toàn catalog — Source/Weight/Originator/Created/Material/Revision
+             tra thêm từ NOD catalog (xem ExportBomView.BuildRows), có thể RỖNG nếu không khớp. Cùng
+             GridSplitter với Fitting Manager (Row 2 phía trên) để resize được chiều cao. ===== -->
+        <Expander Grid.Row="3" Header="PROPERTIES" Style="{StaticResource PaneExpanderStyle}">
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" MinWidth="90"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+
+                    <TextBlock Grid.Row="0" Grid.Column="0" Text="Type" Style="{StaticResource PropertyLabelStyle}"/>
+                    <TextBlock Grid.Row="0" Grid.Column="1" x:Name="TxtPropType" Style="{StaticResource PropertyValueStyle}"/>
+
+                    <TextBlock Grid.Row="1" Grid.Column="0" Text="Source" Style="{StaticResource PropertyLabelStyle}"/>
+                    <TextBlock Grid.Row="1" Grid.Column="1" x:Name="TxtPropSource" Style="{StaticResource PropertyValueStyle}"/>
+
+                    <TextBlock Grid.Row="2" Grid.Column="0" Text="Detail" Style="{StaticResource PropertyLabelStyle}"/>
+                    <TextBlock Grid.Row="2" Grid.Column="1" x:Name="TxtPropDetail" Style="{StaticResource PropertyValueStyle}"/>
+
+                    <TextBlock Grid.Row="3" Grid.Column="0" Text="Vault Name" Style="{StaticResource PropertyLabelStyle}"/>
+                    <TextBlock Grid.Row="3" Grid.Column="1" x:Name="TxtPropVaultName" Style="{StaticResource PropertyValueStyle}"/>
+
+                    <TextBlock Grid.Row="4" Grid.Column="0" Text="Part ID" Style="{StaticResource PropertyLabelStyle}"/>
+                    <TextBlock Grid.Row="4" Grid.Column="1" x:Name="TxtPropPartId" Style="{StaticResource PropertyValueStyle}"/>
+
+                    <TextBlock Grid.Row="5" Grid.Column="0" Text="X.Class" Style="{StaticResource PropertyLabelStyle}"/>
+                    <TextBlock Grid.Row="5" Grid.Column="1" x:Name="TxtPropXClass" Style="{StaticResource PropertyValueStyle}"/>
+
+                    <TextBlock Grid.Row="6" Grid.Column="0" Text="Description" Style="{StaticResource PropertyLabelStyle}"/>
+                    <TextBlock Grid.Row="6" Grid.Column="1" x:Name="TxtPropDescription" Style="{StaticResource PropertyValueStyle}"/>
+
+                    <TextBlock Grid.Row="7" Grid.Column="0" Text="Qty" Style="{StaticResource PropertyLabelStyle}"/>
+                    <TextBlock Grid.Row="7" Grid.Column="1" x:Name="TxtPropQty" Style="{StaticResource PropertyValueStyle}"/>
+
+                    <TextBlock Grid.Row="8" Grid.Column="0" Text="UoM" Style="{StaticResource PropertyLabelStyle}"/>
+                    <TextBlock Grid.Row="8" Grid.Column="1" x:Name="TxtPropUoM" Style="{StaticResource PropertyValueStyle}"/>
+
+                    <TextBlock Grid.Row="9" Grid.Column="0" Text="Weight" Style="{StaticResource PropertyLabelStyle}"/>
+                    <TextBlock Grid.Row="9" Grid.Column="1" x:Name="TxtPropWeight" Style="{StaticResource PropertyValueStyle}"/>
+
+                    <TextBlock Grid.Row="10" Grid.Column="0" Text="Originator" Style="{StaticResource PropertyLabelStyle}"/>
+                    <TextBlock Grid.Row="10" Grid.Column="1" x:Name="TxtPropOriginator" Style="{StaticResource PropertyValueStyle}"/>
+
+                    <TextBlock Grid.Row="11" Grid.Column="0" Text="Created" Style="{StaticResource PropertyLabelStyle}"/>
+                    <TextBlock Grid.Row="11" Grid.Column="1" x:Name="TxtPropCreated" Style="{StaticResource PropertyValueStyle}"/>
+
+                    <TextBlock Grid.Row="12" Grid.Column="0" Text="Material" Style="{StaticResource PropertyLabelStyle}"/>
+                    <TextBlock Grid.Row="12" Grid.Column="1" x:Name="TxtPropMaterial" Style="{StaticResource PropertyValueStyle}"/>
+
+                    <TextBlock Grid.Row="13" Grid.Column="0" Text="Revision" Style="{StaticResource PropertyLabelStyle}"/>
+                    <TextBlock Grid.Row="13" Grid.Column="1" x:Name="TxtPropRevision" Style="{StaticResource PropertyValueStyle}"/>
+
+                    <TextBlock Grid.Row="14" Grid.Column="0" Text="Position" Style="{StaticResource PropertyLabelStyle}"/>
+                    <TextBlock Grid.Row="14" Grid.Column="1" x:Name="TxtPropPosition" Style="{StaticResource PropertyValueStyle}"/>
+                </Grid>
+            </ScrollViewer>
+        </Expander>
 
         <!-- ===== Row 4: Trạng thái ===== -->
         <TextBlock Grid.Row="4" x:Name="TxtStatus" Style="{StaticResource StatusTextStyle}"

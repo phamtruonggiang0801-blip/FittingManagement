@@ -20,24 +20,38 @@ namespace MCG_FittingManagement.Services.FittingManagement
         // ====================================================================
         public List<BomHarvestRecord> HarvestInterfaceBom()
         {
+            Document promptDoc = Application.DocumentManager.MdiActiveDocument;
+            Editor promptEd = promptDoc.Editor;
+
+            PromptSelectionOptions selOpt = new PromptSelectionOptions();
+            selOpt.MessageForAdding = "\nSelect A1 Frames to scan: ";
+            TypedValue[] filter = new TypedValue[] { new TypedValue((int)DxfCode.Start, "INSERT"), new TypedValue((int)DxfCode.BlockName, "`*U*,A1") };
+            PromptSelectionResult selRes = promptEd.GetSelection(selOpt, new SelectionFilter(filter));
+
+            return HarvestInterfaceBom(selRes);
+        }
+
+        /// <summary>
+        /// Overload nhận sẵn SELECTION đã chọn từ trước — dùng khi caller đã tự hỏi chọn 1 lần cho
+        /// mục đích khác (vd tab Export BOM: 1 lần pick vừa để XÁC ĐỊNH chế độ Hull/Panel, vừa LÀ
+        /// chính selection dùng để quét luôn, không bắt user pick lại lần 2 — bug đã báo "pick 2
+        /// lần mới được"). <see cref="HarvestInterfaceBom()"/> (không tham số) tự hỏi rồi gọi lại
+        /// đúng hàm này, nên hai lối vào luôn cùng một logic xử lý.
+        /// </summary>
+        public List<BomHarvestRecord> HarvestInterfaceBom(PromptSelectionResult selRes)
+        {
             Debug.WriteLine($"{LOG_PREFIX} Bắt đầu HarvestInterfaceBom...");
             List<BomHarvestRecord> rawResults = new List<BomHarvestRecord>();
             try
             {
                 Document doc = Application.DocumentManager.MdiActiveDocument;
                 Database db = doc.Database;
-                Editor ed = doc.Editor;
 
                 // IsPlanView/CountPlanViewOnly được edit qua "Edit View Type" ở Fitting Table — ghi thẳng
                 // vào catalog của Project Folder đang active (1 catalog duy nhất, không còn tầng overlay
                 // riêng), nên GetMasterCatalogItems() đã trả về giá trị đúng, không cần overlay thêm.
                 List<CatalogItem> masterCatalog = GetMasterCatalogItems();
 
-                PromptSelectionOptions selOpt = new PromptSelectionOptions();
-                selOpt.MessageForAdding = "\nSelect A1 Frames to scan: ";
-                TypedValue[] filter = new TypedValue[] { new TypedValue((int)DxfCode.Start, "INSERT"), new TypedValue((int)DxfCode.BlockName, "`*U*,A1") };
-                PromptSelectionResult selRes = ed.GetSelection(selOpt, new SelectionFilter(filter));
-                
                 if (selRes.Status != PromptStatus.OK) return rawResults;
 
                 using (DocumentLock docLock = doc.LockDocument())
