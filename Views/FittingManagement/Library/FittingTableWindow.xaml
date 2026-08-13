@@ -143,7 +143,9 @@
                         </TreeView.ItemTemplate>
                         <TreeView.ItemContainerStyle>
                             <Style TargetType="TreeViewItem">
-                                <Setter Property="IsExpanded" Value="True"/>
+                                <!-- TwoWay: user đóng/mở node nào thì CategoryNode nhớ node đó, cây dựng
+                                     lại sau mỗi thao tác ghi vẫn giữ nguyên trạng thái. -->
+                                <Setter Property="IsExpanded" Value="{Binding IsExpanded, Mode=TwoWay}"/>
                                 <EventSetter Event="PreviewMouseRightButtonDown" Handler="TreeViewItem_PreviewMouseRightButtonDown"/>
                                 <EventSetter Event="PreviewMouseLeftButtonDown" Handler="TreeViewItem_PreviewMouseLeftButtonDown"/>
                             </Style>
@@ -269,7 +271,6 @@
             </StackPanel>
 
             <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right">
-                <Button x:Name="BtnAutoAssignPos" Content="Auto-Assign Pos" Width="120" Margin="0,0,10,0" Click="BtnAutoAssignPos_Click"/>
                 <Button x:Name="BtnUpdateLibrary" Content="Push Update" Width="100" Margin="0,0,10,0" Click="BtnUpdateLibrary_Click"/>
                 <Button x:Name="BtnRefresh" Content="Refresh" Width="70" Margin="0,0,10,0" Click="BtnRefresh_Click"/>
                 <Button x:Name="BtnInsertFittingTable" Content="Insert Fitting Table" Width="150" Margin="0,0,10,0" Click="BtnInsertFittingTable_Click"

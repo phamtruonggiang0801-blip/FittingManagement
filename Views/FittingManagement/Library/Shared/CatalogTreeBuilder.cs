@@ -95,10 +95,28 @@ namespace MCG_FittingManagement.Views.FittingManagement
                     string title = cg.First().Title;
                     string displayTitle = string.IsNullOrWhiteSpace(title) ? "Uncategorized" : title.Trim();
 
-                    // CategorySortOrder vẫn quyết định THỨ TỰ (nút ▲/▼), nhưng KHÔNG hiện số ra tên node nữa.
+                    // Số ở ĐẦU tên node để đọc theo cột dọc — thay cho việc dò cột bên grid (rối mắt).
+                    // - Hull: dùng POS thật (mỗi fitting 1 POS duy nhất toàn dự án).
+                    // - Equipment: POS khác nhau theo từng panel nên KHÔNG có 1 số chung để hiện; dùng
+                    //   CategorySortOrder làm số thứ tự hiển thị (1, 2, 3... theo alphabet lúc add).
+                    string posPrefix = "";
+                    if (bg.Key == "Fitting In Hull")
+                    {
+                        var distinctPos = cg.Select(x => (x.ProjectPosNum ?? "").Trim())
+                                            .Where(p => p.Length > 0).Distinct().ToList();
+                        if (distinctPos.Count == 1) posPrefix = distinctPos[0] + " - ";
+                    }
+                    else
+                    {
+                        int? seq = cg.First().CategorySortOrder;
+                        if (seq.HasValue) posPrefix = seq.Value.ToString("D3") + " - ";
+                    }
+
+                    // CategorySortOrder vẫn quyết định THỨ TỰ (nút ▲/▼), không hiện ra tên node.
                     bomNode.Children.Add(new CategoryNode
                     {
-                        CategoryName = $"{displayTitle} ({groupKey})",
+                        CategoryName = $"{posPrefix}{displayTitle} ({groupKey})",
+                        Key = groupKey,
                         // Sub Folder = ĐÚNG 1 fitting; bên trong là các VIEW của fitting đó, không phải
                         // "fitting(s)" khác nhau — wording phải phản ánh đúng ý nghĩa này.
                         CountLabel = $"({cg.Count()} view(s))",

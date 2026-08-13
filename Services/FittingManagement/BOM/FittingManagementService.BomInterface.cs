@@ -96,6 +96,7 @@ namespace MCG_FittingManagement.Services.FittingManagement
                             // nhau vẫn phải được đếm cho cả 2.
                             var visitedHandles = new HashSet<long>();
 
+                            int descended = 0;
                             foreach (BlockReference innerBlk in allSpaceBlocks)
                             {
                                 if (innerBlk.ObjectId == a1Blk.ObjectId) continue;
@@ -103,11 +104,30 @@ namespace MCG_FittingManagement.Services.FittingManagement
                                 // thay vì điểm chèn — tránh bỏ sót fitting có điểm chèn nằm ngoài khung dù
                                 // hình nằm trong. Không có bounds → fallback về điểm chèn.
                                 Point3d testPt = innerBlk.Bounds.HasValue ? GetEntityCenter(innerBlk) : innerBlk.Position;
-                                if (!IsPointInsideExtents(testPt, a1Ext)) continue;
+                                bool centerInside = IsPointInsideExtents(testPt, a1Ext);
+
+                                if (!centerInside)
+                                {
+                                    // bbox không chạm khung → chắc chắn không có gì của khung này bên trong.
+                                    if (!innerBlk.Bounds.HasValue || !ExtentsOverlapXY(innerBlk.Bounds.Value, a1Ext)) continue;
+
+                                    // bbox CHẠM khung nhưng tâm lại ra ngoài: gần như luôn do bbox bị thổi
+                                    // phồng bởi entity rác ở rất xa (đo được: container 'Deck 6 - Det.5 - ...'
+                                    // rộng ~14 triệu đơn vị, tâm Y=953046 trong khi khung chỉ cao 20825).
+                                    // KHÔNG được bỏ cả nhánh — chui xuống và xét vị trí THẬT của từng fitting con.
+                                    descended++;
+                                }
 
                                 int detailNo = ResolveDetailForBlock(tr, map, innerBlk, testPt, allSpaceGeometries);
-                                ExtractFittingsFromBlock(tr, innerBlk, BuildDetailName(detailNo, i), 1, masterCatalog, rawResults, visitedHandles);
+                                ExtractFittingsFromBlock(tr, innerBlk, BuildDetailName(detailNo, i), 1, masterCatalog,
+                                    rawResults, visitedHandles,
+                                    centerInside ? (Extents3d?)null : a1Ext, Matrix3d.Identity);
                             }
+
+                            if (descended > 0)
+                                FileLogger.Log(LOG_PREFIX,
+                                    $"A1 FRAME[{i}]: {descended} block có bbox chạm khung nhưng tâm ra ngoài " +
+                                    $"(bbox phình do geometry rác) — đã chui xuống xét vị trí từng fitting con.");
 
                             if (map.MultiDetail)
                                 FileLogger.Log(LOG_PREFIX,
@@ -125,6 +145,11 @@ namespace MCG_FittingManagement.Services.FittingManagement
                                 ExtractGeometricItems(tr, allSpaceGeometries, a1Ext, BuildDetailName(map.FrameNumber, i), masterCatalog, rawResults);
                             }
                         }
+
+                        // Fitting có trong Fitting Table (BOM Type Hull) mà không ra record nào → nói rõ
+                        // vì sao: không có trong bản vẽ, hay có nhưng nằm ngoài mọi khung A1.
+                        LogUncountedCatalogBlocks(tr, currentSpace, masterCatalog, rawResults, a1Frames);
+
                         tr.Commit();
                     }
                 }
@@ -137,6 +162,132 @@ namespace MCG_FittingManagement.Services.FittingManagement
             {
                 Debug.WriteLine($"{LOG_PREFIX} LỖI HarvestInterfaceBom: {ex.Message}");
                 throw;
+            }
+        }
+
+        /// <summary>2 bbox có chồng lấn nhau trên mặt phẳng XY không (chỉ xét X/Y — bản vẽ 2D).</summary>
+        private static bool ExtentsOverlapXY(Extents3d a, Extents3d b)
+        {
+            if (a.MaxPoint.X < b.MinPoint.X || a.MinPoint.X > b.MaxPoint.X) return false;
+            if (a.MaxPoint.Y < b.MinPoint.Y || a.MinPoint.Y > b.MaxPoint.Y) return false;
+            return true;
+        }
+
+        /// <summary>
+        /// [DIAG] Với mỗi fitting đang để BOM Type Hull/Detail trong Fitting Table mà lần quét này KHÔNG ra
+        /// record nào, ghi log lý do có thể kiểm chứng được:
+        /// - không tìm thấy instance nào trong không gian đang quét → block không có trong bản vẽ (hoặc nằm
+        ///   ở layout/space khác);
+        /// - có instance nhưng tất cả đều nằm NGOÀI mọi khung A1 → chọn thiếu khung hoặc fitting vẽ ngoài khung;
+        /// - có instance nằm trong khung → lỗi thuộc bước đếm, kèm tên block cha để lần tiếp.
+        /// Nếu không có dòng này thì "quét không ra" hoàn toàn không để lại dấu vết nào để truy.
+        /// </summary>
+        private void LogUncountedCatalogBlocks(Transaction tr, BlockTableRecord space, List<CatalogItem> catalog,
+                                               List<BomHarvestRecord> results, List<BlockReference> frames)
+        {
+            try
+            {
+                var counted = new HashSet<string>(
+                    results.Select(r => r.ParentBlockName ?? ""), StringComparer.OrdinalIgnoreCase);
+
+                // Tên block của fitting Hull đang nằm trong Fitting Table (BlockName có thể gộp nhiều view).
+                var wanted = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase); // tên block -> Part ID
+                foreach (var item in catalog)
+                {
+                    if (item.EntityType != "Block" || string.IsNullOrEmpty(item.BlockName)) continue;
+                    string bt = (item.BomType ?? "").Trim().ToUpper();
+                    if (bt != "HULL" && bt != "DETAIL") continue;
+
+                    foreach (var n in item.BlockName.Split(';'))
+                    {
+                        string name = n.Trim();
+                        if (!string.IsNullOrEmpty(name) && !counted.Contains(name))
+                            wanted[name] = item.PartNumber ?? "";
+                    }
+                }
+                if (wanted.Count == 0) return;
+
+                var frameExtents = new List<Extents3d>();
+                foreach (var f in frames)
+                {
+                    try { frameExtents.Add(f.GeometricExtents); } catch { }
+                }
+                for (int i = 0; i < frameExtents.Count; i++)
+                    FileLogger.Log(LOG_PREFIX,
+                        $"SCAN-MISS khung A1[{i}] bbox = ({frameExtents[i].MinPoint.X:F0},{frameExtents[i].MinPoint.Y:F0}) " +
+                        $"→ ({frameExtents[i].MaxPoint.X:F0},{frameExtents[i].MaxPoint.Y:F0})");
+
+                // Quét top-level: với mỗi block gốc, tìm trong cả cây con xem có tên nào đang cần không.
+                var hits = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+                foreach (ObjectId id in space)
+                {
+                    var top = tr.GetObject(id, OpenMode.ForRead) as BlockReference;
+                    if (top == null) continue;
+
+                    string topName = FittingBlockUtility.GetEffectiveName(tr, top);
+                    Point3d topPt = top.Bounds.HasValue ? GetEntityCenter(top) : top.Position;
+                    bool inFrame = frameExtents.Any(ext => IsPointInsideExtents(topPt, ext));
+
+                    var namesInside = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    CollectBlockNamesInSubtree(tr, top, topName, wanted.Keys, namesInside, new HashSet<ObjectId>());
+                    if (namesInside.Count == 0) continue;
+
+                    // Kèm tâm + bbox của block cha: "ngoài khung" có thể do tâm bị kéo lệch (bbox quá rộng,
+                    // có entity rác ở xa) chứ không phải block thật sự nằm ngoài khung.
+                    string geo = $"tâm=({topPt.X:F0},{topPt.Y:F0})";
+                    if (top.Bounds.HasValue)
+                        geo += $" bbox=({top.Bounds.Value.MinPoint.X:F0},{top.Bounds.Value.MinPoint.Y:F0})" +
+                               $"→({top.Bounds.Value.MaxPoint.X:F0},{top.Bounds.Value.MaxPoint.Y:F0})";
+                    else
+                        geo += " (KHÔNG có bounds → dùng điểm chèn)";
+
+                    foreach (var name in namesInside)
+                    {
+                        if (!hits.TryGetValue(name, out var list)) hits[name] = list = new List<string>();
+                        list.Add($"{topName}{(inFrame ? " [TRONG khung]" : " [ngoài khung]")} {geo}");
+                    }
+                }
+
+                foreach (var kv in wanted)
+                {
+                    if (!hits.TryGetValue(kv.Key, out var where))
+                    {
+                        FileLogger.Log(LOG_PREFIX,
+                            $"SCAN-MISS blk='{kv.Key}' (Part ID {kv.Value}) — KHÔNG tìm thấy instance nào " +
+                            $"trong không gian đang quét. Block không có trong bản vẽ, hoặc đang ở layout/space khác.");
+                        continue;
+                    }
+
+                    int inFrameCount = where.Count(w => w.Contains("[TRONG khung]"));
+                    FileLogger.Log(LOG_PREFIX,
+                        $"SCAN-MISS blk='{kv.Key}' (Part ID {kv.Value}) — có {where.Count} vị trí, " +
+                        $"{inFrameCount} nằm trong khung A1. Nguồn chứa: {string.Join(" ; ", where.Distinct().Take(10))}");
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"{LOG_PREFIX} LogUncountedCatalogBlocks error: {ex.Message}");
+            }
+        }
+
+        /// <summary>Tìm trong cây con của <paramref name="blk"/> những tên block nằm trong <paramref name="wanted"/>.</summary>
+        private void CollectBlockNamesInSubtree(Transaction tr, BlockReference blk, string blkName,
+                                                IEnumerable<string> wanted, HashSet<string> found, HashSet<ObjectId> visitedDefs)
+        {
+            var wantedSet = wanted as HashSet<string> ?? new HashSet<string>(wanted, StringComparer.OrdinalIgnoreCase);
+            if (wantedSet.Contains(blkName)) found.Add(blkName);
+
+            // Chặn theo DEFINITION: 1 definition duyệt 1 lần là đủ để biết bên trong có gì.
+            if (!visitedDefs.Add(blk.BlockTableRecord)) return;
+
+            var btr = tr.GetObject(blk.BlockTableRecord, OpenMode.ForRead) as BlockTableRecord;
+            if (btr == null) return;
+
+            foreach (ObjectId childId in btr)
+            {
+                if (!(tr.GetObject(childId, OpenMode.ForRead) is BlockReference child)) continue;
+                CollectBlockNamesInSubtree(tr, child, FittingBlockUtility.GetEffectiveName(tr, child),
+                                           wantedSet, found, visitedDefs);
             }
         }
 
@@ -815,9 +966,51 @@ namespace MCG_FittingManagement.Services.FittingManagement
             return result;
         }
 
-        private void ExtractFittingsFromBlock(Transaction tr, BlockReference blkRef, string detailName, int multiplier, List<CatalogItem> catalog, List<BomHarvestRecord> results, HashSet<long> visitedHandles)
+        /// <param name="frameFilter">
+        /// null = block cha đã được xác nhận nằm trong khung → đếm mọi thứ trong cây con (hành vi cũ).
+        /// Có giá trị = block cha có bbox chạm khung nhưng tâm ra ngoài (bbox phình do geometry rác) →
+        /// mỗi block con phải TỰ chứng minh tâm THẬT của nó nằm trong khung mới được đếm.
+        /// </param>
+        /// <param name="toWorld">
+        /// Ma trận đưa toạ độ của KHÔNG GIAN CHỨA block này về world. Top-level = Identity; xuống con thì
+        /// nhân thêm BlockTransform của cha — extents của block lồng nhau nằm trong hệ toạ độ của
+        /// definition cha, không phải world, nên không đổi hệ thì so với bbox khung là vô nghĩa.
+        /// </param>
+        private void ExtractFittingsFromBlock(Transaction tr, BlockReference blkRef, string detailName, int multiplier, List<CatalogItem> catalog, List<BomHarvestRecord> results, HashSet<long> visitedHandles,
+                                              Extents3d? frameFilter = null, Matrix3d? toWorld = null)
         {
             string blkName = FittingBlockUtility.GetEffectiveName(tr, blkRef);
+            Matrix3d spaceToWorld = toWorld ?? Matrix3d.Identity;
+
+            // Chỉ đếm block này khi không phải lọc, hoặc tâm thật của nó nằm trong khung. Dù không đếm vẫn
+            // PHẢI đệ quy xuống con: cha nằm ngoài không có nghĩa con nằm ngoài.
+            bool countThis = true;
+            if (frameFilter.HasValue)
+            {
+                // Xét CẢ tâm bbox LẪN điểm chèn, trong khung 1 trong 2 là tính. Mỗi cái hỏng một kiểu:
+                // - tâm bbox sai khi definition chứa geometry rác ở xa (đo được: block 'Hook with wire end - tv'
+                //   mang 359 block AM thừa, kéo bbox rộng ~14 triệu đơn vị nên tâm văng khỏi khung);
+                // - điểm chèn sai khi block được vẽ lệch khỏi gốc toạ độ của chính nó.
+                Point3d insertPt = blkRef.Position.TransformBy(spaceToWorld);
+                countThis = IsPointInsideExtents(insertPt, frameFilter.Value);
+
+                if (!countThis && blkRef.Bounds.HasValue)
+                    countThis = IsPointInsideExtents(GetEntityCenter(blkRef).TransformBy(spaceToWorld), frameFilter.Value);
+
+                // [DIAG] Fitting CÓ trong Fitting Table mà vẫn bị loại theo vị trí → in số ra để đối chiếu
+                // với bbox khung, khỏi phải đoán tiếp. Chỉ log block có trong catalog nên không spam.
+                if (!countThis && FindCatalogItemByBlockName(catalog, blkName) != null)
+                {
+                    string centerTxt = blkRef.Bounds.HasValue
+                        ? $"tâm=({GetEntityCenter(blkRef).TransformBy(spaceToWorld).X:F0},{GetEntityCenter(blkRef).TransformBy(spaceToWorld).Y:F0})"
+                        : "tâm=(không có bounds)";
+                    FileLogger.Log(LOG_PREFIX,
+                        $"OUT-OF-FRAME blk='{blkName}' handle={blkRef.ObjectId.Handle} " +
+                        $"chèn=({insertPt.X:F0},{insertPt.Y:F0}) {centerTxt} | khung=" +
+                        $"({frameFilter.Value.MinPoint.X:F0},{frameFilter.Value.MinPoint.Y:F0})→" +
+                        $"({frameFilter.Value.MaxPoint.X:F0},{frameFilter.Value.MaxPoint.Y:F0})");
+                }
+            }
 
             // Quy tắc đếm (user chốt): "hình chiếu cùng nằm trong 1 Block, mà Block đó xuất hiện nhiều
             // lần thì chỉ đếm 1 lần". Nội dung bên trong 1 block definition luôn mang CÙNG handle dù
@@ -835,22 +1028,25 @@ namespace MCG_FittingManagement.Services.FittingManagement
             // Loại hẳn rủi ro double-count (1 block để trống BOM_TYPE mà vừa lồng trong Panel vừa nằm
             // trong khung A1) và sửa lỗ hổng ngược: block gắn đúng BOM_TYPE nhưng tên không có "CAS-"
             // trước đây bị loại khỏi CẢ 2 BOM.
-            string bomType = GetAttributeValue(tr, blkRef, "BOM_TYPE").ToUpper();
+            // Attribute trên instance là nguồn chính, trống thì lấy BomType đã chọn ở Fitting Table.
+            string bomType = ResolveEffectiveBomType(tr, blkRef, blkName, catalog);
             // Số bản thể thực của block này (MInsert array = Columns×Rows) — nhân vào multiplier.
             int count = GetInstanceCount(blkRef);
             int effMultiplier = multiplier * count;
 
-            // [DIAG] Block TRÔNG như fitting (tên có CAS-xxxxxxx) nhưng BOM_TYPE không phải DETAIL/HULL →
-            // bị loại NGAY ở bước quét, không bao giờ tới bộ lọc catalog. Ghi log để phân biệt 2 nguyên
-            // nhân "quét không ra": thiếu BOM_TYPE (ở đây) hay chưa có trong Fitting Table (ở BOM window).
-            if (bomType != "DETAIL" && bomType != "HULL" && Regex.IsMatch(blkName ?? "", @"(?i)CAS-\d{7}"))
+            // [DIAG] Block bị loại NGAY ở bước quét, không bao giờ tới bộ lọc catalog. Ghi log để phân biệt
+            // 2 nguyên nhân "quét không ra": sai BOM_TYPE (ở đây) hay chưa có trong Fitting Table (ở BOM
+            // window). Log cả block ĐÃ CÓ trong Fitting Table — trước đây chỉ log block tên có
+            // CAS-xxxxxxx nên fitting đặt tên tự do (vd 'Hook with wire end - tv') biến mất không dấu vết.
+            if (bomType != "DETAIL" && bomType != "HULL"
+                && (Regex.IsMatch(blkName ?? "", @"(?i)CAS-\d{7}") || FindCatalogItemByBlockName(catalog, blkName) != null))
             {
                 FileLogger.Log(LOG_PREFIX,
                     $"SKIP-BOMTYPE [{StripFrameTag(detailName)}] blk='{blkName}' handle={blkRef.ObjectId.Handle} " +
                     $"BOM_TYPE='{bomType}' (cần DETAIL hoặc HULL) PART_NUMBER='{GetAttributeValue(tr, blkRef, "PART_NUMBER")}'");
             }
 
-            if (bomType == "DETAIL" || bomType == "HULL")
+            if (countThis && (bomType == "DETAIL" || bomType == "HULL"))
             {
                 string vaultName = CleanVaultName(blkName);
                 // Match theo BlockName (= File Name/CAS) của đúng view đang xử lý (mỗi view = 1 CatalogItem).
@@ -906,8 +1102,10 @@ namespace MCG_FittingManagement.Services.FittingManagement
                 {
                     if (tr.GetObject(childId, OpenMode.ForRead) is BlockReference childBlk)
                     {
-                        // Con thừa hưởng số array của cha (effMultiplier = multiplier × count của block này).
-                        ExtractFittingsFromBlock(tr, childBlk, detailName, effMultiplier, catalog, results, visitedHandles);
+                        // Con thừa hưởng số array của cha (effMultiplier = multiplier × count của block này)
+                        // và ma trận về world = (không gian chứa cha → world) ∘ (definition cha → không gian chứa cha).
+                        ExtractFittingsFromBlock(tr, childBlk, detailName, effMultiplier, catalog, results, visitedHandles,
+                            frameFilter, spaceToWorld * blkRef.BlockTransform);
                     }
                 }
             }

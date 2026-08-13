@@ -4,6 +4,423 @@
 
 ---
 
+## Session 2026-08-13BI — Fitting Table + block view dùng layer Mechanical-AM_0
+
+### Đã làm
+- `FITTING_TABLE_LAYER`: `"Mechanical-FittingTable"` → **`"Mechanical-AM_0"`**;
+  `FITTING_TABLE_LAYER_COLOR` 3 (green) → 7, và ghi rõ màu này CHỈ dùng khi phải tạo mới layer —
+  `CheckAndCreateLayer` không đụng layer đã có nên bản vẽ nào sẵn Mechanical-AM_0 thì giữ nguyên thuộc tính.
+- **Block view chèn vào bảng cũng gán layer này**: sau `InsertBlockReference`, mở BlockReference ForWrite và
+  set `Layer`. Không set thì view rơi vào layer đang hiện hành (CLAYER) của user — mỗi lần chèn một layer
+  khác nhau, đúng thứ user muốn bỏ.
+- Cập nhật XML doc đầu file (đang mô tả layer riêng cũ).
+
+### Trạng thái
+- Build: **succeeded, 0 error** → `bin\Debug\MCG_FittingManagement_20260813_100132.dll`.
+
+### Ghi chú
+- Entity vẽ trên layer `0` BÊN TRONG block view sẽ kế thừa layer của reference ⇒ giờ hiện theo màu/nét của
+  Mechanical-AM_0. Entity có layer riêng (`Mechanical-AM_7`, `Mechanical-AM_9`…) giữ nguyên như cũ.
+
+---
+
+## Session 2026-08-13BH — Fitting Table: bỏ cột Weight + Designer
+
+### Đã làm
+- User tự chỉnh cỡ chữ lên `CONTENT=100 / HEADER=200 / TITLE=400` (BG đặt 50/100/150) — GIỮ NGUYÊN.
+  Mọi thứ suy từ `textHeight` tự giãn theo: `cellPad=110`, `charW=65`, `viewGap=220`, `headerHeight≈464`,
+  sàn hàng theo chữ = `100*3 + 110*2 = 520 mm`.
+- Bỏ 2 cột **WEIGHT** và **DESIGNER** — sửa đủ 5 chỗ (thiếu 1 là lệch lưới/lệch chữ):
+  1. `headersUpper` còn 6 phần tử;
+  2. bỏ `colWeight` / `colDesigner`;
+  3. `colWidths` còn 6 phần tử;
+  4. bỏ 2 lệnh `AddCellText` cuối vòng lặp hàng;
+  5. dòng "Column widths" trong báo cáo chẩn đoán.
+  Phần vẽ lưới + header dùng `colWidths.Sum()` / `headersUpper.Length` nên tự co theo, không phải sửa.
+- Sửa XML doc đầu file cho khớp danh sách cột mới.
+
+### Ghi chú
+- Dữ liệu Mass/Designer VẪN còn trong catalog và vẫn nằm trong `BuildRowSnapshot` — nghĩa là sửa 2 field
+  này vẫn khiến hàng bị tô đỏ "changed" khi Update bảng, dù bảng không in ra. Cần bỏ khỏi snapshot thì nói.
+
+### Trạng thái
+- Build: **succeeded, 0 error** → `bin\Debug\MCG_FittingManagement_20260813_095854.dll`.
+
+---
+
+## Session 2026-08-13BG — Fitting Table: cỡ chữ cố định, chữ canh giữa ô, Vault Name chỉ còn mã CAS
+
+### Đã làm
+- **Cỡ chữ CỐ ĐỊNH** (mm), thay cho công thức suy từ kích thước view:
+  `TITLE_TEXT_HEIGHT = 150`, `HEADER_TEXT_HEIGHT = 100`, `CONTENT_TEXT_HEIGHT = 50`.
+  Kéo theo (đều nhân từ `textHeight`): `cellPad = 55`, `charW = 32.5` → độ rộng cột tự giãn theo chữ mới,
+  `viewGap = 110`, `headerHeight = 232`.
+- **Chữ trong ô dữ liệu canh GIỮA** (ngang + dọc): `AddCellText` thêm tham số `cellHeight`, có giá trị thì
+  dùng `AttachmentPoint.MiddleCenter` tại tâm ô; = 0 giữ TopLeft như cũ (dòng "Created" chạy suốt bảng).
+  Chỗ gọi đổi `rowTop - cellPad` → `rowTop` để tâm rơi đúng giữa ô, và truyền `rowHeights[r]`.
+  Header/Title vốn đã canh giữa (`AddHeaderText`), không phải sửa.
+- **`ExtractCasName`**: cột Vault Name chỉ hiện `CAS-xxxxxxx`, cắt hậu tố hình chiếu
+  (`" - fv"`, `"_tv"`…). 1 hàng gộp mọi view của cùng fitting nên hậu tố vô nghĩa. Tên không có mã CAS
+  (block đặt tên tự do) thì giữ nguyên.
+- **Sàn chiều cao hàng theo chữ**: `minRowForText = textHeight*3 + cellPad*2` — chữ giờ 50 mm, Description
+  dài có thể xuống 2-3 dòng; hàng chỉ cao theo view thì chữ tràn khỏi ô.
+
+### Trạng thái
+- Build: **succeeded, 0 error** → `bin\Debug\MCG_FittingManagement_20260813_095411.dll`.
+
+---
+
+## Session 2026-08-13BF — Fitting Table: mọi hàng cao bằng nhau + view canh giữa
+
+### Số liệu trước khi đổi (report `New folder (4)`, 52 hàng)
+`min=111 mm | median=437 | p75=494 | p90=764 | p95=1013 | max=1316` — tổng chiều cao hàng 22.895 mm.
+
+### Đã làm
+- `rowHeights[]` sau khi tính xong được gán ĐỒNG NHẤT = hàng cao nhất.
+  Đánh đổi đã đo: tổng chiều cao hàng **22.895 → 68.413 mm (gấp 3)** — do ~10% hàng (6/52 cao hơn p90)
+  kéo cả bảng lên.
+- View canh **GIỮA theo chiều dọc** trong ô (trước là canh đáy) — hàng cao đều mà vẫn canh đáy thì view
+  nhỏ dính sát đường lưới dưới. Canh cả CỤM view của hàng theo view cao nhất, không canh từng cái, để các
+  hình chiếu của cùng 1 fitting vẫn thẳng chân nhau.
+
+### Trạng thái
+- Build: **succeeded, 0 error** → `bin\Debug\MCG_FittingManagement_20260813_094457.dll`.
+
+### Phương án thay thế (nếu bảng quá cao)
+Đổi `uniformRowHeight` từ `rowHeights.Max()` sang **bách phân vị 90** (764 mm với dữ liệu hiện tại) và cho
+riêng hàng vượt mốc giữ chiều cao thật ⇒ bảng ~1,8× thay vì 3×, đa số hàng vẫn đều nhau. Sửa đúng 1 dòng.
+
+---
+
+## Session 2026-08-13BE — FIX view văng khỏi bảng: block có Origin (điểm chèn) khác 0
+
+### Bằng chứng (report 2026-08-13 09:18, `New folder (4)`)
+- Bảng đã HẾT phình sau BD: `5322 x 19415 mm` (trước là 294388 x 426914).
+- Nhưng vẫn **46/68 view nằm ngoài bảng**, kích thước thì ĐÚNG:
+  `'CAS-0055450 - fv': size 318.0 x 326.9 mm | extents X[-432298, -431980]` trong khi bảng ở X≈434155.
+- Log cùng lần chèn: `0 view phải nạp từ file .dwg` ⇒ **không** phải lỗi redefinition của BD nữa.
+
+### Nguyên nhân
+`BlockTableRecord.Origin` (điểm chèn của definition) khác 0. Block tạo bằng WBLOCK/`db.Insert` **giữ
+nguyên toạ độ thật của nét vẽ** và ghi điểm chèn vào `Origin` (đo được `Origin.X ≈ 866498`). Khi chèn,
+AutoCAD đặt hình sao cho **Origin trùng điểm chèn**, tức world = pos + (toạ độ nét − Origin).
+Code lại tính `insertX = vx − minX` với `minX` là toạ độ TUYỆT ĐỐI trong definition ⇒ lệch đúng bằng
+`Origin` (~866 nghìn mm). Block có `Origin = 0` thì công thức cũ vẫn đúng — nên chỉ MỘT PHẦN view bị văng.
+
+### Đã sửa
+- Phase 1 lượt B lưu extents **tương đối với Origin**: `minX - origin.X`, `minY - origin.Y`
+  (kích thước width/height không đổi). Block `Origin = 0` cho kết quả y như cũ ⇒ không ảnh hưởng dữ liệu cũ.
+- Log `N block có Origin khác 0 — đã bù trừ khi đặt view`.
+- Báo cáo chẩn đoán: mỗi dòng view in thêm `| Origin=(x,y)` khi Origin ≠ 0 để đối chiếu.
+
+### Trạng thái
+- Build: **succeeded, 0 error** → `bin\Debug\MCG_FittingManagement_20260813_092206.dll`.
+
+---
+
+## Session 2026-08-12BD — FIX Insert Fitting Table méo: 2 nguyên nhân khác nhau
+
+### Bằng chứng (`FittingTableDiagnostics.txt`, 15:20)
+```
+Kích thước bảng: 294388 x 426914 mm   ⚠ BẢNG PHÌNH BẤT THƯỜNG (>100 m)
+Row 56: 400236617 (Pos 101) — 1 view, row height=384726 mm
+  'Hook with wire end - tv': size 290791 x 384649 mm
+     - BlockReference@54D1A size=290791x384649 X[881710,1172501] nested='CAS-0060377 - fv'
+     - MText@54D1B size=137x10 | BlockReference@54D19 size=51x55 | BlockReference@54D1C size=51x55
+Row 2: 'CAS-0034664 - sv': size 120 x 370 mm | extents X[-419199, -419079]   ← bảng bắt đầu ở X=432123
+```
+68/177 view bị đặt ở toạ độ ÂM, tức nằm ngoài bảng.
+
+### Nguyên nhân 1 — bbox phình vì entity rác (bảng méo)
+Block do Add from CAD tạo mang theo thứ không thuộc fitting: `'Hook with wire end - tv'` gồm 3 entity nhỏ
+(~50x55) + 1 BlockReference lồng `'CAS-0060377 - fv'` to 290791x384649 nằm cách ~194 m. Lấy cả cụm ⇒ 1
+hàng cao 384 m, cột Views rộng 290 m.
+
+### Nguyên nhân 2 — đo extents rồi mới nạp tiếp definition (fitting văng khỏi bảng)
+Phase 1 **nạp và đo xen kẽ trong cùng 1 vòng lặp**. `db.Insert()` khi nạp 1 file .dwg kéo theo CẢ symbol
+table của file đó, nên block đã đo ở vòng trước bị **định nghĩa lại** bởi bản lồng trong file nạp sau
+(chính là đống "Duplicate definition of block ... ignored" từ các session trước). minX/minY đã đo thành số
+cũ, mà công thức đặt view là `insertX = vx - minX` ⇒ lệch cả trăm nghìn mm.
+Chứng cứ: `'CAS-0034664 - sv'` tự nó SẠCH (size 120x370 đúng) nhưng bị đặt ở X = -419199.
+
+### Đã sửa
+- **Tách Phase 1 thành 2 lượt**: LƯỢT A nạp definition cho MỌI view → LƯỢT B mới đo. Không còn số đo cũ.
+- **`TryComputeLayoutExtents`** (mới, dùng cho dựng bảng): bỏ entity suy biến 0x0 + loại entity có tâm cách
+  tâm TRUNG VỊ quá 50× kích thước trung vị. Dựa trên trung vị nên 1-2 entity rác không kéo được ngưỡng,
+  fitting bình thường (mọi nét sát nhau) không bao giờ bị cắt. Loại hết thì giữ nguyên, không trả rỗng.
+  `TryComputeLocalExtents` cũ giữ nguyên cho phần báo cáo chẩn đoán (số liệu thô).
+- Log đích danh block bẩn: `block '<tên>' có N entity rác nằm rất xa phần hình chính` + tổng kết
+  `N block chứa entity rác — nên Push Update lại từ bản vẽ gốc sạch`.
+
+### Trạng thái
+- Build: **succeeded, 0 error** → `bin\Debug\MCG_FittingManagement_20260812_152645.dll`.
+
+### Ghi chú
+- `Median` tái dùng bản đã có trong `FittingManagementService.DrawingCollection.Helpers` (cùng partial class).
+- DBPoint lạc vẫn làm phình `GeometricExtents` của BlockReference đã chèn (ảnh hưởng số trong báo cáo audit,
+  KHÔNG ảnh hưởng vị trí/kích thước hàng nữa). Muốn sạch hẳn phải dọn từ block gốc.
+
+---
+
+## Session 2026-08-12BC — Fitting In Equipment: số thứ tự hiển thị, sắp theo alphabet khi add
+
+### Yêu cầu
+Equipment cũng cần số thứ tự trên cây, nhưng KHÔNG dùng ProjectPosNum (mỗi panel 1 POS khác nhau).
+Add fitting → tự xếp alphabet, đánh số 001, 002…; fitting mới chèn đúng chỗ alphabet và số chạy tiếp.
+Vẫn move up/down như Hull.
+
+### Cách làm
+Dùng luôn `CategorySortOrder` làm **số thứ tự hiển thị** của Equipment — nó vốn đã là thứ tự cây, không
+cần thêm field mới vào model.
+
+- **`CatalogJsonStore.AssignMissingSortOrder`** viết lại theo từng bucket:
+  - **EQUIPMENT**: fitting mới được **chèn theo alphabet** (so `Title`, fallback Part ID) vào danh sách
+    hiện có rồi **đánh số lại cả nhóm 1..N** ⇒ số luôn liền mạch và khớp thứ tự nhìn thấy.
+  - **HULL / OTHER**: giữ nguyên "nối tiếp cuối" — thứ tự = thứ tự thêm vào, item cũ không xê dịch.
+  - Thêm `GroupKeyOf` / `SortNameOf`.
+- **`CatalogTreeBuilder`**: prefix số theo bucket — Hull lấy `ProjectPosNum`, Equipment lấy
+  `CategorySortOrder` (D3).
+- **Move up/down**: không phải sửa gì — `RenumberCategorySortOrder` vốn đánh lại 1..N theo thứ tự mới cho
+  cả 2 bucket; phần ghi POS vẫn chỉ áp cho Hull.
+
+### Trạng thái
+- Build: **succeeded, 0 error** → `bin\Debug\MCG_FittingManagement_20260812_151302.dll`.
+
+### Giới hạn đã biết
+- Equipment ĐANG CÓ trong catalog giữ nguyên thứ tự cũ (chưa chắc alphabet) — quy tắc alphabet chỉ áp cho
+  fitting thêm MỚI. Muốn đưa toàn bộ về alphabet cần 1 lệnh sắp xếp một lần (chính là mục ④ đã bỏ ở AY).
+- Sau khi user tự dời bằng ▲/▼, "vị trí alphabet" của fitting thêm sau chỉ là tương đối so với thứ tự
+  đang có — không thể vừa giữ thứ tự tay vừa đảm bảo alphabet tuyệt đối.
+
+---
+
+## Session 2026-08-12BB — Cây Categories: giữ trạng thái đóng/mở và tập đang chọn
+
+### Vấn đề user báo
+1. Collapse "Fitting In Equipment" xong, thao tác cái gì là nó tự bung ra lại.
+2. Multi-select nhiều fitting rồi move up/down → move xong mất sạch highlight.
+
+### Nguyên nhân
+1. `ItemContainerStyle` set CỨNG `IsExpanded=True`, mà cây bị dựng lại (`BuildCategoryTree`) sau MỌI thao
+   tác ghi ⇒ lần nào cũng bung hết.
+2. Trong `ReselectCategoryNodes`, gán `container.IsSelected = true` bắn
+   `TreeCategories_SelectedItemChanged` → `SetSingleCategorySelection` → **`ClearCategorySelection()`**,
+   xoá sạch tập vừa khôi phục. Thứ tự cũ (dựng tập chọn trước, IsSelected sau) nên bị xoá ngay sau đó.
+
+### Đã làm
+- **`CategoryNode.IsExpanded`** (mới, có NotifyPropertyChanged) + XAML đổi setter thành
+  `IsExpanded="{Binding IsExpanded, Mode=TwoWay}"`.
+- **`_treeExpandState` + `CaptureExpandState` / `RestoreExpandState` / `NodeStateKey`**: chụp trạng thái
+  đóng/mở trước khi dựng lại, áp lại sau. Khoá: Level 2 dùng `Key` (Part ID) vì tên node có POS ở đầu và
+  POS thay đổi; Level 0/1 dùng tên.
+- **`_suppressTreeSelectionSync`**: khoá handler `SelectedItemChanged` trong lúc khôi phục; đặt
+  `IsSelected` trước, dựng tập multi-select sau. Kèm `ApplyFilters()` để grid hiện lại đúng tập đang chọn.
+- **`LoadCatalog`**: nhớ (parent + danh sách Key) đang chọn trước khi dựng lại, khôi phục sau ⇒ MỌI thao
+  tác (sửa POS, Edit Properties, Sync, Add…) đều giữ nguyên chỗ đang đứng, không riêng move.
+
+### Trạng thái
+- Build: **succeeded, 0 error** → `bin\Debug\MCG_FittingManagement_20260812_145936.dll`.
+
+---
+
+## Session 2026-08-12BA — POS hiện ở đầu tên node trên cây; bỏ nút Auto-Assign Pos
+
+### Đã làm
+- **`CatalogJsonStore.AssignMissingHullPos`** (mới, gọi trong `MergeItems` ngay sau
+  `AssignMissingSortOrder`): fitting **Hull** chưa có POS được cấp số nối tiếp sau POS lớn nhất đang dùng,
+  chưa có cái nào thì bắt đầu `001`. Mỗi Part ID 1 số, xét theo `CategorySortOrder` để số chạy đúng chiều
+  trên cây. ⇒ Add fitting vào là có POS liền kề, không cần thao tác gì. Không áp cho Equipment.
+- **`CatalogTreeBuilder`**: tên Sub Folder thành `"<POS> - <Title> (<Part ID>)"`. Chỉ gắn POS khi cả Sub
+  Folder dùng CHUNG 1 POS (Equipment mỗi panel có thể khác POS → không gắn).
+- **`FittingTableWindow.DefaultHiddenColumns`**: cột **"Project Pos."** mặc định ẨN bên grid (POS đã có
+  trên cây). Vẫn bật lại được bằng chuột phải Header — dùng chung cơ chế `_columnVisibilityOverrides`.
+- **Gỡ Auto-Assign Pos**: nút trong XAML, `BtnAutoAssignPos_Click`, `AutoAssignStartDialog.xaml(.cs)`,
+  `FittingManagementService.AutoAssignPositions`, khai báo trong `IMasterLibraryService`.
+
+### Bẫy đã xử lý
+Tên node giờ có POS ở đầu, mà `MoveSelectedCategory` → `ReselectCategoryNodes` đang khớp node **theo tên**.
+Dời xong POS bị đánh lại ngay (session AY ③) ⇒ tên đổi ⇒ chọn lại trượt sạch.
+→ Thêm `CategoryNode.Key` (= Part ID, fallback Block Name) và khớp theo Key.
+
+### Trạng thái
+- Build: **succeeded, 0 error** → `bin\Debug\MCG_FittingManagement_20260812_145258.dll`.
+
+### Ghi chú
+- Muốn đổi mốc POS: sửa POS của fitting đầu tiên → `CascadePosAfterEdit` (AZ) tự chạy tiếp các fitting sau.
+
+---
+
+## Session 2026-08-12AZ — Edit Pos: cảnh báo trùng + đánh liên tiếp cho các fitting đứng sau
+
+### Hiện trạng trước khi sửa
+`EditPosNumDialog` ghi thẳng chuỗi vừa gõ vào `ProjectPosNum`: không kiểm trùng, không kiểm định dạng
+(gõ `abc` cũng nhận), không chuẩn hoá `D3` (gõ `5` lưu `5` trong khi Auto-Assign ghi `005` → nhìn ra 2 POS
+khác nhau). Trùng POS lan xuống Hull BOM / Excel / Insert Fitting Table / balloon, không chỗ nào báo.
+
+### Đã làm
+- **`EditPosNumDialog`**: nhận thêm tham số `catalog` (mặc định null để không phá chỗ gọi cũ).
+  - Chuẩn hoá về `D3`, chỉ nhận số nguyên ≥ 0 (rỗng = xoá POS).
+  - `ConfirmDuplicate`: liệt kê fitting đang giữ POS đó → Yes/No, **vẫn cho lưu** nếu user xác nhận.
+    Chỉ so giữa các **Part ID KHÁC NHAU** — các view của cùng 1 fitting dùng chung POS là đúng thiết kế.
+  - `NormalizePos`: so theo GIÁ TRỊ SỐ nên "5" / "05" / "005" là một.
+- **`FittingTableWindow.CascadePosAfterEdit`**: sau khi sửa tay POS của fitting Hull, đánh lại POS cho các
+  Sub Folder **đứng sau** nó (theo `CategorySortOrder`) thành dãy liên tiếp — sửa fitting thứ 5 thành 010
+  thì kế tiếp là 011, 012, … Fitting đứng TRƯỚC không đụng tới nên POS trùng mà user đã xác nhận vẫn giữ.
+  Không áp cho Equipment (1 Part ID có thể mang nhiều POS theo panel).
+
+### Trạng thái
+- Build: **succeeded, 0 error** → `bin\Debug\MCG_FittingManagement_20260812_143933.dll`.
+
+---
+
+## Session 2026-08-12AY — Thứ tự fitting trong Category + Auto-Pos hết "ngẫu nhiên"
+
+### Bằng chứng (catalog thật `C:\Users\truonph\Desktop\New folder`)
+202 item — **201 cái có `CategorySortOrder` 1..56, đúng 1 cái null**: `Hook with wire end - tv` vừa add.
+
+### 2 nguyên nhân độc lập
+1. **Không luồng add nào gán `CategorySortOrder`** — field này CHỈ được ghi trong
+   `RenumberCategorySortOrder`, tức chỉ khi bấm ▲/▼. Item mới = null → `CatalogTreeBuilder` xếp thành
+   `int.MaxValue` → rơi xuống cuối rồi tự sort với nhau theo alphabet Part ID.
+2. **`AutoAssignPositions` sắp theo alphabet Part ID** (`OrderBy(g => g.Key)`), không liên quan gì tới
+   thứ tự hiển thị ⇒ POS không bao giờ khớp cây.
+3. (phát hiện thêm) `CatalogJsonStore.MergeItems` chỉ copy forward `CreatedDate`, **không copy
+   `CategorySortOrder`** — luồng nào dựng lại item từ đầu (Add from CAD trên block đã có, enrich Vault…)
+   là item nhảy về cuối cây.
+
+### Đã làm
+- **① `CatalogJsonStore`**: copy forward `CategorySortOrder` khi merge; thêm `AssignMissingSortOrder` —
+  cấp số cho mọi item còn null theo TỪNG nhóm BOM Type (`BomBucket`: HULL / EQUIPMENT / OTHER), mỗi
+  Part ID 1 số, `max + 1` ⇒ **thứ tự cây = thứ tự thêm vào**, item cũ giữ nguyên vị trí. Chạy trong
+  `MergeItems` nên phủ mọi luồng add (CAD / Inventor / Import from Drawing / Copy to).
+- **② `AutoAssignPositions`**: `OrderBy(min CategorySortOrder).ThenBy(PartNumber)` — POS chạy đúng thứ tự
+  user nhìn thấy.
+- **③ `RenumberCategorySortOrder`**: sau khi dời, **tự đánh lại POS theo thứ tự mới, không hỏi**. Mốc bắt
+  đầu = POS nhỏ nhất đang có trong nhóm (giữ "start from" user đã chọn ở Auto-Assign). **Chỉ áp cho nhóm
+  Hull** — Equipment 1 PartNumber có thể mang nhiều POS theo panel, đánh lại là mất dữ liệu thật.
+- **③b Dời NHIỀU Sub Folder một lượt**: `GetMovableSelection()` lấy tập multi-select (Ctrl/Shift-click),
+  lọc cùng 1 category cha; `MoveSelectedCategory` hoán đổi cả khối (lên: duyệt xuôi, xuống: duyệt ngược —
+  ngược lại là đè lẫn nhau); `ReselectCategoryNodes` chọn lại cả nhóm sau khi cây dựng lại;
+  `UpdateMoveButtonsState` tính biên theo cả khối.
+
+### Trạng thái
+- Build: **succeeded, 0 error**.
+
+---
+
+## Session 2026-08-12AX — FIX gốc: container có bbox phình làm rơi cả nhánh fitting khỏi khung A1
+
+### Bằng chứng đo được (log 14:00)
+```
+SCAN-MISS khung A1[0] bbox = (406903,0) → (436908,20825)
+SCAN-MISS blk='Hook with wire end - tv' (Part ID 400236617) — có 2 vị trí, 0 nằm trong khung A1.
+  Nguồn chứa: Deck 6 - Det.5 - 5.2-5.2 - Pos.2-3 [ngoài khung]
+     tâm=(426475,953046) bbox=(-6564984,-144836)→(7417934,2050927)
+```
+Container rộng **~14 triệu đơn vị** (geometry rác ở rất xa) ⇒ tâm bị kéo lên Y=953046 trong khi khung chỉ
+cao tới 20825. Tâm X vẫn trong khung, chỉ Y trượt.
+
+### Nguyên nhân thật
+Vòng lặp khung A1 xét container theo **TÂM bbox**; tâm ra ngoài → `continue` → **bỏ nguyên cây con**, mọi
+fitting bên trong biến mất khỏi BOM. Không liên quan BOM_TYPE (AV) cũng không phải do chưa Sync.
+
+### Đã sửa
+- `HarvestInterfaceBom`: tâm ngoài khung KHÔNG còn bỏ ngay. Nếu bbox **không chạm** khung
+  (`ExtentsOverlapXY`) mới bỏ; còn bbox chạm khung mà tâm ra ngoài thì **chui xuống** và bắt từng fitting
+  con tự chứng minh vị trí. Ghi log số container phải chui xuống mỗi khung.
+- `ExtractFittingsFromBlock` thêm 2 tham số:
+  - `frameFilter` — null = giữ hành vi cũ (cha đã ở trong khung → đếm cả cây con);
+    có giá trị = mỗi block phải có tâm THẬT nằm trong khung mới được đếm, nhưng **vẫn đệ quy xuống con**
+    (cha ngoài khung không có nghĩa con ngoài khung).
+  - `toWorld` — extents của block lồng nhau nằm trong hệ toạ độ definition của CHA, không phải world;
+    xuống mỗi cấp phải nhân thêm `BlockTransform` mới so được với bbox khung.
+- `ExtentsOverlapXY` (mới).
+
+### Trạng thái
+- Build: **succeeded, 0 error** → `bin\Debug\MCG_FittingManagement_20260812_140220.dll` (NETLOAD).
+
+### Ghi chú
+- Nhánh "chui xuống" dùng `map.FrameNumber` cho số Detail (không dùng vùng theo vạch ngăn) — khung nhiều
+  Detail mà rơi vào nhánh này thì số Detail có thể chưa chuẩn. Chưa gặp, ghi lại để nhớ.
+- Bài học lặp lại lần 3: **đọc log trước, đừng suy từ code**. AV kết luận BOM_TYPE là sai — sửa đó vẫn
+  đúng và cần, nhưng không phải nguyên nhân.
+
+---
+
+## Session 2026-08-12AW — Thêm chẩn đoán SCAN-MISS (Sync xong vẫn không vào BOM)
+
+### Diễn biến
+Sau AV, user chạy chuột phải → Sync rồi quét lại: fitting 'Hook with wire end - tv' VẪN không vào BOM, và
+log 13:41:43 vẫn không có dòng nào nhắc tới nó.
+
+### Suy luận từ dữ liệu
+- `SyncAttributeReferences` CÓ ghi `BOM_TYPE` (nằm trong `BuildCatalogPropDict`) xuống mọi INSERT.
+- Sync xong mà vẫn không ra ⇒ nhiều khả năng block **không được duyệt tới**, chứ không phải bị loại ở
+  cổng BOM_TYPE. Không có log nào phân biệt được 2 khả năng này ⇒ phải bổ sung chẩn đoán.
+
+### Đã làm
+- **`LogUncountedCatalogBlocks`** (mới, gọi cuối `HarvestInterfaceBom`): với MỌI fitting đang để BOM Type
+  Hull/Detail trong Fitting Table mà lần quét này không ra record, ghi 1 dòng `SCAN-MISS` nói rõ:
+  - không tìm thấy instance nào trong space đang quét → block không có trong bản vẽ / ở layout khác;
+  - có N vị trí, K nằm trong khung A1, kèm **tên block cha** chứa nó (`Nguồn chứa: ...`).
+- **`CollectBlockNamesInSubtree`** (mới): duyệt cây con theo DEFINITION (mỗi definition 1 lần) để tìm tên
+  block cần, không nổ đệ quy.
+
+### Phát hiện quan trọng về cách deploy
+AutoCAD **NETLOAD thẳng DLL trong `bin\Debug`** (tên có timestamp) chứ không chạy từ
+`C:\CustomTools\Autocad\MCG_FittingManagement.dll` (bản này còn nằm ở 2026-08-11 15:10).
+Kiểm chứng: MSB3061 lúc build cho biết AutoCAD (PID 22416) đang khoá
+`MCG_FittingManagement_20260812_084321.dll` và `..._134103.dll`.
+⇒ **Không cần đóng AutoCAD để thử bản mới** — chỉ cần NETLOAD file mới nhất trong `bin\Debug`
+(tên hiện tại nằm trong `bin\Debug\_current_dll_name.txt`).
+
+### Bước tiếp theo
+- NETLOAD `bin\Debug\MCG_FittingManagement_20260812_135017.dll` → quét lại Detail 5 → đọc dòng
+  `SCAN-MISS blk='Hook with wire end - tv'` trong plugin.log để biết chính xác nguyên nhân.
+
+---
+
+## Session 2026-08-12AV — FIX: fitting add từ CAD, đã chọn HULL, nhưng quét Detail không ra
+
+### Hiện tượng
+'Hook with wire end tv - 400236617' add vào Fitting Table, BOM Type = HULL, quét Detail 5 không ra, và
+**không có dòng log nào** giải thích.
+
+### Điều tra (đọc plugin.log trước, không đoán từ code)
+- `FittingCatalog.json`: item đúng — `BlockName='Hook with wire end - tv'`, `PartNumber='400236617'`,
+  `BomType='HULL'`. ⇒ catalog KHÔNG phải nguyên nhân.
+- Log 10:10:42 có `PUSH 'Hook with wire end - tv'` (add thành công), scan 10:10:57 và 13:34 đều không hề
+  nhắc tới block này.
+
+### Nguyên nhân
+1. `Add from CAD` → `EmbedBimAttributesInDrawing` → `UpsertAttributeDefs` chỉ ghi attribute vào **block
+   DEFINITION**. AutoCAD KHÔNG tự sinh `AttributeReference` cho các INSERT đã tồn tại (đúng lý do lệnh
+   ATTSYNC tồn tại) — muốn có phải chạy `SyncAttributeReferences` (menu chuột phải → **Sync**).
+2. `ExtractFittingsFromBlock` đọc BOM_TYPE **từ instance** (`GetAttributeValue`) → rỗng → rơi vào nhánh
+   loại, dù Fitting Table đã ghi HULL.
+3. Log chẩn đoán `SKIP-BOMTYPE` chỉ ghi khi tên block khớp `CAS-\d{7}` — tên tự do như
+   'Hook with wire end - tv' bị loại **im lặng**, nên không lần ra được.
+
+### Đã sửa
+- **`FittingManagementService.BomHelpers.cs`**: thêm
+  - `ResolveEffectiveBomType(tr, blk, blkName, catalog)` — attribute trên instance là NGUỒN CHÍNH, trống
+    thì mới lấy `BomType` của item trong Fitting Table.
+  - `FindCatalogItemByBlockName(catalog, blkName)` (BlockName gộp nhiều view, ngăn bằng ';').
+- **`BomInterface`** (Hull) + **`BomStructure`** (Equipment): thay
+  `GetAttributeValue(...,"BOM_TYPE")` bằng `ResolveEffectiveBomType(...)`.
+- **Log `SKIP-BOMTYPE`**: ghi thêm cho MỌI block đã có trong Fitting Table, không chỉ block tên có CAS.
+
+### Vì sao không sợ đếm 2 lần
+Mỗi CatalogItem chỉ mang 1 `BomType`: HULL → chỉ Hull BOM nhận, EQUIPMENT/PANEL → chỉ Equipment BOM nhận.
+Attribute có giá trị vẫn luôn thắng nên block gắn cứng EQUIPMENT không bị catalog kéo về HULL.
+
+### Trạng thái
+- Build: **succeeded, 0 error**. Chưa deploy (AutoCAD đang mở) — bản trong bundle vẫn còn lỗi này.
+- Cách chữa tạm với bản đang chạy: chuột phải fitting trong Fitting Table → **Sync** (ghi attribute xuống
+  mọi INSERT) → quét lại.
+
+---
+
 ## Session 2026-08-12AU — Add from CAD: hỗ trợ đầy đủ item KHÔNG phải Block (match BOM theo Layer + Color)
 
 ### Yêu cầu

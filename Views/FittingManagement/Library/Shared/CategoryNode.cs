@@ -11,6 +11,14 @@ namespace MCG_FittingManagement.Views.FittingManagement
     public class CategoryNode : INotifyPropertyChanged
     {
         public string CategoryName { get; set; }
+
+        /// <summary>
+        /// Khoá ổn định của Sub Folder (Level 2) = Part ID, fallback Block Name. Dùng để tìm lại node sau
+        /// khi cây dựng lại — KHÔNG dùng <see cref="CategoryName"/> vì tên có POS ở đầu, mà POS thay đổi
+        /// ngay sau khi dời thứ tự nên khớp theo tên sẽ trượt.
+        /// </summary>
+        public string Key { get; set; }
+
         public string CountLabel { get; set; }
         public List<CategoryNode> Children { get; set; } = new List<CategoryNode>();
         public List<CatalogItem> Items { get; set; } = new List<CatalogItem>();
@@ -23,6 +31,23 @@ namespace MCG_FittingManagement.Views.FittingManagement
         /// <summary>Node cha — null nếu Level 0/1. Dùng để giới hạn kéo-thả chỉ trong cùng 1 BomType
         /// category (không cho kéo chéo giữa Equipment/Hull).</summary>
         public CategoryNode Parent { get; set; }
+
+        private bool _isExpanded = true;
+        /// <summary>
+        /// Node đang mở hay đóng. Bind TwoWay với <c>TreeViewItem.IsExpanded</c> (xem FittingTableWindow.xaml)
+        /// để user đóng/mở tới đâu thì giữ nguyên tới đó — trước đây style set cứng <c>IsExpanded=True</c>
+        /// nên mỗi lần cây dựng lại (sau mọi thao tác ghi) là bung hết trở lại.
+        /// </summary>
+        public bool IsExpanded
+        {
+            get => _isExpanded;
+            set
+            {
+                if (_isExpanded == value) return;
+                _isExpanded = value;
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsExpanded)));
+            }
+        }
 
         private bool _isMultiSelected;
         /// <summary>true khi node đang nằm trong tập multi-select (Ctrl/Shift-click) — dùng để tô nền
