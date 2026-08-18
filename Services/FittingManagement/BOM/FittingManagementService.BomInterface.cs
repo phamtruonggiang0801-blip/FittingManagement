@@ -54,6 +54,9 @@ namespace MCG_FittingManagement.Services.FittingManagement
 
                 if (selRes.Status != PromptStatus.OK) return rawResults;
 
+                BeginHarvestCache(masterCatalog);
+                var swHarvest = Stopwatch.StartNew();
+
                 using (DocumentLock docLock = doc.LockDocument())
                 {
                     using (var tr = db.TransactionManager.StartTransaction())
@@ -82,7 +85,7 @@ namespace MCG_FittingManagement.Services.FittingManagement
                             BlockReference a1Blk = tr.GetObject(selObj.ObjectId, OpenMode.ForRead) as BlockReference;
                             if (a1Blk == null || !a1Blk.Bounds.HasValue) continue;
 
-                            string a1Name = FittingBlockUtility.GetEffectiveName(tr, a1Blk);
+                            string a1Name = CachedName(tr, a1Blk);
                             if (!a1Name.Equals("A1", StringComparison.OrdinalIgnoreCase)) continue;
 
                             a1Frames.Add(a1Blk);
@@ -132,8 +135,8 @@ namespace MCG_FittingManagement.Services.FittingManagement
                                     descended++;
                                 }
 
-                                int detailNo = ResolveDetailForBlock(tr, map, innerBlk, testPt, allSpaceGeometries);
-                                ExtractFittingsFromBlock(tr, innerBlk, BuildDetailName(detailNo, i), 1, masterCatalog,
+                                string detailName = ResolveDetailForBlock(tr, map, innerBlk, testPt, allSpaceGeometries);
+                                ExtractFittingsFromBlock(tr, innerBlk, BuildDetailName(detailName, i), 1, masterCatalog,
                                     rawResults, visitedHandles,
                                     centerInside ? (Extents3d?)null : a1Ext, Matrix3d.Identity);
                             }
@@ -152,11 +155,11 @@ namespace MCG_FittingManagement.Services.FittingManagement
                             if (hasGeoRules && map.MultiDetail)
                             {
                                 foreach (var zone in EnsureZones(tr, map, allSpaceGeometries))
-                                    ExtractGeometricItems(tr, allSpaceGeometries, zone.Bounds, BuildDetailName(zone.Number, i), masterCatalog, rawResults);
+                                    ExtractGeometricItems(tr, allSpaceGeometries, zone, BuildDetailName(zone.Name, i), masterCatalog, rawResults);
                             }
                             else
                             {
-                                ExtractGeometricItems(tr, allSpaceGeometries, a1Ext, BuildDetailName(map.FrameNumber, i), masterCatalog, rawResults);
+                                ExtractGeometricItems(tr, allSpaceGeometries, a1Ext, BuildDetailName(map.FrameDetailName, i), masterCatalog, rawResults);
                             }
                         }
 
@@ -168,6 +171,10 @@ namespace MCG_FittingManagement.Services.FittingManagement
                     }
                 }
 
+                swHarvest.Stop();
+                FileLogger.Log(LOG_PREFIX,
+                    $"SCAN HULL xong trong {swHarvest.ElapsedMilliseconds} ms — {rawResults.Count} record thô.");
+
                 var consolidated = ConsolidateRawResults(rawResults);
                 var perFrame = ResolveMultiViewQuantity(consolidated);
                 return MergeFramesWithSameDetail(perFrame);
@@ -176,6 +183,10 @@ namespace MCG_FittingManagement.Services.FittingManagement
             {
                 Debug.WriteLine($"{LOG_PREFIX} LỖI HarvestInterfaceBom: {ex.Message}");
                 throw;
+            }
+            finally
+            {
+                EndHarvestCache();
             }
         }
 
@@ -238,7 +249,7 @@ namespace MCG_FittingManagement.Services.FittingManagement
                     var top = tr.GetObject(id, OpenMode.ForRead) as BlockReference;
                     if (top == null) continue;
 
-                    string topName = FittingBlockUtility.GetEffectiveName(tr, top);
+                    string topName = CachedName(tr, top);
                     Point3d topPt = top.Bounds.HasValue ? GetEntityCenter(top) : top.Position;
                     bool inFrame = frameExtents.Any(ext => IsPointInsideExtents(topPt, ext));
 
@@ -300,7 +311,7 @@ namespace MCG_FittingManagement.Services.FittingManagement
             foreach (ObjectId childId in btr)
             {
                 if (!(tr.GetObject(childId, OpenMode.ForRead) is BlockReference child)) continue;
-                CollectBlockNamesInSubtree(tr, child, FittingBlockUtility.GetEffectiveName(tr, child),
+                CollectBlockNamesInSubtree(tr, child, CachedName(tr, child),
                                            wantedSet, found, visitedDefs);
             }
         }
@@ -412,11 +423,19 @@ namespace MCG_FittingManagement.Services.FittingManagement
         private List<FrameDetailMap> ResolveDetailMaps(Transaction tr, List<BlockReference> frames,
                                                        List<BlockReference> spaceBlocks, List<Entity> spaceTexts)
         {
+            // Danh sách khai báo từ tab Detail Manager. RỖNG = chưa khai báo ⇒ không lọc (xem FilterByDeclared).
+            HashSet<string> declared = FittingDetailRegistry.GetDeclaredNames();
+            FileLogger.Log(LOG_PREFIX,
+                declared.Count == 0
+                    ? "Danh sách khai báo Detail RỖNG (chưa bấm 'Get Detail' bên tab Detail Manager) — KHÔNG lọc nhãn."
+                    : $"Lọc nhãn theo {declared.Count} Detail đã khai báo: [{string.Join(", ", declared.OrderBy(x => x, FittingDetailName.Comparer).Take(12))}" +
+                      (declared.Count > 12 ? ", …]" : "]"));
+
             var frameExtents = new Extents3d[frames.Count];
             var titleHits = new List<DetailTitleHit>[frames.Count];
             var blocksPerFrame = new List<BlockReference>[frames.Count];
-            var resolved = new int?[frames.Count];
-            var used = new HashSet<int>();
+            var resolved = new string[frames.Count];
+            var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
             for (int i = 0; i < frames.Count; i++)
             {
@@ -433,67 +452,79 @@ namespace MCG_FittingManagement.Services.FittingManagement
                 blocksPerFrame[i] = blocksInFrame;
 
                 // --- Bước 1: tag TITLE của block "DETAIL TITLE" nằm trong khung ---
-                titleHits[i] = ReadDetailTitleBlocks(tr, blocksInFrame, out string attrEvidence);
-                int? n = MostFrequent(titleHits[i].Select(t => t.Number).ToList());
+                var titleBlockHits = ReadDetailTitleBlocks(tr, blocksInFrame, declared, out string attrEvidence);
+                string n = MostFrequent(titleBlockHits.Select(t => t.Name).ToList());
                 source = "tag TITLE của block DETAIL TITLE";
 
                 // --- Bước 2: tên block của các block nằm trong khung ---
-                if (!n.HasValue)
+                if (n == null)
                 {
-                    n = VoteDetailNumber(blocksInFrame.Select(b => FittingBlockUtility.GetEffectiveName(tr, b)).ToList());
+                    n = FilterByDeclared(VoteDetailName(blocksInFrame.Select(b => CachedName(tr, b)).ToList()), declared);
                     source = "tên block trong khung";
                 }
 
                 // --- Bước 3: text/mtext vẽ trong khung ---
-                if (!n.HasValue)
+                if (n == null)
                 {
-                    n = VoteDetailNumber(spaceTexts
+                    n = FilterByDeclared(VoteDetailName(spaceTexts
                         .Where(t => IsPointInsideExtents(GetEntityCenter(t), ext))
-                        .Select(GetTextContent).ToList());
+                        .Select(GetTextContent).ToList()), declared);
                     source = "text trong khung";
                 }
 
-                if (!n.HasValue) source = "KHÔNG TÌM THẤY (sẽ đánh số tự động theo vị trí)";
+                if (n == null) source = "KHÔNG TÌM THẤY (sẽ đặt tên tự động theo vị trí)";
+
+                // Nhãn dùng cho việc CHIA MIỀN gom từ CẢ 3 nguồn, KHÔNG chỉ block DETAIL TITLE — xem
+                // CollectDetailLabels. (Chuỗi ưu tiên ở 3 bước trên giữ nguyên, không đụng tới.)
+                titleHits[i] = CollectDetailLabels(tr, titleBlockHits, blocksInFrame, spaceTexts, ext, declared,
+                                                   out string labelEvidence);
 
                 FileLogger.Log(LOG_PREFIX,
                     $"A1 FRAME[{i}] handle={frame.ObjectId.Handle} | {blocksInFrame.Count} block trong khung | " +
-                    $"attr: {attrEvidence} → số Det khung = {(n.HasValue ? n.Value.ToString() : "?")} (nguồn: {source})");
+                    $"attr: {attrEvidence} → Detail của khung = {n ?? "?"} (nguồn: {source}) | " +
+                    $"nhãn chia miền: {labelEvidence}");
 
-                if (!n.HasValue) continue;
+                if (n == null) continue;
                 resolved[i] = n;
-                used.Add(n.Value);
+                used.Add(n);
             }
 
-            // Khung không tìm được số → cấp số tự động theo thứ tự không gian, tránh trùng số đã có.
-            var frameNumbers = new List<int>(frames.Count);
+            // Khung không tìm được tên → đặt tên tự động theo thứ tự không gian, tránh trùng tên đã có.
+            var frameNames = new List<string>(frames.Count);
             int next = 1;
             for (int i = 0; i < frames.Count; i++)
             {
-                if (resolved[i].HasValue) { frameNumbers.Add(resolved[i].Value); continue; }
-                while (used.Contains(next)) next++;
-                used.Add(next);
-                frameNumbers.Add(next);
+                if (resolved[i] != null) { frameNames.Add(resolved[i]); continue; }
+
+                string auto;
+                do { auto = FittingDetailName.Format(next.ToString(System.Globalization.CultureInfo.InvariantCulture), ""); next++; }
+                while (used.Contains(auto));
+
+                used.Add(auto);
+                frameNames.Add(auto);
             }
-            FileLogger.Log(LOG_PREFIX, $"Số Detail theo KHUNG (đã sort trên→dưới, trái→phải) = [{string.Join(", ", frameNumbers)}]");
+            FileLogger.Log(LOG_PREFIX, $"Detail theo KHUNG (đã sort trên→dưới, trái→phải) = [{string.Join(", ", frameNames)}]");
 
             var result = new List<FrameDetailMap>(frames.Count);
             for (int i = 0; i < frames.Count; i++)
             {
-                var distinct = titleHits[i].Select(t => t.Number).Distinct().OrderBy(x => x).ToList();
+                var distinct = titleHits[i].Select(t => t.Name).Distinct(StringComparer.OrdinalIgnoreCase)
+                                           .OrderBy(x => x, FittingDetailName.Comparer).ToList();
                 var map = new FrameDetailMap
                 {
                     FrameIndex = i,
                     Frame = frames[i],
                     Bounds = frameExtents[i],
-                    FrameNumber = frameNumbers[i],
+                    FrameDetailName = frameNames[i],
+                    Declared = declared,
                     Titles = titleHits[i],
                     BlocksInFrame = blocksPerFrame[i],
                     MultiDetail = distinct.Count >= 2
                 };
                 if (map.MultiDetail)
                     FileLogger.Log(LOG_PREFIX,
-                        $"A1 FRAME[{i}] ĐA-DETAIL: {distinct.Count} số Det phân biệt [{string.Join(", ", distinct)}] " +
-                        $"→ ưu tiên lấy số theo TÊN BLOCK của từng block; block nào tên không mang số Det mới dùng vạch ngăn.");
+                        $"A1 FRAME[{i}] ĐA-DETAIL: {distinct.Count} Detail phân biệt [{string.Join(", ", distinct)}] " +
+                        $"→ ưu tiên lấy tên theo TÊN BLOCK của từng block; block nào tên không mang Detail mới dùng vạch ngăn.");
                 result.Add(map);
             }
             return result;
@@ -508,43 +539,78 @@ namespace MCG_FittingManagement.Services.FittingManagement
         /// - Tên block không mang số → mới cắt vùng theo vạch ngăn và lấy số của vùng chứa tâm block.
         ///   Việc cắt vùng chạy LƯỜI: chỉ thực hiện ở lần đầu tiên thực sự cần.
         /// </summary>
-        private int ResolveDetailForBlock(Transaction tr, FrameDetailMap map, BlockReference blk, Point3d center,
-                                          List<Entity> spaceGeometries)
+        private string ResolveDetailForBlock(Transaction tr, FrameDetailMap map, BlockReference blk, Point3d center,
+                                             List<Entity> spaceGeometries)
         {
-            if (!map.MultiDetail) return map.FrameNumber;
+            if (!map.MultiDetail) return map.FrameDetailName;
 
-            string name = FittingBlockUtility.GetEffectiveName(tr, blk);
-            int? byName = ExtractDetailNumberFromText(name) ?? ExtractDetailNumberFromSection(name);
-            if (byName.HasValue)
+            string name = CachedName(tr, blk);
+            string byName = FilterByDeclared(ExtractDetailName(name) ?? ExtractSectionDetailName(name), map.Declared);
+            if (byName != null)
             {
                 map.ResolvedByName++;
-                return byName.Value;
+                return byName;
             }
 
             map.ResolvedByZone++;
             var zones = EnsureZones(tr, map, spaceGeometries);
-            // Không rơi vào vùng nào (nằm đúng trên vạch ngăn) → vùng đầu tiên, để không mất fitting.
-            DetailZone zone = zones.FirstOrDefault(z => IsPointInsideExtents(center, z.Bounds)) ?? zones[0];
-            return zone.Number;
+
+            // Không rơi vào vùng nào (nằm đúng trên vạch ngăn, hoặc lọt khe giữa 2 miền) → lấy vùng có tâm
+            // GẦN NHẤT thay vì vùng đầu danh sách: fitting sát ranh giới vẫn về đúng bên, thay vì bị dồn
+            // hết về một miền tuỳ ý.
+            DetailZone zone = zones.FirstOrDefault(z => z.Contains(center));
+            if (zone == null)
+            {
+                zone = zones
+                    .OrderBy(z => z.Region != null
+                        ? (z.Region.CentroidX - center.X) * (z.Region.CentroidX - center.X) +
+                          (z.Region.CentroidY - center.Y) * (z.Region.CentroidY - center.Y)
+                        : DistanceSqToExtentsCenter(center, z.Bounds))
+                    .First();
+            }
+            return zone.Name;
+        }
+
+        private static double DistanceSqToExtentsCenter(Point3d p, Extents3d e)
+        {
+            double cx = (e.MinPoint.X + e.MaxPoint.X) / 2.0 - p.X;
+            double cy = (e.MinPoint.Y + e.MaxPoint.Y) / 2.0 - p.Y;
+            return cx * cx + cy * cy;
         }
 
         /// <summary>Cắt vùng cho khung — chỉ chạy 1 lần, kết quả cache trong <see cref="FrameDetailMap"/>.</summary>
         private List<DetailZone> EnsureZones(Transaction tr, FrameDetailMap map, List<Entity> spaceGeometries)
         {
             if (map.Zones == null)
-                map.Zones = BuildDetailZones(tr, map.FrameIndex, map.Frame, map.Bounds, map.FrameNumber,
+                map.Zones = BuildDetailZones(tr, map.FrameIndex, map.Frame, map.Bounds, map.FrameDetailName,
                                              map.Titles, map.BlocksInFrame, spaceGeometries);
             return map.Zones;
         }
 
         /// <summary>Tên Detail dùng trong lúc harvest — kèm hậu tố khung (xem <see cref="FRAME_TAG"/>).</summary>
-        private static string BuildDetailName(int detailNumber, int frameIndex) => $"Det. {detailNumber}{FRAME_TAG}{frameIndex}";
+        private static string BuildDetailName(string detailName, int frameIndex) => $"{detailName}{FRAME_TAG}{frameIndex}";
 
-        /// <summary>Một vùng Detail bên trong khung A1 — bbox + số Detail của vùng.</summary>
+        /// <summary>
+        /// Một vùng Detail bên trong khung A1 — số Detail + phạm vi.
+        ///
+        /// <see cref="Region"/> là đa giác THẬT do thuật toán chia miền trả về; null khi vùng đến từ đường
+        /// lùi guillotine (chỉ có bbox) hoặc khi vùng là cả khung. <see cref="Contains"/> tự chọn phép kiểm
+        /// phù hợp nên nơi gọi không cần biết vùng đến từ đường nào.
+        /// </summary>
         private class DetailZone
         {
             public Extents3d Bounds;
-            public int Number;
+
+            /// <summary>Tên Detail của vùng, vd <c>"Det.3m"</c> (trước 2026-08-14G là <c>int</c>).</summary>
+            public string Name;
+
+            public FrameRegion Region;
+
+            public bool Contains(Point3d p) =>
+                Region != null
+                    ? Region.Contains(p.X, p.Y)
+                    : p.X >= Bounds.MinPoint.X && p.X <= Bounds.MaxPoint.X &&
+                      p.Y >= Bounds.MinPoint.Y && p.Y <= Bounds.MaxPoint.Y;
         }
 
         /// <summary>
@@ -557,8 +623,16 @@ namespace MCG_FittingManagement.Services.FittingManagement
             public int FrameIndex;
             public BlockReference Frame;
             public Extents3d Bounds;
-            public int FrameNumber;
+
+            /// <summary>Tên Detail của CẢ khung — dùng cho block không tự suy ra được tên riêng.</summary>
+            public string FrameDetailName;
+
             public bool MultiDetail;
+
+            /// <summary>Danh sách khai báo, dựng MỘT lần cho cả lần harvest — <c>ResolveDetailForBlock</c>
+            /// chạy cho từng block × từng khung, dựng lại HashSet mỗi lần là phí (scan Hull vốn đã chậm).</summary>
+            public HashSet<string> Declared;
+
             public List<DetailTitleHit> Titles;
             public List<BlockReference> BlocksInFrame;
             public List<DetailZone> Zones;
@@ -566,12 +640,81 @@ namespace MCG_FittingManagement.Services.FittingManagement
             public int ResolvedByZone;
         }
 
-        /// <summary>Một block "DETAIL TITLE" đọc được — số Detail + vị trí (để gán vào vùng sau khi cắt).</summary>
+        /// <summary>Một nhãn Detail đọc được — TÊN Detail + vị trí (để gán vào vùng sau khi cắt).</summary>
         private class DetailTitleHit
         {
-            public int Number;
+            /// <summary>Tên Detail, vd <c>"Det.3m"</c> (trước 2026-08-14G là <c>int Number</c>).</summary>
+            public string Name;
+
             public Point3d Position;
             public string Raw;
+
+            /// <summary>Nhãn này đọc được từ đâu — chỉ phục vụ log chẩn đoán.</summary>
+            public string Source = "DETAIL TITLE";
+        }
+
+        /// <summary>
+        /// Gom MỌI nhãn Detail nhìn thấy trong khung (số + toạ độ), từ CẢ BA nguồn: block
+        /// "DETAIL TITLE", TÊN BLOCK, và TEXT/MTEXT.
+        ///
+        /// **Vì sao phải gom cả 3:** danh sách này quyết định hai việc — khung có được coi là ĐA-DETAIL
+        /// hay không (cổng vào bước chia miền), và mỗi miền mang số Detail nào. Trước đây cả hai chỉ
+        /// dựa vào block "DETAIL TITLE"; bản vẽ nào ghi nhãn bằng text hoặc bằng tên block (rất phổ
+        /// biến) thì cổng KHÔNG BAO GIỜ mở ⇒ chia miền không chạy ⇒ mọi fitting trong khung bị dồn về
+        /// một số Detail duy nhất. Chuỗi ưu tiên xác định số Detail của CẢ KHUNG thì vẫn giữ nguyên 3
+        /// bước như cũ — hàm này chỉ phục vụ việc chia miền.
+        ///
+        /// Nhãn trùng số + trùng chỗ (vd tên block và text cùng ghi "Det. 5" cạnh nhau) vẫn giữ cả hai:
+        /// đây là phiếu bầu cho miền, càng nhiều phiếu cùng chỗ càng chắc, không phải danh sách duy nhất.
+        /// </summary>
+        private List<DetailTitleHit> CollectDetailLabels(Transaction tr, List<DetailTitleHit> titleBlockHits,
+                                                         List<BlockReference> blocksInFrame, List<Entity> spaceTexts,
+                                                         Extents3d ext, HashSet<string> declared, out string evidence)
+        {
+            var all = new List<DetailTitleHit>(titleBlockHits);
+            int fromTitleBlock = titleBlockHits.Count;
+            int fromBlockName = 0, fromText = 0, rejected = 0;
+
+            foreach (BlockReference b in blocksInFrame)
+            {
+                string name = CachedName(tr, b);
+                string parsed = ExtractDetailName(name) ?? ExtractSectionDetailName(name);
+                if (parsed == null) continue;
+
+                if (FilterByDeclared(parsed, declared) == null) { rejected++; continue; }
+
+                all.Add(new DetailTitleHit
+                {
+                    Name = parsed,
+                    Position = CachedBounds(b).HasValue ? GetEntityCenter(b) : b.Position,
+                    Raw = name,
+                    Source = "tên block"
+                });
+                fromBlockName++;
+            }
+
+            foreach (Entity t in spaceTexts)
+            {
+                Point3d pos = GetEntityCenter(t);
+                if (!IsPointInsideExtents(pos, ext)) continue;
+
+                string content = GetTextContent(t);
+                string parsed = ExtractDetailName(content) ?? ExtractSectionDetailName(content);
+                if (parsed == null) continue;
+
+                if (FilterByDeclared(parsed, declared) == null) { rejected++; continue; }
+
+                all.Add(new DetailTitleHit { Name = parsed, Position = pos, Raw = content, Source = "text" });
+                fromText++;
+            }
+
+            var distinct = all.Select(h => h.Name).Distinct(StringComparer.OrdinalIgnoreCase)
+                              .OrderBy(x => x, FittingDetailName.Comparer).ToList();
+            evidence = $"{all.Count} nhãn ({fromTitleBlock} DETAIL TITLE, {fromBlockName} tên block, {fromText} text" +
+                       (rejected > 0 ? $"; {rejected} bị LOẠI vì không có trong danh sách khai báo" : "") + ") " +
+                       $"→ {distinct.Count} Detail phân biệt [{string.Join(", ", distinct.Take(12))}]" +
+                       (distinct.Count >= 2 ? " ⇒ ĐA-DETAIL, sẽ chia miền" : " ⇒ 1 Detail, không chia miền");
+            return all;
         }
 
         /// <summary>
@@ -585,14 +728,22 @@ namespace MCG_FittingManagement.Services.FittingManagement
         ///   vào log (thà báo còn hơn chia bừa làm sai số lượng).
         /// </summary>
         private List<DetailZone> BuildDetailZones(Transaction tr, int frameIndex, BlockReference frame, Extents3d ext,
-                                                  int frameNumber, List<DetailTitleHit> titles,
+                                                  string frameDetailName, List<DetailTitleHit> titles,
                                                   List<BlockReference> blocksInFrame, List<Entity> spaceGeometries)
         {
-            var wholeFrame = new List<DetailZone> { new DetailZone { Bounds = ext, Number = frameNumber } };
+            var wholeFrame = new List<DetailZone> { new DetailZone { Bounds = ext, Name = frameDetailName } };
 
-            var distinctNumbers = titles.Select(t => t.Number).Distinct().OrderBy(x => x).ToList();
-            if (distinctNumbers.Count < 2) return wholeFrame;
+            var distinctNames = titles.Select(t => t.Name).Distinct(StringComparer.OrdinalIgnoreCase)
+                                      .OrderBy(x => x, FittingDetailName.Comparer).ToList();
+            if (distinctNames.Count < 2) return wholeFrame;
 
+            // --- Đường CHÍNH: chia miền thật bằng planar graph ---
+            var byRegion = TryBuildZonesByRegion(tr, frameIndex, frame, ext, frameDetailName, titles);
+            if (byRegion != null) return byRegion;
+
+            // --- Đường LÙI: guillotine (giữ nguyên logic cũ) ---
+            // Chỉ đúng khi mọi vạch đều vắt hết khung; bản vẽ thật thường không vậy nên nó chỉ còn là
+            // phương án dự phòng khi chia miền thất bại — vẫn hơn dồn cả khung về 1 vùng.
             var cuts = CollectSeparatorCuts(tr, frame, ext, blocksInFrame, spaceGeometries, out string sepEvidence);
             FileLogger.Log(LOG_PREFIX,
                 $"A1 FRAME[{frameIndex}] CẮT VÙNG (có block tên không mang số Det) | " +
@@ -604,8 +755,12 @@ namespace MCG_FittingManagement.Services.FittingManagement
                 // đang nằm ở layer nào, thay vì chỉ báo "không thấy".
                 LogFrameSeparatorDiagnostics(tr, frameIndex, frame, ext, blocksInFrame, spaceGeometries);
                 FileLogger.Log(LOG_PREFIX,
-                    $"A1 FRAME[{frameIndex}] CẢNH BÁO: khung có {distinctNumbers.Count} Detail nhưng KHÔNG tìm được vạch ngăn nào " +
-                    $"→ giữ nguyên 1 vùng = Det. {frameNumber}; fitting của các Detail khác sẽ bị gộp vào cột này.");
+                    $"A1 FRAME[{frameIndex}] CẢNH BÁO: khung có {distinctNames.Count} Detail nhưng KHÔNG tìm được vạch ngăn nào " +
+                    $"→ giữ nguyên 1 vùng = {frameDetailName}; fitting của các Detail khác sẽ bị gộp vào cột này.");
+
+                // Cả khung là MỘT miền chứa nhiều Detail — đúng tình huống phải báo cho user sửa bản vẽ.
+                ReportRegionConflict(frameIndex, ext.MinPoint.X, ext.MinPoint.Y, ext.MaxPoint.X, ext.MaxPoint.Y,
+                                     distinctNames, frameDetailName);
                 return wholeFrame;
             }
 
@@ -619,16 +774,142 @@ namespace MCG_FittingManagement.Services.FittingManagement
                 for (int yi = 0; yi < ys.Count - 1; yi++)
                 {
                     var cell = new Extents3d(new Point3d(xs[xi], ys[yi], 0), new Point3d(xs[xi + 1], ys[yi + 1], 0));
-                    var inCell = titles.Where(t => IsPointInsideExtents(t.Position, cell)).Select(t => t.Number).ToList();
-                    int number = MostFrequent(inCell) ?? frameNumber;
-                    zones.Add(new DetailZone { Bounds = cell, Number = number });
+                    var inCell = titles.Where(t => IsPointInsideExtents(t.Position, cell)).Select(t => t.Name).ToList();
+                    string cellName = MostFrequent(inCell) ?? frameDetailName;
+                    zones.Add(new DetailZone { Bounds = cell, Name = cellName });
 
                     FileLogger.Log(LOG_PREFIX,
                         $"A1 FRAME[{frameIndex}] VÙNG[{xi},{yi}] x={xs[xi]:F0}..{xs[xi + 1]:F0} y={ys[yi]:F0}..{ys[yi + 1]:F0} " +
-                        $"| {inCell.Count} title trong vùng → Det. {number}{(inCell.Count == 0 ? " (không có title, dùng số của khung)" : "")}");
+                        $"| {inCell.Count} title trong vùng → {cellName}{(inCell.Count == 0 ? " (không có title, dùng tên của khung)" : "")}");
+
+                    var mixed = inCell.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                    if (mixed.Count >= 2)
+                        ReportRegionConflict(frameIndex, xs[xi], ys[yi], xs[xi + 1], ys[yi + 1], mixed, cellName);
                 }
             }
             return zones;
+        }
+
+        /// <summary>
+        /// Chia khung thành miền THẬT bằng <see cref="FittingFrameRegions"/> rồi gán số Detail cho từng
+        /// miền theo nhãn nằm TRONG miền đó (điểm-trong-đa-giác, không phải bbox).
+        ///
+        /// Trả <c>null</c> nghĩa là "không dùng được, hãy đi đường lùi" — xảy ra khi: không nhặt được vạch
+        /// ngăn nào, thuật toán ra &lt;2 miền (chia không thành gì), hoặc tổng diện tích các miền quá nhỏ so
+        /// với khung (topology hở, miền tìm được không phủ nổi khung ⇒ tin vào đó là gán sai hàng loạt).
+        /// Trả null chứ KHÔNG tự lùi về cả-khung ngay tại đây, để nơi gọi còn cơ hội thử guillotine.
+        /// </summary>
+        private List<DetailZone> TryBuildZonesByRegion(Transaction tr, int frameIndex, BlockReference frame,
+                                                       Extents3d frameExt, string frameDetailName,
+                                                       List<DetailTitleHit> titles)
+        {
+            const double COVERAGE_MIN = 0.50;   // tổng diện tích miền phải phủ ≥50% khung mới đáng tin
+
+            try
+            {
+                Extents3d bounds = ResolveFrameBounds(tr, frame, out string boundsSource);
+
+                var segs = new List<FrameSeg>();
+                CollectSeparatorSegments(tr, frame, Matrix3d.Identity, 0, segs);
+
+                // Vạch ngăn có thể được vẽ ở model space thay vì trong block — nhặt nốt, lọc theo bbox khung.
+                // Danh sách top-level chỉ quét MỘT LẦN cho cả lần Harvest rồi dùng lại cho mọi khung:
+                // trước đây duyệt lại toàn bộ model space cho TỪNG khung, bản vẽ nặng là nhân lên tuyến tính.
+                foreach (Entity ent in TopLevelSeparators(tr))
+                {
+                    if (!IsPointInsideExtents(GetEntityCenter(ent), bounds)) continue;
+                    AppendSegments(ent, Matrix3d.Identity, segs);
+                }
+
+                List<FrameRegion> regions = FittingFrameRegions.Build(
+                    bounds.MinPoint.X, bounds.MinPoint.Y, bounds.MaxPoint.X, bounds.MaxPoint.Y, segs, out string buildLog);
+
+                double frameArea = (bounds.MaxPoint.X - bounds.MinPoint.X) * (bounds.MaxPoint.Y - bounds.MinPoint.Y);
+                double covered = regions.Sum(r => r.Area);
+                double coverage = frameArea > 0 ? covered / frameArea : 0;
+
+                FileLogger.Log(LOG_PREFIX,
+                    $"A1 FRAME[{frameIndex}] CHIA MIỀN: biên lấy từ {boundsSource} | {buildLog} | " +
+                    $"phủ {coverage * 100:F0}% diện tích khung");
+
+                if (regions.Count < 2 || coverage < COVERAGE_MIN)
+                {
+                    FileLogger.Log(LOG_PREFIX,
+                        $"A1 FRAME[{frameIndex}] CHIA MIỀN không dùng được " +
+                        $"({(regions.Count < 2 ? $"chỉ {regions.Count} miền" : $"phủ {coverage * 100:F0}% < {COVERAGE_MIN * 100:F0}%")}) → thử guillotine.");
+                    return null;
+                }
+
+                var zones = new List<DetailZone>(regions.Count);
+                foreach (FrameRegion r in regions)
+                {
+                    var inside = titles.Where(t => r.Contains(t.Position.X, t.Position.Y)).ToList();
+                    string zoneName = MostFrequent(inside.Select(t => t.Name).ToList()) ?? frameDetailName;
+
+                    zones.Add(new DetailZone
+                    {
+                        Region = r,
+                        Bounds = new Extents3d(new Point3d(r.MinX, r.MinY, 0), new Point3d(r.MaxX, r.MaxY, 0)),
+                        Name = zoneName
+                    });
+
+                    string votes = inside.Count == 0
+                        ? "0 nhãn (dùng tên của khung)"
+                        : $"{inside.Count} nhãn: " + string.Join(", ",
+                            inside.GroupBy(t => t.Name, StringComparer.OrdinalIgnoreCase)
+                                  .OrderByDescending(g => g.Count())
+                                  .Take(4)
+                                  .Select(g => $"{g.Key}×{g.Count()} [{g.First().Source}]"));
+
+                    FileLogger.Log(LOG_PREFIX,
+                        $"A1 FRAME[{frameIndex}] MIỀN {FittingFrameRegions.Describe(r)} | {votes} → {zoneName}");
+
+                    // MỘT miền mà chứa từ 2 Detail trở lên ⇒ bản vẽ THIẾU vạch ngăn giữa chúng. Thuật toán
+                    // không tách được nên mọi fitting trong miền bị dồn về 1 Detail — phải báo user sửa.
+                    var mixed = inside.Select(t => t.Name).Distinct(StringComparer.OrdinalIgnoreCase)
+                                      .OrderBy(x => x, FittingDetailName.Comparer).ToList();
+                    if (mixed.Count >= 2)
+                        ReportRegionConflict(frameIndex, r.MinX, r.MinY, r.MaxX, r.MaxY, mixed, zoneName);
+                }
+                return zones;
+            }
+            catch (Exception ex)
+            {
+                // Chia miền là bước NÂNG CẤP — hỏng thì lùi về guillotine, không được làm chết cả lần quét.
+                Debug.WriteLine($"{LOG_PREFIX} Chia miền LỖI (bỏ qua, dùng đường lùi): {ex.Message}");
+                FileLogger.Log(LOG_PREFIX, $"A1 FRAME[{frameIndex}] CHIA MIỀN LỖI: {ex.Message} → thử guillotine.");
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// Ghi nhận một miền chứa NHIỀU Detail — nghĩa là bản vẽ thiếu vạch <see cref="SEPARATOR_LAYER"/>
+        /// giữa chúng nên không tách được, mọi fitting trong miền bị dồn về <paramref name="chosen"/>.
+        ///
+        /// Chỉ GHI NHẬN + ghi log, KHÔNG ném exception: đây là lỗi dữ liệu của bản vẽ, việc quét vẫn
+        /// phải ra kết quả để user thấy được cái sai mà sửa. Tab Export BOM đọc lại danh sách này sau
+        /// khi scan để cảnh báo + highlight (xem <c>ExportBomView.BtnScanFittings_Click</c>).
+        /// </summary>
+        private static void ReportRegionConflict(int frameIndex, double minX, double minY, double maxX, double maxY,
+                                                 List<string> names, string chosen)
+        {
+            FileLogger.Log(LOG_PREFIX,
+                $"A1 FRAME[{frameIndex}] XUNG ĐỘT MIỀN: [{minX:F0},{minY:F0}]..[{maxX:F0},{maxY:F0}] chứa " +
+                $"{names.Count} Detail [{string.Join(", ", names)}] nhưng KHÔNG có vạch '{SEPARATOR_LAYER}' " +
+                $"phân tách → tất cả bị gộp vào {chosen}. Bản vẽ cần bổ sung vạch ngăn rồi quét lại.");
+
+            FittingDetailRegistry.AddConflict(
+                Application.DocumentManager == null ? null : Application.DocumentManager.MdiActiveDocument,
+                new DetailRegionConflict
+                {
+                    FrameIndex = frameIndex,
+                    MinX = minX,
+                    MinY = minY,
+                    MaxX = maxX,
+                    MaxY = maxY,
+                    DetailNames = names,
+                    ChosenName = chosen
+                });
         }
 
         /// <summary>Biên trái/phải (hoặc dưới/trên) + các nhát cắt nằm hẳn bên trong → mốc lưới đã sort.</summary>
@@ -661,11 +942,12 @@ namespace MCG_FittingManagement.Services.FittingManagement
             if (w <= 0 || h <= 0) return;
 
             var detailCounts = blocksInFrame
-                .Select(b => FittingBlockUtility.GetEffectiveName(tr, b))
-                .Select(nm => ExtractDetailNumberFromText(nm) ?? ExtractDetailNumberFromSection(nm))
-                .Where(v => v.HasValue).Select(v => v.Value)
-                .GroupBy(x => x).OrderBy(g => g.Key)
-                .Select(g => $"Det.{g.Key}×{g.Count()}")
+                .Select(b => CachedName(tr, b))
+                .Select(nm => ExtractDetailName(nm) ?? ExtractSectionDetailName(nm))
+                .Where(v => v != null)
+                .GroupBy(x => x, StringComparer.OrdinalIgnoreCase)
+                .OrderBy(g => g.Key, FittingDetailName.Comparer)
+                .Select(g => $"{g.Key}×{g.Count()}")
                 .ToList();
 
             const double STRAIGHT_TOL = 0.02;  // lệch ≤2% kích thước khung thì coi là thẳng
@@ -699,43 +981,67 @@ namespace MCG_FittingManagement.Services.FittingManagement
         }
 
         /// <summary>
-        /// Bỏ phiếu số Detail từ một tập chuỗi (tên block hoặc nội dung text): ưu tiên mẫu "Det"/"Detail",
-        /// không có thì mới xét mẫu SECTION. Trả số xuất hiện NHIỀU NHẤT; hoà phiếu → số nhỏ hơn.
+        /// Bỏ phiếu TÊN Detail từ một tập chuỗi (tên block hoặc nội dung text): ưu tiên mẫu "Det"/"Detail",
+        /// không có thì mới xét mẫu SECTION. Trả tên xuất hiện NHIỀU NHẤT; hoà phiếu → tên nhỏ hơn theo
+        /// thứ tự số rồi hậu tố.
         /// </summary>
-        private static int? VoteDetailNumber(IEnumerable<string> candidates)
+        private static string VoteDetailName(IEnumerable<string> candidates)
         {
             if (candidates == null) return null;
             var list = candidates.Where(s => !string.IsNullOrWhiteSpace(s)).ToList();
 
-            var byDetail = list.Select(ExtractDetailNumberFromText).Where(v => v.HasValue).Select(v => v.Value).ToList();
+            var byDetail = list.Select(ExtractDetailName).Where(v => v != null).ToList();
             if (byDetail.Count > 0) return MostFrequent(byDetail);
 
-            var bySection = list.Select(ExtractDetailNumberFromSection).Where(v => v.HasValue).Select(v => v.Value).ToList();
-            return bySection.Count > 0 ? MostFrequent(bySection) : (int?)null;
+            var bySection = list.Select(ExtractSectionDetailName).Where(v => v != null).ToList();
+            return bySection.Count > 0 ? MostFrequent(bySection) : null;
         }
 
-        private static int? MostFrequent(List<int> numbers)
+        /// <summary>Tên xuất hiện nhiều nhất; hoà phiếu thì lấy tên "nhỏ" hơn (Det.2 trước Det.10,
+        /// Det.3 trước Det.3m — xem <see cref="FittingDetailName.Compare"/>).</summary>
+        private static string MostFrequent(List<string> names)
         {
-            return numbers.GroupBy(x => x)
-                          .OrderByDescending(g => g.Count()).ThenBy(g => g.Key)
-                          .Select(g => (int?)g.Key)
-                          .FirstOrDefault();
+            return names.GroupBy(x => x, StringComparer.OrdinalIgnoreCase)
+                        .OrderByDescending(g => g.Count())
+                        .ThenBy(g => g.Key, FittingDetailName.Comparer)
+                        .Select(g => g.Key)
+                        .FirstOrDefault();
         }
 
-        /// <summary>Số Detail trong chuỗi theo mẫu "Det"/"Detail" — "Deck 6 - Det.5 - Under deck 8" → 5,
-        /// "DETAIL 29" → 29. Bắt buộc có chữ Det/Detail nên không nhặt nhầm số khác trong tên.</summary>
-        private static int? ExtractDetailNumberFromText(string s)
-        {
-            var m = Regex.Match(s ?? "", @"(?i)\bdet(?:ail)?s?[\s\.\-_:]*(\d+)");
-            return m.Success && int.TryParse(m.Groups[1].Value, out int n) && n > 0 ? (int?)n : null;
-        }
+        /// <summary>
+        /// TÊN Detail trong chuỗi — "Deck 6 - Det.5 - Under deck 8" → <c>Det.5</c>, "DET.3M" → <c>Det.3m</c>.
+        ///
+        /// Đổi từ <c>int</c> sang <c>string</c> ngày 2026-08-14G: luật cũ nuốt hậu tố nên <c>Det.3</c> và
+        /// <c>Det.3m</c> bị gộp làm một — đo trên bản vẽ thật thì mất 4 Detail (xem
+        /// <see cref="FittingDetailName"/>). Toàn bộ luật đọc tên nay nằm ở lớp đó, dùng chung với tab
+        /// Detail Manager để hai bên không bao giờ hiểu tên khác nhau.
+        /// </summary>
+        private static string ExtractDetailName(string s) => FittingDetailName.Parse(s);
 
-        /// <summary>Số Detail suy từ nhãn SECTION: "29.3 - 29.3" là section của Detail 29 → 29.
+        /// <summary>Tên Detail suy từ nhãn SECTION: "29.3 - 29.3" là section của Detail 29 → <c>Det.29</c>.
         /// Chỉ dùng khi trong khung không có chuỗi nào mang chữ Det/Detail.</summary>
-        private static int? ExtractDetailNumberFromSection(string s)
+        private static string ExtractSectionDetailName(string s)
         {
             var m = Regex.Match(s ?? "", @"(?<![\d\.])(\d+)\.\d+\s*-\s*\d+\.\d+(?![\d\.])");
-            return m.Success && int.TryParse(m.Groups[1].Value, out int n) && n > 0 ? (int?)n : null;
+            if (!m.Success) return null;
+
+            return int.TryParse(m.Groups[1].Value, out int n) && n > 0
+                ? FittingDetailName.Format(m.Groups[1].Value, "")
+                : null;
+        }
+
+        /// <summary>
+        /// Lọc theo DANH SÁCH KHAI BÁO của tab Detail Manager: tên không có trong danh sách thì KHÔNG
+        /// phải Detail (vd nhãn view "DETAIL EIL 4" — xem SESSION_LOG session 2026-08-14E/F).
+        ///
+        /// Danh sách rỗng (user chưa bấm "Get Detail") ⇒ **không lọc gì cả**, giữ nguyên hành vi cũ.
+        /// Biến việc quên khai báo thành cổng chặn im lặng là đúng lỗi đã mắc 2 lần trong dự án này.
+        /// </summary>
+        private static string FilterByDeclared(string detailName, HashSet<string> declared)
+        {
+            if (detailName == null) return null;
+            if (declared == null || declared.Count == 0) return detailName;
+            return declared.Contains(detailName) ? detailName : null;
         }
 
         /// <summary>Nội dung chữ của MText/DBText (MText.Text đã bỏ mã định dạng).</summary>
@@ -845,6 +1151,144 @@ namespace MCG_FittingManagement.Services.FittingManagement
         private static bool IsSeparatorLayer(string layer) =>
             !string.IsNullOrEmpty(layer) && layer.Equals(SEPARATOR_LAYER, StringComparison.OrdinalIgnoreCase);
 
+        /// <summary>
+        /// Nhặt vạch ngăn thành ĐOẠN THẲNG thật (đã quy về WCS) — khác
+        /// <see cref="CollectSeparatorsInBlock"/> vốn chỉ lấy bbox.
+        ///
+        /// Bbox đủ cho guillotine (chỉ cần biết vạch nằm ở toạ độ X hay Y nào), nhưng thuật toán miền cần
+        /// HÌNH HỌC THẬT: vạch chỉ vắt nửa khung, hay vạch xiên, bbox không diễn tả được. Polyline được
+        /// tách thành từng cạnh; cung tròn bỏ qua (vạch ngăn luôn là đường thẳng).
+        /// </summary>
+        private void CollectSeparatorSegments(Transaction tr, BlockReference blkRef, Matrix3d toWorld, int depth,
+                                              List<FrameSeg> output)
+        {
+            const int MAX_DEPTH = 4;
+            if (depth > MAX_DEPTH) return;
+
+            Matrix3d xform = toWorld * blkRef.BlockTransform;
+            var btr = tr.GetObject(blkRef.BlockTableRecord, OpenMode.ForRead) as BlockTableRecord;
+            if (btr == null) return;
+
+            foreach (ObjectId id in btr)
+            {
+                var ent = tr.GetObject(id, OpenMode.ForRead) as Entity;
+                if (ent == null) continue;
+
+                if (ent is BlockReference child)
+                {
+                    CollectSeparatorSegments(tr, child, xform, depth + 1, output);
+                    continue;
+                }
+
+                if (!IsSeparatorLayer(ent.Layer)) continue;
+                AppendSegments(ent, xform, output);
+            }
+        }
+
+        /// <summary>Tách 1 entity thành các đoạn thẳng WCS. Không phải Line/Polyline thì bỏ qua.</summary>
+        private static void AppendSegments(Entity ent, Matrix3d xform, List<FrameSeg> output)
+        {
+            if (ent is Line ln)
+            {
+                Point3d a = ln.StartPoint.TransformBy(xform);
+                Point3d b = ln.EndPoint.TransformBy(xform);
+                output.Add(new FrameSeg(a.X, a.Y, b.X, b.Y));
+                return;
+            }
+
+            if (ent is Polyline pl)
+            {
+                int count = pl.NumberOfVertices;
+                if (count < 2) return;
+
+                int last = pl.Closed ? count : count - 1;
+                for (int i = 0; i < last; i++)
+                {
+                    // Cung (bulge ≠ 0) không phải vạch ngăn — bỏ, đừng xấp xỉ thành dây cung rồi chia sai.
+                    if (Math.Abs(pl.GetBulgeAt(i)) > 1e-9) continue;
+
+                    Point3d a = pl.GetPoint3dAt(i).TransformBy(xform);
+                    Point3d b = pl.GetPoint3dAt((i + 1) % count).TransformBy(xform);
+                    output.Add(new FrameSeg(a.X, a.Y, b.X, b.Y));
+                }
+            }
+        }
+
+        /// <summary>
+        /// Biên khung A1 để chia miền. Ưu tiên đường viền trên layer <see cref="FRAME_BORDER_LAYER"/> nằm
+        /// TRONG định nghĩa block (đúng mép khung vẽ), lùi về <c>GeometricExtents</c> nếu không có —
+        /// <c>GeometricExtents</c> hay phình do entity rác nằm xa, lấy đó làm tường thì miền sát mép sẽ sai.
+        /// </summary>
+        private static Extents3d ResolveFrameBounds(Transaction tr, BlockReference frame, out string source)
+        {
+            double minX = double.MaxValue, minY = double.MaxValue;
+            double maxX = double.MinValue, maxY = double.MinValue;
+            bool found = false;
+
+            var btr = tr.GetObject(frame.BlockTableRecord, OpenMode.ForRead) as BlockTableRecord;
+            if (btr != null)
+            {
+                Matrix3d xform = frame.BlockTransform;
+                var segs = new List<FrameSeg>();
+
+                foreach (ObjectId id in btr)
+                {
+                    var ent = tr.GetObject(id, OpenMode.ForRead) as Entity;
+                    if (ent == null) continue;
+                    if (string.IsNullOrEmpty(ent.Layer) ||
+                        !ent.Layer.Equals(FRAME_BORDER_LAYER, StringComparison.OrdinalIgnoreCase)) continue;
+
+                    AppendSegments(ent, xform, segs);
+                }
+
+                foreach (FrameSeg s in segs)
+                {
+                    minX = Math.Min(minX, Math.Min(s.X1, s.X2));
+                    maxX = Math.Max(maxX, Math.Max(s.X1, s.X2));
+                    minY = Math.Min(minY, Math.Min(s.Y1, s.Y2));
+                    maxY = Math.Max(maxY, Math.Max(s.Y1, s.Y2));
+                    found = true;
+                }
+            }
+
+            if (found && maxX - minX > 1.0 && maxY - minY > 1.0)
+            {
+                source = $"layer '{FRAME_BORDER_LAYER}'";
+                return new Extents3d(new Point3d(minX, minY, 0), new Point3d(maxX, maxY, 0));
+            }
+
+            source = "GeometricExtents (không thấy layer viền)";
+            return frame.GeometricExtents;
+        }
+
+        /// <summary>Layer vẽ đường viền khung A1 — dùng để lấy biên khung chính xác hơn bbox.</summary>
+        private const string FRAME_BORDER_LAYER = "AM_BOR";
+
+        /// <summary>Vạch ngăn vẽ THẲNG ở model space (không nằm trong block nào) — quét một lần cho cả
+        /// lần Harvest, cache lại vì mọi khung đều dùng chung danh sách này.</summary>
+        private List<Entity> _topLevelSeparators;
+
+        private List<Entity> TopLevelSeparators(Transaction tr)
+        {
+            if (_topLevelSeparators != null) return _topLevelSeparators;
+
+            var found = new List<Entity>();
+            var ms = (BlockTableRecord)tr.GetObject(
+                SymbolUtilityServices.GetBlockModelSpaceId(HostApplicationServices.WorkingDatabase), OpenMode.ForRead);
+
+            foreach (ObjectId id in ms)
+            {
+                var ent = tr.GetObject(id, OpenMode.ForRead) as Entity;
+                if (ent == null || ent is BlockReference) continue;
+                if (!IsSeparatorLayer(ent.Layer)) continue;
+                if (!CachedBounds(ent).HasValue) continue;
+                found.Add(ent);
+            }
+
+            _topLevelSeparators = found;
+            return found;
+        }
+
         /// <summary>Đưa bbox từ hệ toạ độ block về WCS — biến đổi 4 góc rồi lấy min/max (đủ cho vạch
         /// thẳng ngang/dọc, kể cả khi block bị xoay 90°).</summary>
         private static Extents3d TransformExtents(Extents3d e, Matrix3d m)
@@ -873,7 +1317,8 @@ namespace MCG_FittingManagement.Services.FittingManagement
         /// Giá trị TITLE dạng "%%U61.3 - 61.3" (mã %%U là gạch chân của AutoCAD) → mẫu section cho Detail 61.
         /// Trả về TỪNG block title kèm VỊ TRÍ — vị trí dùng để gán số cho từng vùng sau khi cắt khung.
         /// </summary>
-        private List<DetailTitleHit> ReadDetailTitleBlocks(Transaction tr, List<BlockReference> blocksInFrame, out string evidence)
+        private List<DetailTitleHit> ReadDetailTitleBlocks(Transaction tr, List<BlockReference> blocksInFrame,
+                                                           HashSet<string> declared, out string evidence)
         {
             var hits = new List<DetailTitleHit>();
             int titleBlockCount = 0;
@@ -882,7 +1327,7 @@ namespace MCG_FittingManagement.Services.FittingManagement
             foreach (var br in blocksInFrame)
             {
                 if (br.AttributeCollection == null || br.AttributeCollection.Count == 0) continue;
-                string brName = FittingBlockUtility.GetEffectiveName(tr, br);
+                string brName = CachedName(tr, br);
                 if (brName.IndexOf(DETAIL_TITLE_BLOCK, StringComparison.OrdinalIgnoreCase) < 0) continue;
                 titleBlockCount++;
 
@@ -894,11 +1339,11 @@ namespace MCG_FittingManagement.Services.FittingManagement
 
                     string raw = att.TextString ?? "";
                     string val = StripFormattingCodes(raw);
-                    int? v = ExtractDetailNumberFromText(val) ?? ExtractDetailNumberFromSection(val);
-                    if (v.HasValue)
+                    string v = FilterByDeclared(ExtractDetailName(val) ?? ExtractSectionDetailName(val), declared);
+                    if (v != null)
                         hits.Add(new DetailTitleHit
                         {
-                            Number = v.Value,
+                            Name = v,
                             Position = br.Bounds.HasValue ? GetEntityCenter(br) : br.Position,
                             Raw = raw
                         });
@@ -910,7 +1355,7 @@ namespace MCG_FittingManagement.Services.FittingManagement
             if (hits.Count > 0)
             {
                 evidence = $"{titleBlockCount} block '{DETAIL_TITLE_BLOCK}'; TITLE đọc được: " +
-                           string.Join(" ; ", hits.Take(6).Select(h => $"'{h.Raw}'→{h.Number}")) +
+                           string.Join(" ; ", hits.Take(6).Select(h => $"'{h.Raw}'→{h.Name}")) +
                            (hits.Count > 6 ? $" ...(+{hits.Count - 6})" : "");
             }
             else
@@ -993,7 +1438,7 @@ namespace MCG_FittingManagement.Services.FittingManagement
         private void ExtractFittingsFromBlock(Transaction tr, BlockReference blkRef, string detailName, int multiplier, List<CatalogItem> catalog, List<BomHarvestRecord> results, HashSet<long> visitedHandles,
                                               Extents3d? frameFilter = null, Matrix3d? toWorld = null)
         {
-            string blkName = FittingBlockUtility.GetEffectiveName(tr, blkRef);
+            string blkName = CachedName(tr, blkRef);
             Matrix3d spaceToWorld = toWorld ?? Matrix3d.Identity;
 
             // Chỉ đếm block này khi không phải lọc, hoặc tâm thật của nó nằm trong khung. Dù không đếm vẫn
@@ -1126,6 +1571,10 @@ namespace MCG_FittingManagement.Services.FittingManagement
         }
 
         private void ExtractGeometricItems(Transaction tr, List<Entity> geometries, Extents3d a1Ext, string detailName, List<CatalogItem> catalog, List<BomHarvestRecord> results)
+            => ExtractGeometricItems(tr, geometries, new DetailZone { Bounds = a1Ext }, detailName, catalog, results);
+
+        /// <param name="zone">Phạm vi tính: đa giác miền thật nếu có, không thì bbox (xem <see cref="DetailZone.Contains"/>).</param>
+        private void ExtractGeometricItems(Transaction tr, List<Entity> geometries, DetailZone zone, string detailName, List<CatalogItem> catalog, List<BomHarvestRecord> results)
         {
             var geoRules = catalog.Where(FittingGeometryRules.IsGeometryRule).ToList();
             if (geoRules.Count == 0) return;
@@ -1135,7 +1584,7 @@ namespace MCG_FittingManagement.Services.FittingManagement
             foreach (var ent in geometries)
             {
                 Point3d centerPt = GetEntityCenter(ent);
-                if (!IsPointInsideExtents(centerPt, a1Ext)) continue;
+                if (!zone.Contains(centerPt)) continue;
 
                 string entType = ent.GetType().Name;
                 string entLayer = ent.Layer;

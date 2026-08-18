@@ -3,95 +3,115 @@
 # Claude Code tự cập nhật file này. Không sửa thủ công phần log.
 
 ---
-
 # 🟡 VIỆC TIẾP THEO — ĐỌC TRƯỚC TIÊN KHI MỞ SESSION MỚI
 
-> **Test trong AutoCAD.** Code đã xong và build sạch. Còn 3 nhóm CHƯA chạy thử:
-> - **Bước 4** — Scan đọc lại đúng + gom nhóm đúng.
-> - **Bước 8** — copy block sang bản vẽ khác (reconcile). Nay còn kiểm thêm: block mang sẵn
->   Xrecord phải được Add **không hỏi quét Vault** và **giữ nguyên `FittingGuid` gốc**.
-> - **Bước 16** — palette theo từng bản vẽ, gồm cả tab Properties (làm 2026-08-13).
-> - **MỚI (2026-08-13AF)** — 5 fix vừa làm cho Fitting Table (xem session ngay dưới): insert
->   nhiều cụm hiện ngay từng cái, insert riêng Hull/Panel, dialog Check Table vs Drawing mới,
->   bug row xoá không mất, canh trái "Created:". Build/test sạch nhưng **CHƯA test trong AutoCAD**.
-> - **MỚI (2026-08-13AG, đã SỬA LẠI ở AH sau khi user chỉnh)** — ESC bỏ chọn dòng trên grid Fitting
->   Manager; panel PROPERTIES (dưới grid Fitting Manager) thêm field; tab Export BOM triển khai thật
->   (Scan pick-block-để-phân-loại Hull/Panel rồi Harvest, Export CSV, Balloon) + layout nút lên trên
->   bảng. Build/test sạch nhưng **CHƯA test trong AutoCAD**.
-> - **MỚI (2026-08-13AI)** — bỏ `ed.Regen()` khỏi bước zoom sau Insert Fitting Table (chỉ còn
->   `SetCurrentView`+`UpdateScreen`) — user báo Insert/re-Insert chậm trên bản vẽ nặng, đúng do
->   Regen tính lại display list CẢ bản vẽ mỗi lần. Build/test sạch, **CHƯA đo lại tốc độ thật**.
-> - **MỚI (2026-08-13AJ)** — tab Export BOM: Scan Fittings giờ có thêm bước `FilterByProjectCatalog`
->   (loại block chưa có trong Fitting Table của Project) sau khi Harvest — trước đó AJ thiếu bước
->   này so với "full chức năng Scan" mà `BomPreviewWindow` gốc đã có. Build/test sạch,
->   **CHƯA test trong AutoCAD**.
-> - **MỚI (2026-08-13AK)** — tab Export BOM thêm panel PROPERTIES (Expander dưới GridBom, cùng kiểu
->   với tab Fitting Manager), cập nhật theo dòng đang chọn trên `GridBom`. Build/test sạch,
->   **CHƯA test trong AutoCAD**.
-> - **MỚI (2026-08-13AL)** — tab Export BOM: bỏ cột Description và UoM khỏi `GridBom` (giờ chỉ xem
->   ở Properties pane), bố cục cột hẹp lại giống tab Fitting Manager. Build/test sạch,
->   **CHƯA test trong AutoCAD**.
-> - **MỚI (2026-08-13AM)** — Scan Fittings chỉ còn hỏi CHỌN 1 LẦN (trước đó AJ bắt pick 2 lần: 1 lần
->   phân loại Hull/Panel rồi vứt đi, 1 lần Harvest tự hỏi lại) — tách `HarvestInterfaceBom`/
->   `HarvestStructureBom` thành overload nhận sẵn `PromptSelectionResult`. Build/test sạch,
->   **CHƯA test trong AutoCAD**.
-> - **MỚI (2026-08-13AN)** — tab Export BOM: Properties pane thêm 6 field tra từ NOD catalog
->   (Type/Source/Weight/Originator/Created/Material/Revision, cùng label với Fitting Manager) +
->   `GridSplitter` resize được; thêm cột ⌖ Zoom & Highlight trên `GridBom` (dùng `InstanceHandles`
->   thật từ Harvest, có cảnh báo riêng khi fitting nằm LỒNG trong định nghĩa block — không zoom sai
->   vị trí). Build/test sạch, **CHƯA test trong AutoCAD**.
-> - **MỚI (2026-08-13AO)** — 2 câu trả lời cho tab Export BOM: (1) giải thích "Virtual Item"
->   (Position 004 lạ) là fitting đo theo HÌNH HỌC (geometry rule, không phải Block+NOD) nên Fitting
->   Manager không có; (2) nút ⌖ Zoom trước đây VÔ DỤNG với BOM Panel vì hầu hết dòng đều "lồng" —
->   giờ lùi về zoom tới (các) block Panel/A1 đã pick lúc Scan khi không zoom trực tiếp được. Build/
->   test sạch, **CHƯA test trong AutoCAD**.
-> - **MỚI (2026-08-13AP, KHÔNG code, chỉ phát hiện)** — user chốt nguyên tắc: Fitting Manager phải
->   quản lý MỌI fitting (Block lẫn Virtual Item). Đọc lại code thì phát hiện pipeline NOD cho Virtual
->   Item **đã có sẵn từ trước** — không cần đổi kiến trúc gì cả. Xem session ngay dưới.
+> **Cập nhật: 2026-08-14 (session N).** Build sạch **0 error / 0 warning**.
+> DLL mới nhất: `MCG_FittingManagement_20260814_164950.dll`
+> Log chẩn đoán: `%APPDATA%\MCG_FittingManagement\plugin.log` — quy trình: `.claude/TEST_PROCEDURE.md`
 >
-> Quy trình chi tiết: `.claude/TEST_PROCEDURE.md` — phần đầu file viết riêng cho các bước này.
-> DLL: `MCG_FittingManagement_20260813_170340.dll`
+> Đọc **Session 2026-08-14N → A** (mới nhất ở trên) để nắm ngày 14/08. Các session AE→AT (13/08)
+> phần lớn đã bị thay thế bởi công việc ngày 14/08.
 
 ---
 
-## 💡 Ý TƯỞNG CHƯA LÀM — user ghi lại để thảo luận Ở SESSION SAU (2026-08-13, chưa code)
+## 🏗️ KIẾN TRÚC ĐÃ CHỐT — nắm cái này trước khi sửa bất cứ gì
 
-**Vấn đề gốc:** nút ⌖ Zoom & Highlight ở tab Export BOM (session AN/AO) — khi fitting LỒNG trong
-định nghĩa block (đa số trường hợp của Panel BOM) thì không có toạ độ tuyệt đối để zoom đúng vị
-trí, hiện tại chỉ lùi về zoom tới CẢ block Panel/A1 chứa nó (không trỏ đúng fitting cụ thể).
+```
+trong phiên :  NOD (Xrecord trên bản vẽ) = database   ·   palette = UI
+Save To DB  :  NOD  ──▶  db_<project>_<drawing>.json   (đặt CẠNH file .dwg)
+mở lại CAD  :  JSON ──▶  palette   (KHÔNG tự đối chiếu — user bấm Audit Project)
+tổng hợp    :  nhiều JSON ──merge──▶ fact table ──pivot──▶ Excel
+```
 
-**Ý tưởng user đề xuất — thay đổi cách "highlight" thay vì cố zoom đúng điểm:**
-Thay vì `ed.SetImpliedSelection`/zoom trực tiếp lên block lồng (không làm được vì thiếu transform
-tuyệt đối), chuyển sang:
-1. **Vẽ THÊM một Polyline boundary** bao quanh block đó (hình chữ nhật/khung theo `GeometricExtents`
-   của fitting, ĐÃ transform đúng theo toàn bộ chuỗi block cha nếu tính được — hoặc ít nhất bao quanh
-   khối container như hiện tại).
-2. **Highlight polyline đó** (đổi màu nổi bật / dùng `SetImpliedSelection` lên CHÍNH polyline vừa vẽ
-   — polyline luôn có toạ độ tuyệt đối vì nó được vẽ MỚI trực tiếp vào Model/Paper Space, không lồng
-   trong block nào) để user nhận biết vị trí.
-3. **Polyline này là TẠM THỜI** — biến mất khi user bấm **ESC** (không lưu vĩnh viễn vào bản vẽ).
+**One source of truth = database.** Hệ quả đã thực thi:
+- **KHÔNG** ghi Position vào attribute block (`POS_NUM` đã gỡ khỏi `BuildCatalogPropDict`).
+  Lý do: block fitting **dùng lại qua nhiều dự án** còn Position **khác nhau mỗi dự án**; và cùng một
+  fitting mang Position **khác nhau ở mỗi panel** (`CAS-0057355` = 007/008/006) — một block chỉ có
+  một giá trị attribute nên không biểu diễn nổi.
+- Balloon tra số từ database theo *(FittingGuid, Panel/Detail)*, không đọc attribute.
+- `FittingCatalog.json` **không còn liên quan** (user chốt). Vẫn còn code cũ dùng nó ở
+  `FittingTableWindow` · `CatalogTreeBuilder` · `IdwImport` · `DrawingTableImport` — chưa phải gỡ.
 
-**Vì sao đáng cân nhắc:** polyline vẽ mới luôn ở toạ độ tuyệt đối (không bị giới hạn bởi vấn đề
-"lồng trong định nghĩa block" như entity gốc) — có thể là cách né vấn đề transform-chain (đã ghi ở
-session AN/AO: Harvest hiện không lưu transform chain đầy đủ qua nhiều tầng lồng, chỉ lưu handle của
-entity sâu nhất) mà VẪN cho ra một chỉ báo trực quan đúng vị trí hơn so với chỉ zoom tới cả khối.
+**Hai số KHÁC NHAU, đừng lẫn:**
+| | Order number | Position |
+|---|---|---|
+| Là gì | Thứ tự trong danh sách chủ | Số balloon trong MỘT panel |
+| Ở đâu | `FittingRecord.Position` của nhóm Panel (Fitting Manager) | Dẫn xuất, `002`+ theo order number |
+| Phạm vi | Toàn bản vẽ | Từng panel — cùng fitting, khác panel ⇒ khác số |
+> Hull thì `Position` đúng nghĩa position; Panel thì `Position` **được hiểu là order number**.
 
-**Việc cần làm rõ ở session sau trước khi code:**
-- Polyline vẽ theo `GeometricExtents` của CÁI GÌ — bản thân entity lồng (toạ độ cục bộ, vẫn sai) hay
-  cần tính lại true world-transform (đi ngược từ block cha đã pick lúc Scan, nhân transform qua từng
-  tầng lồng)? Nếu KHÔNG tính được world-transform đúng thì polyline cũng sẽ vẽ sai chỗ giống hệt vấn
-  đề gốc — ý tưởng này chỉ giải quyết được phần "cách hiển thị", không tự động giải quyết phần "tính
-  đúng vị trí".
-- Cơ chế nào bắt phím ESC để xoá polyline (`PromptKeywordOptions`/`Editor.PointMonitor`/ command loop
-  chờ ESC, hay `Idle` event + phím tắt global) — cần chọn đúng API AutoCAD, tránh treo command.
-- Polyline tạm nên vẽ trên layer riêng (dễ nhận diện + dễ xoá sạch nếu ESC không bắt được, làm layer
-  "MCG_ZoomHighlight_Temp" ẩn/khoá sẵn) để không lẫn với layer thật của bản vẽ.
+**7 tab palette** (thứ tự cố định, tab mới LUÔN nối vào cuối — AutoCAD nhớ index theo GUID):
+`Detail Manager · Fitting Manager · Export BOM · Properties · Block Utilities · Database · Issues`
 
 ---
 
-> ✅ Đã PASS: **bước 7 (PURGE — bài quyết định của kiến trúc)** và **bước 9–15** (toàn bộ UI
-> tab Fitting Manager), user xác nhận 2026-08-13.
+## 🔴 ƯU TIÊN 1 — LÀM NỐT: `MassAutoBalloon` chưa chuyển sang database
 
+`Services/.../Balloon/FittingManagementService.BalloonMass.cs` vẫn đọc attribute `POS_NUM`. Vì
+attribute đó **không còn được ghi nữa**, auto-balloon hiện **không tìm ra số** → sẽ báo
+*"No valid fittings with POS_NUM found"*. Đường Interactive đã chuyển xong, dùng làm mẫu.
+
+Hai việc, phải làm CÙNG LÚC:
+1. Thay `DiscoverFittings` bằng `FittingBalloonResolver` (xem `BalloonInteractive` đã làm).
+2. **Chống trùng đổi sang `FittingGuid`** (cờ `IsLabeled`), KHÔNG dùng `HashSet` các số Position như
+   hiện tại — số `002` tồn tại ở MỌI panel, chống trùng theo số sẽ **nuốt mất fitting của panel thứ
+   hai trở đi**.
+
+## 🔴 ƯU TIÊN 2 — TEST trong AutoCAD (chưa mục nào của ngày 14/08 được chạy thử)
+
+Thứ tự test có ý nghĩa, làm đúng dãy này:
+```
+1. Detail Manager → nhập Project + Item → Get Detail (PICK block "Working Details")
+      kỳ vọng: 57 Detail; Det.1 QTY 12; có Det.3m / Det.4m / Det.6m / Det.51m
+2. Fitting Manager → Set Position vài fitting          → đo tốc độ renumber (ƯU TIÊN cũ, đã sửa)
+3. Fitting Manager → Check Table vs Drawing            → kỳ vọng 0 khác biệt (đã sửa báo oan)
+4. Export BOM → Scan Fittings → chọn panel → Save To DB → quét panel khác → Save To DB
+      kỳ vọng: dropdown giữ cả 2 panel; Pos chạy 002,003,… ; file db_*.json nằm cạnh .dwg
+5. Export BOM → Place Balloon (Manual)                 → số lấy từ DB, cảnh báo nếu chọn sai panel
+6. Issues → Audit Project                              → thử xoá 1 balloon rồi audit lại
+7. Database → Open JSON… → Export Excel                → so với 2 file mẫu trong repo
+```
+
+## 🟠 ƯU TIÊN 3 — Việc còn tồn, đã biết rõ
+
+- **Xoá code chết**: `BomPreviewWindow.xaml(.cs)` + `FittingHandleView.xaml(.cs)` — user đã gật
+  (session C), chức năng đã port xong. Chưa xoá.
+- **`FittingCount` ở Detail Manager** luôn hiện 0 — chưa nối với kết quả scan bên Export BOM.
+- **Tốc độ scan Hull** — nghi can `LogUncountedCatalogBlocks` duyệt model space **lần thứ hai** +
+  đệ quy hết cây con, thuần chẩn đoán. Chưa đo lại sau các thay đổi.
+- **So file Excel xuất ra** với `fittings-in-hull-exported-data.md` /
+  `fittings-in-equipment-exported-data.md` để chốt định dạng.
+
+## ⚪ Đang treo — chờ user quyết
+
+1. **Vạch ngăn không chạm biên khung** — trên `Test Count Fittings In Detal In Hull.dxf`, 2 vạch dọc
+   hụt đáy khung **511 mm** nên miền [0] gộp làm một. Chưa quyết: snap có điều kiện, hay bắt bản vẽ
+   phải vẽ đúng rồi cảnh báo (hiện đang theo hướng cảnh báo).
+2. **Fitting ở vùng không có nhãn Detail** rơi về Detail của cả khung. Đúng theo dữ liệu, nhưng cần
+   bản vẽ ghi nhãn đủ — user nói file global có đủ.
+
+---
+
+## ⚠️ BÀI HỌC — đã mắc, tránh lặp lại
+
+1. **Cổng chặn làm tính năng không bao giờ chạy.** Thuật toán chia miền nằm sau một `if` chỉ mở khi
+   có block `DETAIL TITLE`; luật đọc tên Detail nuốt hậu tố nên `Det.3`/`Det.3m` gộp làm một ⇒ cổng
+   `>= 2 số phân biệt` không mở. Viết xong tính năng phải hỏi: *điều kiện nào phải đúng thì code này
+   mới chạy, và nó có đúng không?*
+2. **Lọc bỏ trong im lặng.** `FilterByProjectCatalog` loại sạch dữ liệu chỉ để lại một con số.
+   Nguyên tắc mới: **hiện ra + tô đỏ**, không giấu. Nay áp cả cho danh sách khai báo Detail — danh
+   sách RỖNG ⇒ **không lọc gì cả**, không biến việc quên bấm "Get Detail" thành cổng chặn.
+3. **Cùng một quy tắc phải dùng chung một hàm.** Bảng vẽ ra lùi Part ID về File Name, nhưng bước so
+   lệch quên áp ⇒ báo "Out of date" oan. Tên container lúc scan dùng `CleanPanelName`, lúc tra balloon
+   phải dùng ĐÚNG hàm đó.
+4. **Đừng đo bằng mắt, hãy đo bằng số.** `SyncAttributeReferences` duyệt toàn bộ BlockTable cho TỪNG
+   view của TỪNG fitting — chỉ lộ ra khi tính chi phí `O(đổi × view × toàn bộ entity)`.
+
+## ✅ Đã PASS (user xác nhận 2026-08-13) — không cần test lại
+
+**Bước 7 (PURGE)** và **bước 9–15** (toàn bộ UI tab Fitting Manager).
+
+---
 ---
 
 ## ✅ ĐÃ LÀM XONG — Palette theo TỪNG BẢN VẼ (per-document state)
@@ -205,6 +225,1139 @@ state cũ mồ côi · state tích luỹ suốt phiên phải thêm cơ chế d�
 
 ---
 
+## Session 2026-08-14N — Balloon tra database + cờ IsLabeled + kiểm tra balloon bị xoá
+
+### User chốt
+1. Fitting có cờ **`isLabel`**: 1 = đã gắn balloon, 0 = chưa. **Chỉ cần MỘT view được gắn** là cả
+   fitting = 1 và không quét gắn nữa. Nhưng **balloon cũng mang metadata**, phòng khi user xoá
+   balloon trên bản vẽ — Audit phải phát hiện "đã đánh dấu mà mất đối tượng balloon".
+2. Fitting nằm trong nhiều panel ⇒ **panel nào quản fitting của panel đó**, mỗi panel một Position
+   riêng. Khi đánh balloon: **bắt xem fitting nằm trong block nào** → đối chiếu dropdown có đúng
+   panel đó không → **lệch thì cảnh báo để user chọn panel**.
+
+### Đã làm
+- `Models/.../FittingRecord.cs` — thêm `IsLabeled`. Codec serialize cả object thành JSON nên không
+  phải sửa gì thêm để lưu.
+- `Utilities/.../FittingBalloonXrecord.cs` (MỚI) — `BalloonTag` (FittingGuid · Container ·
+  ContainerKind · Position · CreatedDate) lưu trong extension dictionary của chính MLeader. Đi theo
+  đối tượng, và **bị xoá cùng lúc với balloon** — đó là điều làm cho phép đối chiếu hoạt động.
+- `Services/.../Balloon/FittingBalloonResolver.cs` (MỚI) — tra số balloon từ DATABASE:
+  ```
+  1. chuỗi block cha (GetNestedEntity) → block mang Xrecord fitting  → FittingGuid
+  2. đi từ NGOÀI vào → block khớp tên container trong database        → Panel/Detail
+  3. tra database (container, PartId)                                 → Position
+  4. đối chiếu với dropdown đang chọn; lệch ⇒ ContainerMismatch
+  ```
+  6 trạng thái: `Ok · NoFitting · NoContainer · NotInDatabase · ContainerMismatch · AlreadyLabeled`.
+  Tên container so bằng **cùng quy tắc `CleanPanelName`** của bước scan — hai bên phải giống nhau,
+  nếu không tiền tố `"New "`/`"T."` hay hậu tố `"_Assy"` sẽ làm trượt hết.
+- `BalloonInteractive` — bỏ đọc attribute `POS_NUM`, thay bằng resolver; vẽ xong thì ghi `BalloonTag`
+  và gọi `MarkFittingLabeled` (bật cờ cho **MỌI view** của fitting, không riêng view vừa gắn — cờ mang
+  nghĩa "fitting này đã có balloon" nên phải nhất quán).
+- `BalloonHelpers.DrawMagneticMLeader` — thêm tham số `BalloonTag tag = null`, ghi metadata ngay sau
+  khi entity vào database (cần ObjectId hợp lệ mới tạo được extension dictionary).
+- `ProjectAuditService` — thêm 2 phép kiểm:
+  | Mã | Mức | Phát hiện |
+  |---|---|---|
+  | `BALLOON-MISSING` | Error | Cờ `IsLabeled` bật nhưng KHÔNG còn balloon nào trỏ về fitting ⇒ đã bị xoá tay. Nguy hiểm vì auto-balloon bỏ qua fitting đã đánh dấu ⇒ **không bao giờ được gắn lại** |
+  | `BALLOON-STRAY` | Warning | Balloon trỏ về fitting không còn trong catalog ⇒ số trên nó vô nghĩa |
+- `FittingDetailRegistry` — thêm `SetSelectedContainer`/`GetSelectedContainer`; `ExportBomView` ghi
+  mỗi lần đổi dropdown để resolver đối chiếu được.
+
+Build: **0 error / 0 warning**. DLL: `MCG_FittingManagement_20260814_164950.dll`. **CHƯA test trong AutoCAD.**
+
+### ⚠️ CÒN DỞ — `MassAutoBalloon` chưa chuyển
+`BalloonMass.cs` (`DiscoverFittings`) vẫn đọc attribute `POS_NUM` và chống trùng bằng
+`HashSet<string> balloonedPos` (chỉ theo SỐ). Hai việc phải làm:
+1. Đổi sang resolver như đường Interactive.
+2. **Chống trùng phải theo `FittingGuid`** (dùng cờ `IsLabeled`), KHÔNG theo số Position: cùng một số
+   `002` tồn tại ở MỌI panel, chống trùng theo số sẽ nuốt mất fitting của panel thứ hai trở đi.
+
+Vì `POS_NUM` không còn được ghi (session M), **auto-balloon hiện KHÔNG tìm ra số** — phải làm nốt
+trước khi test tính năng này.
+
+---
+
+## Session 2026-08-14M — Position ra khỏi attribute · tab Issues · nút Audit Project
+
+### Quyết định user chốt
+1. Block fitting **dùng lại qua nhiều dự án**; Position **khác nhau ở mỗi dự án**.
+2. Trong mỗi panel, Position đánh lại từ **002** theo order number của Fitting Manager.
+3. **KHÔNG đưa Position vào attribute.** Balloon tra database theo *(fitting GUID, panel/hull)*.
+   **One source of truth = database.**
+4. **KHÔNG tự động** đối chiếu drawing ↔ database. Có nút **Audit Project** + tab **Issues**: click
+   một vấn đề thì zoom tới đối tượng, có **icon trạng thái** và hướng dẫn **sửa thế nào**.
+   *"người dùng có quyền kiểm soát dự án, tool đóng vai trò hỗ trợ và cảnh báo nhanh chóng"*.
+
+### Vì sao bỏ POS_NUM khỏi attribute là ĐÚNG (không chỉ là sở thích)
+Hai lý lẽ độc lập, mỗi cái đã đủ:
+- **Vòng đời sai**: attribute đi theo block, mà block dùng lại qua nhiều dự án — nhét Position vào là
+  gắn dữ liệu của MỘT dự án lên một vật DÙNG CHUNG.
+- **Không biểu diễn nổi**: cùng một fitting mang Position khác nhau ở mỗi panel (`CAS-0057355` =
+  007/008/006 ở ba panel, đo từ file mẫu của user). Một block chỉ có một giá trị attribute. Dấu vết
+  của việc đâm vào tường này còn nằm trong code cũ: `BtnSyncPosToCad_Click` nối nhiều Position bằng
+  dấu phẩy thành `"006,007,008"`.
+
+### Đã làm
+- `Utilities/.../FittingManagementUtility.cs` — **bỏ `["POS_NUM"]`** khỏi `BuildCatalogPropDict`.
+  Mọi đường sync (Add from CAD · Check Data Sync · Set Position) từ nay không ghi Position xuống block.
+- `Models/.../ProjectIssue.cs` (MỚI) — `ProjectIssue` + `IssueSeverity` + `ProjectAuditResult`.
+  Mỗi vấn đề bắt buộc trả lời BA câu: *cái gì sai* · *ở đâu* (`BlockGuids` để zoom) · *sửa thế nào*
+  (`HowToFix`). Thiếu câu thứ ba thì chỉ là cảnh báo vô dụng.
+- `Services/.../Database/ProjectAuditService.cs` (MỚI) — 5 phép kiểm:
+  | Mã | Mức | Phát hiện |
+  |---|---|---|
+  | `POS-DUPLICATE` | Error | 2 fitting cùng nhóm BOM trùng order number ⇒ Position dẫn xuất bất định |
+  | `DB-MISSING` | Error | Có trong database, đã biến mất khỏi bản vẽ |
+  | `DB-ORDER` | Warning | Order number đổi kể từ lần Save To DB |
+  | `DB-NOTSAVED` | Warning | Có trên bản vẽ, chưa vào database |
+  | `META-NOPARTID` | Warning | Fitting chưa có Part Complete ID |
+  | `DB-EMPTY` | Info | Container đã lưu nhưng rỗng |
+- `Views/.../IssuesView.xaml(.cs)` (MỚI) — grid + icon `✖ ⚠ ⓘ`, pane *What is wrong* / *How to fix*,
+  nút ⌖ zoom (dùng lại `IFittingLocatorService`, bấm lại thì duyệt sang chỗ xuất hiện tiếp theo),
+  checkbox *Hide info*.
+- `Commands/PaletteManager.cs` — `AddVisual("Issues", …)` **cuối cùng** (giữ nguyên tắc tab mới nối vào cuối).
+- `ExportBomView` — **gỡ** đối chiếu tự động + hộp thoại cảnh báo lúc mở bản vẽ (bản session L). Nay
+  chỉ nạp dữ liệu và mời user sang tab Issues. Xoá `CheckDatabaseAgainstDrawing` / `ShowSyncWarning`.
+
+Build: **0 error / 0 warning**. DLL: `MCG_FittingManagement_20260814_163601.dll`. **CHƯA test trong AutoCAD.**
+
+### ⚠️ CÒN DỞ — Balloon vẫn đang đọc attribute
+`FittingManagementService.Balloon*.cs` vẫn lấy số từ attribute `POS_NUM` của block
+(`BalloonHelpers.DiscoverFittings` dòng ~32, `BalloonInteractive` dòng ~58). Vì `POS_NUM` không còn
+được ghi nữa, **balloon sẽ không tìm ra số** cho đến khi chuyển sang tra database.
+
+Hai việc phải làm, và một câu phải hỏi:
+1. Balloon đọc Position từ database theo *(FittingGuid, container)*.
+2. Chống trùng của auto-balloon (`balloonedPos`) phải đổi sang khoá *(fitting, container)* — nếu
+   không, đánh balloon panel thứ hai sẽ bị nuốt mất fitting đã đánh ở panel thứ nhất.
+3. ❓ **Fitting nằm trong NHIỀU panel thì balloon lấy Position của panel nào?** Xác định theo panel
+   đang chọn trên palette, hay theo hình học (điểm đặt nằm trong block panel nào)?
+
+Số vẫn được lưu trên **balloon** (`_TagCircle` có attribute `TAGNUMBER` riêng) nên bản vẽ vẫn đọc
+được độc lập — chỉ khi cần đánh lại số mới phải tra database.
+
+---
+
+## Session 2026-08-14L — Mở lại CAD: palette nạp JSON rồi đối chiếu với NOD
+
+> User chốt kiến trúc: *"trong phiên làm việc database là database của bản vẽ NOD và hiển thị trên UI
+> là palette. khi save to DB thì database sẽ lưu trên file json dự án. khi tắt cad, mở lại thì palette
+> sẽ load dữ liệu trên json sau đó kiểm tra đồng bộ với database trên drawing."*
+> Kèm: **"không liên quan tới fittingcatalog.json nữa"** — tầng đó ra khỏi phạm vi, không phải gỡ bỏ.
+
+### Vòng đời dữ liệu — đủ 3 vế
+```
+trong phiên :  NOD (bản vẽ) = database   ·   palette = UI
+Save To DB  :  NOD  ──▶  db_<project>_<drawing>.json          (đã có, session I)
+mở lại CAD  :  JSON ──▶  palette,  rồi ĐỐI CHIẾU với NOD       ⇦ LÀM Ở SESSION NÀY
+```
+
+### Đã làm
+- `Models/.../FittingBomDatabase.cs` — thêm `BomDatabaseDrift`, `BomDriftKind`, `BomDatabaseSyncResult`.
+- `FittingBomDatabaseService.Reconcile(db, nodRecords)` — so JSON ↔ NOD, ba loại lệch:
+  | Loại | Nghĩa |
+  |---|---|
+  | `MissingInDrawing` | có trong JSON, mất trên bản vẽ ⇒ đã xoá sau lần lưu |
+  | `NotSavedYet` | có trên bản vẽ, thiếu trong JSON ⇒ thêm mới, chưa Save To DB |
+  | `OrderChanged` | order number đổi ⇒ đã renumber bên Fitting Manager sau lần lưu |
+  So theo **Part ID**, thiếu thì lùi về **Vault Name / File Name** — cùng quy tắc fallback đã sửa ở
+  `FittingSyncService` session J, nếu không fitting chưa có Part ID lại bị báo lệch oan.
+- `ExportBomView` — bám `Loaded` + `FittingDocumentState.ActiveDocumentChanged`:
+  `LoadFromDatabase()` nạp JSON lên dropdown, chạy `Reconcile`, báo lên status + hộp thoại nếu lệch.
+  Chuyển bản vẽ thì xoá sạch kết quả quét cũ trước khi nạp (không để dữ liệu bản vẽ trước sót lại).
+- `LoadDatabaseRows` nạp **CẢ Panel lẫn Detail** (trước lọc theo `_lastScanIsHull` — lúc mở lại chưa
+  scan lần nào nên sẽ giấu mất một nửa dữ liệu). Nhãn cột đổi theo `kind` của container ĐANG CHỌN
+  (`_dbKind`).
+
+Build: **0 error / 0 warning**. DLL: `MCG_FittingManagement_20260814_141115.dll`. **CHƯA test trong AutoCAD.**
+
+### Nguyên tắc giữ nguyên
+- **Chỉ báo, KHÔNG tự sửa.** Lấy bên nào (quét lại rồi lưu đè, hay khôi phục fitting đã xoá) là quyết
+  định nghiệp vụ của user.
+- **Chưa có file JSON = im lặng.** Bản vẽ chưa từng Save To DB là chuyện bình thường, không phải lỗi.
+- **Đọc database hỏng không được chặn tab.** Bọc try/catch, user vẫn quét lại được.
+
+---
+
+## Session 2026-08-14J — Test trong AutoCAD: sửa 6/8 mục user báo
+
+Build: **0 error / 0 warning**. DLL: `MCG_FittingManagement_20260814_135252.dll`. **CHƯA test lại.**
+
+### ✅ Mục 1 + 2 — "Out of date" là BÁO OAN, cả hai cùng MỘT gốc
+Hộp thoại Pre-flight nói đúng: *"2 fitting(s) have no Part Complete ID → fall back to File Name"*.
+Bảng vẽ ra ghi **File Name** vào ô Part ID. Nhưng `FittingSyncService.CompareRow` lại so:
+```csharp
+Check("Part ID", row.PartNumber, g.PartCompleteId);   // bảng: "2000045993"  vs  catalog: ""
+```
+⇒ **luôn lệch** với mọi fitting chưa có Part Complete ID. Đúng 2 dòng trong ảnh user gửi.
+
+Trớ trêu: hàm dựng `byKey` NGAY PHÍA TRÊN (dòng ~254) đã xử lý đúng fallback này để tra hàng — chỉ
+riêng bước SO SÁNH quên áp. Sửa: thêm `EffectivePartId(g)` = `PartCompleteId` ?? `FileName`, dùng
+đúng một quy tắc cho cả tra lẫn so.
+> Không phải lỗi đồng bộ — "Check Data Sync" chạy bao nhiêu lần cũng không hết, vì dữ liệu vốn khớp.
+
+### ✅ Mục 4 — Renumber chậm: tìm ra thủ phạm
+`FittingBlockUtility.SyncAttributeReferences` **duyệt TOÀN BỘ `BlockTable`** (mọi định nghĩa block,
+mọi entity) để tìm instance của MỘT tên block. Nó được gọi cho **từng view** của **từng fitting**:
+```
+O(số fitting đổi số × số view mỗi fitting × tổng entity toàn bản vẽ)
+```
+Bản vẽ user: 490 định nghĩa block · 607 instance · 42 fitting ⇒ hàng trăm nghìn lần mở entity cho
+thao tác chỉ ghi vài chục ô chữ.
+
+Sửa: `Utilities/FittingManagement/FittingBlockRefIndex.cs` (MỚI) — duyệt BlockTable **đúng 1 lần**,
+gom `tên block → List<ObjectId>`, tra O(1). `FittingPositionService.Apply` dựng index một lần rồi
+truyền xuống. `SyncAttributeReferences` / `FittingAttributeSync.Push` nhận tham số `index` **tuỳ chọn**
+— null thì giữ nguyên hành vi cũ, nên mọi nơi gọi khác không đổi.
+> An toàn vì vòng lặp Apply chỉ sửa attribute, KHÔNG thêm/xoá BlockReference nào ⇒ index không lỗi thời.
+
+### ✅ Mục 5 + 7 — Bỏ cột "No.", chuyển "Pos" vào giữa
+Cột `No.` (order number) chỉ là bước trung gian để suy ra `Pos`, user không cần nhìn; riêng Hull thì
+**vốn không có order number**. Bỏ khỏi grid, thứ tự cột giờ là:
+`Vault Name | Part ID | X.Class | Panel/Detail | Pos | Qty | ⌖`
+Cột `No.` **vẫn còn trong file Excel** xuất ra vì file mẫu của user có cột đó.
+
+### ✅ Mục 5 + 6 — Dropdown nạp cả container ĐÃ LƯU trong database
+Trước đây dropdown chỉ có container của lần quét hiện tại ⇒ quét panel A, Save, quét panel B thì A
+biến mất. Nay `PopulateContainerList` gộp: container vừa quét **+** container đọc từ
+`db_<project>_<drawing>.json` (`LoadDatabaseRows`). Áp dụng cho cả Panel lẫn Detail.
+Chọn container chỉ-có-trong-DB thì grid đổ dữ liệu đã lưu và **ghi rõ trên status** rằng đây là dữ
+liệu đọc từ database — nó không có `InstanceHandles` nên không zoom được, phải quét lại.
+`Save To DB` xong tự nạp lại dropdown ngay.
+
+### ✅ Mục 8 — Zoom không chạy khi quét từ khung A1
+Nguyên nhân là khác biệt bản chất giữa 2 chế độ:
+- **Panel**: pick block panel → fitting nằm **LỒNG TRONG** chính block đã pick ⇒ đệ quy từ nó là ra.
+- **Hull**: pick khung A1 → A1 chỉ là **khung giấy**. Fitting nằm trong các block top-level KHÁC
+  (`V.Det.1-1.1`, `V.Det.1 - Common`…) tình cờ đặt trong bbox khung, **không phải con của A1**.
+  ⇒ đệ quy từ A1 không bao giờ thấy gì, rơi thẳng xuống nhánh lùi "zoom cả khung A1" — đúng triệu chứng.
+
+Sửa: thêm nhánh 2b — không thấy trong container đã pick thì quét **mọi block top-level của Model
+Space** (`TopLevelBlockIds`), dừng ngay khi tìm ra.
+
+### ✅ Mục 3 — Gộp còn ĐÚNG 2 câu hỏi khi Add from CAD
+> User chốt: *"chỉ còn 2 trường hợp: đã có trên fitting manager thì báo đã có, có muốn override không
+> · nếu chưa có thì báo: yes = look up vault, no = add vào bảng, trường dữ liệu nào có sẵn thì hiển
+> thị trường đó"*. Và: **"FittingCatalog.json tôi không còn dùng nữa"**.
+
+Ba lỗi tìm ra trong `FittingRecordWriter.Classify`:
+
+1. **"Đã có" đòi thêm điều kiện đủ metadata.** Cũ: `if (HasMetadata(prior))`. Record có trong NOD
+   nhưng thiếu Part Complete ID thì rơi xuống nhánh dưới và bị hỏi *"block mới, chưa có metadata"* —
+   trong khi nó ĐANG NẰM trong Fitting Manager. Sửa: `if (prior != null)`.
+2. **Không soi metadata trên CHÍNH item vừa pick.** `Classify` chỉ xét NOD và Xrecord, bỏ qua dữ liệu
+   `PickFeaturesFromCad` vừa đọc từ **attribute** của block ⇒ đúng lỗi user báo: *"block đã có đủ
+   trường dữ liệu nhưng vẫn báo không có metadata"*. Sửa: thêm overload `HasMetadata(CatalogItem)`.
+3. **Hai hộp thoại cho cùng một tình huống.** `NewItems` và `CarriedItems` với user đều là "chưa có
+   trong Fitting Manager". Gộp thành MỘT câu hỏi (`NotInCatalog(scope)`), và nói rõ *"N of them
+   already carry data on the block itself"* — thông điệp cũ *"the data columns will be empty"* là sai
+   với nhóm mang sẵn dữ liệu.
+
+Đổi thêm: chỉ hỏi nhóm BOM (Hull/Panel) cho block **chưa có nhóm** — block mang sẵn `BomType` trong
+Xrecord/attribute không bị hỏi và không bị ghi đè nhóm.
+
+> **Về "9 block đã có trong catalog" khi Fitting Manager rỗng:** `Classify` vốn CHỈ đọc NOD, không
+> đọc `FittingCatalog.json` — nên con số đó đến từ NOD thật. Grid trông rỗng nhiều khả năng do bộ lọc
+> (ảnh cho thấy chỉ tick "Fittings In Hull", còn 9 block kia thuộc nhóm Panel). Sau sửa mục 1 ở trên,
+> chúng sẽ hiện đúng ở nhánh "đã có → ghi đè không?".
+>
+> ⚠️ `FittingCatalog.json` **vẫn còn được dùng** ở: `FittingTableWindow` · `CatalogTreeBuilder` ·
+> `IdwImport` · `DrawingTableImport` · `BomPreviewWindow` (sắp xoá). Luồng Add from CAD và Export BOM
+> thì đã sạch. Cần chốt có gỡ hẳn tầng này không — chưa làm trong session này.
+
+---
+
+## Session 2026-08-14I — LÀM XONG: master–detail Export BOM + tầng Database JSON + tab Database
+
+### File MỚI
+| File | Vai trò |
+|---|---|
+| `Models/FittingManagement/FittingBomDatabase.cs` | Schema `db_<project>_<drawing>.json` + `BomFactRow` (fact table sau merge) + `BomMergeConflict` |
+| `Utilities/XlsxWriter.cs` | Ghi .xlsx OpenXML — **tách ra khỏi `BomPreviewWindow`** (cửa sổ đó sắp xoá, nhưng cả Export BOM lẫn Database đều cần) |
+| `Services/.../Database/BomPivotBuilder.cs` | **MỘT** hàm pivot cho CẢ 2 form + sheet `Data` + tách sheet theo Item |
+| `Services/.../Database/IFittingBomDatabaseService.cs` + `FittingBomDatabaseService.cs` | Load/Save/Upsert/Delete/Merge |
+| `Views/FittingManagement/DatabaseView.xaml(.cs)` | Tab Database — mở/gộp nhiều json, cảnh báo trùng, export |
+
+### File SỬA
+- `ExportBomView.xaml(.cs)` — ô chọn Panel/Detail (master–detail) · header đổi động **Panel/Detail** ·
+  cột **Pos** (dẫn xuất) + **No.** (order number) · nút **Save To DB** cam góc trên phải ·
+  `Export BOM` (CSV) → **Export Excel** ma trận. Bỏ `BuildCsv`/`Escape`.
+- `FittingStyles.xaml` — thêm `ToolbarAccentButtonStyle` (cam) cho `Save To DB`.
+- `FittingDetailRegistry.cs` — thêm `SetProjectInfo`/`GetProjectName`/`GetItemName`.
+- `DetailManagerView.xaml.cs` — đẩy Project/Item sang registry khi `Get Detail`.
+- `Commands/PaletteManager.cs` — `AddVisual("Database", …)` **CUỐI CÙNG** (CLAUDE.md §9: AutoCAD nhớ
+  index tab theo GUID, chèn giữa sẽ xáo thứ tự của user đang dùng bản cũ).
+
+Build: **0 error / 0 warning**. DLL: `MCG_FittingManagement_20260814_125131.dll`. **CHƯA test trong AutoCAD.**
+
+### Kiểm chứng OFFLINE — 14/14 đạt
+Harness `…/scratchpad/pivottest/` (link thẳng 4 file nguồn thật của repo):
+```
+1. Position: liên tiếp từ 002, KHÔNG tiêu số cho fitting vắng mặt trong panel     ✓
+2. Form Panel: có cột No. · mỗi panel = cặp Qty+Pos · sắp theo order number
+   · cùng fitting ở 2 panel đều ra Pos 002 · panel không chứa thì để trống        ✓
+3. Form Hull: hàng QTY of Det. canh đúng cột · cột sắp Det.1→Det.3→Det.3m
+   · Total = Σ(qty × multiplier) = 4×9 + 2×1 + 2×4 = 46 · ô trống ghi "-"          ✓
+4. Tách sheet theo Item: 2 Item → "(T)"/"(Z)"; 1 Item → không thêm hậu tố          ✓
+```
+
+### Quyết định đáng ghi
+1. **Position là DẪN XUẤT, không lưu ở NOD** — `AssignDerivedPositions` tính lại mỗi lần scan. Nhờ
+   vậy không thể lệch với order number, và không cần nút `Auto-Assign Positions` nữa.
+2. **Order number đọc từ `FittingRecord.Position` của NOD**, không thêm trường mới (session H).
+   `ParseOrderNo` trả 0 nếu chưa đánh số ⇒ dồn xuống cuối bảng.
+3. **Ma trận CHỈ có ở Excel**, không lên palette — palette ~400px không chứa nổi 20+ cột. Việc này
+   **huỷ bước A-1** và cắt luôn rủi ro bug `BindingGroup` từng làm tắt AutoCAD.
+4. **Save To DB luôn HỎI trước**, và ghi kiểu **upsert** — quét từng panel rồi lưu dần vẫn cộng dồn
+   đúng vào một file, không cần `BomScanCache` cho luồng này.
+5. **Merge trùng container: KHÔNG cộng dồn** — giữ bản mới hơn, tô đỏ + mở hộp thoại so sánh 2 bên
+   kèm timestamp để leader tự quyết (đúng yêu cầu session C câu 4). Cộng dồn sẽ nhân đôi số lượng.
+6. **`Add Folder…` dùng `OpenFileDialog` trỏ vào thư mục** thay cho `FolderBrowserDialog` — tránh kéo
+   thêm tham chiếu `System.Windows.Forms` chỉ để chọn thư mục.
+
+### Bước tiếp theo
+1. **Test trong AutoCAD** — thứ tự: Detail Manager `Get Detail` (nhập Project/Item, pick block) →
+   Export BOM `Scan Fittings` → chọn panel → `Save To DB` → tab Database mở json → `Export Excel`.
+2. Đổ `FittingCount` từ Export BOM về grid Detail Manager (cột đang luôn hiện 0).
+3. Xoá `BomPreviewWindow` + `FittingHandleView` (đã gật ở session C, port xong rồi).
+4. So file Excel xuất ra với 2 file mẫu của user để chốt định dạng.
+5. Đo lại tốc độ scan Hull — nghi can `LogUncountedCatalogBlocks` vẫn còn.
+
+---
+
+## Session 2026-08-14H — PHÂN TÍCH (chưa code): Order Number vs Position Number ở tab Export BOM
+
+> Yêu cầu user: *"khi chọn panel sẽ list fitting trong panel đó, header 'Detail' sẽ là 'Panel', danh
+> sách fitting theo thứ tự **order number** từ Fitting Manager, position number bắt đầu từ **002**.
+> Như vậy có 2 number: order number (số thứ tự danh sách fittings in panel ở Fitting Manager) và
+> position number (của fitting trong panel ở tab Export BOM)."*
+
+### 🔴 Vấn đề 1 — "Order number" KHÔNG TỒN TẠI, và thứ tự hiện tại lại suy TỪ Position ⇒ vòng lặp
+- `FittingRecord` (NOD, per-drawing — dữ liệu của Fitting Manager) có `Position`, **không có** trường
+  thứ tự nào. `FittingGroup` (dòng hiển thị) cũng vậy.
+- Thứ tự grid Fitting Manager = `OrderBy(PositionSortKey).ThenBy(FileName)`
+  (`FittingManagerView.xaml.cs:1727`) ⇒ **thứ tự hiển thị CHÍNH LÀ Position sắp xếp lại**.
+- `CategorySortOrder` có tồn tại nhưng nằm ở `CatalogItem` = `FittingCatalog.json` (tầng Project
+  Folder / Fitting Table), **KHÁC tầng** với NOD của Fitting Manager.
+
+⇒ Yêu cầu "sắp theo order number rồi đánh position từ order number" hiện **vòng tròn**: order đang
+được sinh ra từ position. Muốn tách 2 số thì **order number phải trở thành trường DỮ LIỆU độc lập,
+lưu trong NOD** — đây là thay đổi schema, không phải sửa UI.
+
+### 🔴 Vấn đề 2 — Position phải là (fitting × panel), nhưng model hiện chỉ có 1 giá trị/fitting
+Bằng chứng từ chính file mẫu `fittings-in-equipment-exported-data.md`, dòng `CAS-0057355` (No. 18):
+```
+6D-16P → Pos 007      6D-16C → Pos 008      6D-16S → Pos 006
+```
+**Cùng một fitting, ba panel, ba Position khác nhau.**
+
+Nhưng `FittingRecord.Position` / `FittingGroup.Position` trong NOD chỉ là **MỘT chuỗi**. Bảng ma trận
+của `BomPreviewWindow` chứa được (mỗi panel một cột `Pos` trong `DataTable`) nhưng đó là dữ liệu
+tạm trên UI, không lưu. Dấu hiệu code đã "chữa cháy": `BtnSyncPosToCad_Click` khi một block dính
+nhiều Position thì **nối bằng dấu phẩy** (`string.Join(",", …)`) rồi ghi vào attribute `POS_NUM` —
+tức là đã đụng đúng giới hạn này rồi.
+
+⇒ Position **không phải thuộc tính của fitting**, mà là thuộc tính của **cặp (fitting, panel)**.
+Chỗ chứa đúng của nó là `containers[].lines[].pos` trong `db_<project>_<drawing>.json` (schema session
+B/C đã thiết kế sẵn đúng như vậy) — KHÔNG phải NOD.
+
+### 🟠 Vấn đề 3 — Tab Export BOM chưa có khái niệm "panel đang chọn"
+- Header `"Detail"` hardcode ở `ExportBomView.xaml` (cột `Detail`). Đổi theo mode thì dễ — mode đã
+  biết sẵn qua `isHull` / `_lastScanMode`.
+- Nhưng grid hiện là **danh sách PHẲNG gộp mọi panel/detail đã quét**, không có bộ chọn panel và
+  không có quan hệ master–detail. Yêu cầu "chọn panel → list fitting trong panel đó" là **thêm cấu
+  trúc UI mới**, không chỉ đổi chữ trên header.
+- Liên quan: việc port bảng ma trận từ `BomPreviewWindow` (session A, bước 1–5) vẫn chưa làm. Nếu port
+  ma trận thì mỗi panel đã là một cặp cột `Qty`/`Pos` — cần chốt xem **master–detail** hay **ma trận**,
+  hai hướng này loại trừ nhau.
+
+### ✅ Vấn đề 4 — Quy tắc "bắt đầu từ 002" kiểm chứng được, và Position là DẪN XUẤT
+Đọc dọc cột `6D-16P` của file mẫu theo thứ tự `No.` tăng dần:
+```
+No.  3 → 002     No. 10 → 003     No. 14 → 004     No. 15 → 005     No. 16 → 006
+No. 18 → 007     No. 24 → 008     …                No. 54 → 029
+```
+**Liên tiếp 002…029, không đứt quãng**, gán theo đúng thứ tự `No.`, **bỏ qua** dòng không có Qty ở
+panel đó. Vậy quy tắc là:
+
+> Position = đếm tăng dần từ **002**, duyệt fitting theo **order number**, chỉ cấp số cho fitting
+> THỰC SỰ có mặt trong panel đó.
+
+⇒ Position **hoàn toàn tính ra được**, không cần nhập tay. Hệ quả: với panel, nút `Auto-Assign
+Positions` và luồng `Set Position…` thủ công trở nên **thừa** (và nguy hiểm: sửa tay sẽ làm lệch khỏi
+quy tắc). Cần chốt lại vai trò của chúng.
+
+### Khác biệt Hull vs Panel (đọc từ 2 file mẫu)
+| | Hull | Panel/Equipment |
+|---|---|---|
+| Cột vị trí | **`POS.`** — MỘT giá trị chung cho cả dòng | mỗi panel MỘT cột `Pos` riêng |
+| Nguồn | `ProjectPosNum` từ Fitting Table | tính ra: từ 002 theo order number |
+| Cột đầu | không có `No.` | có **`No.`** = order number |
+⇒ Cột `No.` của form Equipment CHÍNH LÀ order number user nói. Form Hull không có cột này.
+
+### ✅ ĐÃ CHỐT TOÀN BỘ (user trả lời 2026-08-14H)
+
+| # | Câu hỏi | Quyết định |
+|---|---|---|
+| 1+2 | Order number lưu ở đâu | **KHÔNG thêm trường mới.** Với fitting nhóm Panel, `Position` ở Fitting Manager **CHÍNH LÀ** order number |
+| 3 | `001` dành cho gì | Đã được xác định sẵn bên ngoài — hệ thống chỉ cần đánh từ **002** cho fitting trong panel |
+| 4 | Ý nghĩa cột `Position` | **Giữ nguyên tên, hai nghĩa theo nhóm BOM**: Hull = Position đúng nghĩa · Panel = order number |
+| 5 | UI | **Palette = master–detail · Excel = ma trận** |
+
+> Nguyên văn câu 4: *"position vẫn là nó, fittings in hull thì đúng nghĩa position, còn fittings in
+> panel thì position được hiểu là order number, vì mỗi panel sẽ không phải có chứa đủ hết những
+> fittings đó, mà chỉ có một số thôi, nhưng khi load fittings trong block panel đó lên thì sẽ hiển thị
+> theo thứ tự của nó đã list ở datagrid trong fittings manager và hiển thị theo position tăng dần từ 002"*
+
+**Vòng lặp ở Vấn đề 1 TỰ TAN.** Order number không cần sinh mới vì nó đã tồn tại — chính là
+`FittingGroup.Position` của nhóm Panel. Hai số nằm ở hai tầng khác nhau, không phụ thuộc vòng:
+
+```
+Fitting Manager (NOD)          Export BOM (theo từng panel)        db json
+────────────────────           ──────────────────────────         ────────
+Position = ORDER NUMBER   ──►  lọc fitting CÓ trong panel     ──►  lines[].pos
+(danh sách chủ, đủ mọi         sort theo order number
+ fitting của nhóm Panel)       đánh lại Pos: 002, 003, 004…
+```
+Chỉ **một nguồn sự thật** cho thứ tự; Position hiển thị là **DẪN XUẤT**, tính lại mỗi lần scan.
+
+**Câu 1 anh trả lời "ok" (thêm `FittingRecord.OrderNumber`) đã được RÚT** sau khi câu 2/4 làm rõ — 2
+trường cùng nghĩa chắc chắn sẽ lệch nhau. Không đụng vào schema NOD.
+
+### Quy tắc đánh Position ở Export BOM (chốt)
+```
+Với MỖI panel:
+  pos = 2
+  duyệt fitting theo Position-ở-Fitting-Manager tăng dần:
+      nếu fitting CÓ trong panel này:
+          gán Pos = pos.ToString("D3")   // 002, 003, 004…
+          pos++
+      ngược lại: bỏ qua, KHÔNG tiêu số
+```
+Khớp đúng file mẫu `fittings-in-equipment-exported-data.md` cột `6D-16P`: 002…029 liên tiếp theo thứ
+tự `No.`, bỏ qua dòng không có Qty.
+
+### Ảnh hưởng ngược lên danh sách 13 bước (session A + B/C)
+| Bước | Trạng thái mới |
+|---|---|
+| A-1 Port bảng ma trận lên palette | **HUỶ** — palette dùng master–detail; ma trận chỉ còn ở bước Export Excel |
+| A-2 Giữ 2 form Hull/Panel, mode tự đoán | giữ |
+| A-3 Cộng dồn nhiều lần scan (`BomScanCache`) | giữ |
+| A-4 Renumber Position | **ĐỔI** — không còn nút `Auto-Assign Positions`; Position là dẫn xuất theo quy tắc trên |
+| A-5 Sửa Qty tay + Export Excel | giữ; Excel là nơi DUY NHẤT còn dạng ma trận |
+| A-6 Nút `Save To DB` | giữ |
+| A-7 Xoá `BomPreviewWindow` + `FittingHandleView` | giữ (đã gật ở session C) |
+
+Việc bỏ A-1 cắt được phần lớn khối lượng port: không phải bê `DataTable` cột động, không phải giữ
+binding indexer `[X.Class]`, không dính bug `BindingGroup` làm tắt AutoCAD.
+
+### Việc phải làm (chưa code)
+1. `ExportBomView`: thêm **ô chọn Panel/Detail** (master) + grid chỉ hiện fitting của mục đang chọn.
+2. Header cột `Detail` → đổi động theo mode: **"Panel"** khi quét Panel, **"Detail"** khi quét Hull.
+3. Thêm cột **Pos** dẫn xuất (002+) và sort theo Position của Fitting Manager; đọc danh sách chủ qua
+   `FittingCatalogStore.ReadAll` (NOD), lọc theo `FittingBomType.Equipment`.
+4. Export Excel: dựng ma trận từ dữ liệu đã gộp (một hàm pivot dùng chung — xem session C).
+5. Lưu `orderNo` vào `items[]` của `db_<project>_<drawing>.json` để lúc merge cả dự án vẫn sắp đúng
+   thứ tự mà không cần mở lại bản vẽ.
+
+---
+
+## Session 2026-08-14G — Làm Detail Manager: đọc khai báo Detail + luật tên mới (giữ hậu tố)
+
+> User chốt: *"trong file cad global của tôi sẽ có hết các dữ liệu để quét nên yên tâm"* ⇒ block
+> "Working Details" LUÔN có. Thiếu thì chỉ cảnh báo, không chặn.
+
+### Đã làm — file MỚI
+| File | Vai trò |
+|---|---|
+| `Utilities/FittingManagement/FittingDetailName.cs` | Đọc/so sánh tên Detail — **chuỗi**, giữ hậu tố. Thuần chuỗi, KHÔNG phụ thuộc AutoCAD ⇒ test được offline |
+| `Models/FittingManagement/DetailDeclaration.cs` | POCO `DetailDeclaration` + `DetailScanResult` (không import AutoCAD) |
+| `Services/FittingManagement/Detail/IDetailManagerService.cs` | Interface |
+| `Services/FittingManagement/Detail/DetailManagerService.cs` | Quét block chứa `"workingdetails"` → danh sách khai báo + `QTY of Det.` |
+
+### Đã làm — file SỬA
+- `Views/FittingManagement/DetailManagerView.xaml` — thêm ô **Project** / **Item** (T/Z), cột
+  **`QTY of Det.` sửa được**, đổi layout 5 → 6 hàng.
+- `Views/FittingManagement/DetailManagerView.xaml.cs` — thay vỏ rỗng "Phase 11 chưa làm" bằng
+  `Get Detail` thật; giữ lại QTY user sửa tay qua các lần quét lại (`CarryOverManualQuantities`).
+
+Build: **0 error / 0 warning**. **CHƯA test trong AutoCAD.**
+
+### Kiểm chứng OFFLINE trên 83 nhãn thật của `Test Working Detail.dxf`
+Harness: `…/scratchpad/regiontest/` (link thẳng `FittingDetailName.cs` + `FittingFrameRegions.cs`).
+```
+đọc được: 83/83   thất bại: 0
+tên phân biệt: 57   (Det.1×12, Det.2×5, Det.3×2, Det.3m×1, Det.5×3, Det.6×5, …)
+hậu tố giữ được : Det.3m, Det.4m, Det.6m, Det.51m
+luật CŨ (int)   : chỉ ra 53 tên → MẤT 4 Detail
+
+sắp xếp:  Det.2 trước Det.10 ✓      Det.3 trước Det.3m ✓
+loại nhãn view: "DETAIL EIL 4" ✓ bỏ qua   "EIL 2.1 - EIL 2.1" ✓ bỏ qua
+chuẩn hoá:  %%UDET.3M · "Det. 3 M" · detail3m · "V.Det.3m - Working" · DET.003M  →  ĐỀU ra "Det.3m"
+```
+
+### Quyết định thiết kế đáng ghi
+1. **Regex CỐ TÌNH chặt** — `det(?:ail)?s?\.?(\d+)([a-z]*)`, KHÔNG cho token chữ xen giữa. Nới ra để
+   nuốt `"DETAIL EIL 4"` là sai: đó là tên VIEW, không phải Detail (đã chứng minh ở session F —
+   danh sách khai báo chỉ có `DET.n`).
+2. **Không đệ quy xuống block con** khi đọc nhãn. Block "Working Details" còn chứa các hình chiếu
+   `V.Det.7 - Working`, `V.Det.34 - Working`… đệ quy vào sẽ nhặt thêm nhãn của chính hình chiếu và
+   **đếm trùng `QTY of Det.`**. Chỉ đọc con TRỰC TIẾP mới khớp đúng 83 nhãn đo được.
+3. **`QTY of Det.` = số lần nhãn xuất hiện**, đếm tự động; user sửa tay thì đánh dấu
+   `IsQuantityOverridden` và lần `Get Detail` sau KHÔNG ghi đè.
+4. **Tên chuẩn hoá `"Det.3m"`** (không space, hậu tố thường) — bám file mẫu
+   `fittings-in-hull-exported-data.md` vì đây là tên sẽ lên đầu cột lúc export.
+5. Chuỗi có chứa `"det"` mà không đọc ra tên ⇒ vào `UnparsedLabels` và **hiện lên status bar**, không
+   loại trong im lặng (nguyên tắc đã chốt session AS).
+
+### Sửa tiếp trong cùng session — "Get Detail" chuyển sang PICK, bỏ tự dò theo tên
+> User: *"khi ấn get detail thì sẽ select chứ không auto load. có thể block 'working details' sẽ không
+> đúng tên như thế này, nên cho phép người dùng pick chọn block và từ đó kiểm tra text, mtext chứa det
+> trong đó"*
+
+- `DetailManagerService.ScanDeclaredDetails()` giờ **hỏi user chọn block** (`GetSelection`, filter
+  `INSERT`, cho chọn NHIỀU phòng khi khai báo tách thành vài cụm) thay vì duyệt Model Space tìm block
+  theo tên. Tên block vẫn đọc ra để **ghi log + hiện lên UI**, nhưng KHÔNG dùng lọc nữa
+  (`LooksLikeExpectedName` chỉ phục vụ log).
+- **Xoá PICKFIRST trước khi hỏi** (`SetImpliedSelection(new ObjectId[0])`) — cùng cái bẫy đã sửa ở tab
+  Export BOM session D; không xoá thì user lỡ còn chọn sẵn gì đó là quét nhầm ngay.
+- **Đọc con TRỰC TIẾP trước, chỉ đệ quy khi rỗng**: block khai báo còn chứa hình chiếu
+  `V.Det.7 - Working`… — đệ quy ngay từ đầu sẽ nhặt nhãn của chính hình chiếu và **đếm trùng
+  `QTY of Det.`**. Nếu con trực tiếp không ra nhãn nào (user chọn block bọc ngoài) mới chui sâu, và
+  bật cờ `UsedNestedFallback` để UI cảnh báo "số lượng có thể bị đếm trùng".
+- `DetailScanResult` thêm `Cancelled` (user ESC — không phải lỗi) và `UsedNestedFallback`.
+
+Build lại: **0 error / 0 warning**. DLL: `MCG_FittingManagement_20260814_105549.dll`.
+
+### ✅ Làm nốt trong cùng session — refactor `int`→`string`, bộ lọc khai báo, cảnh báo xung đột miền
+
+**1. Refactor định danh Detail `int` → `string` (`FittingManagementService.BomInterface.cs`)**
+
+| Trước | Sau |
+|---|---|
+| `DetailTitleHit.Number` (int) | `DetailTitleHit.Name` (string) |
+| `DetailZone.Number` (int) | `DetailZone.Name` (string) |
+| `FrameDetailMap.FrameNumber` (int) | `FrameDetailMap.FrameDetailName` (string) |
+| `ResolveDetailForBlock() : int` | `: string` |
+| `MostFrequent(List<int>) : int?` | `MostFrequent(List<string>) : string`, hoà phiếu tie-break bằng `FittingDetailName.Comparer` |
+| `VoteDetailNumber() : int?` | `VoteDetailName() : string` |
+| `ExtractDetailNumberFromText()` | `ExtractDetailName()` → gọi thẳng `FittingDetailName.Parse` |
+| `ExtractDetailNumberFromSection()` | `ExtractSectionDetailName()` → trả `"Det.29"` |
+| `BuildDetailName(int, int)` | `BuildDetailName(string, int)` |
+| đánh số tự động `int next` | sinh tên `Det.N`, tránh trùng tên đã có |
+
+Luật đọc tên nay **chỉ còn MỘT chỗ** (`FittingDetailName`), dùng chung với tab Detail Manager — hai
+bên không thể hiểu tên khác nhau nữa.
+
+**2. Bộ lọc theo danh sách khai báo**
+- `Utilities/FittingManagement/FittingDetailRegistry.cs` (MỚI) — chỗ chia sẻ giữa 2 tab, RAM-only,
+  khoá theo tên bản vẽ (giống `BomScanCache`). Detail Manager `SetDeclared` sau khi Get Detail;
+  BomInterface đọc `GetDeclaredNames()`.
+- `FilterByDeclared()` áp ở **4 chỗ**: `ReadDetailTitleBlocks`, bước 2/3 của `ResolveDetailMaps`,
+  `CollectDetailLabels`, `ResolveDetailForBlock`.
+- ⚠️ **Danh sách RỖNG ⇒ KHÔNG lọc gì cả.** Cố ý: biến việc quên bấm "Get Detail" thành cổng chặn im
+  lặng làm BOM ra rỗng chính là lỗi đã mắc 2 lần trong dự án này. Log ghi rõ đang lọc hay không.
+- Hiệu năng: `HashSet` dựng **1 lần/lần harvest**, cache trong `FrameDetailMap.Declared` —
+  `ResolveDetailForBlock` chạy cho từng block × từng khung nên dựng lại mỗi lần là phí.
+
+**3. Cảnh báo "nhiều Det cùng miền" + highlight**
+- `Models/FittingManagement/DetailRegionConflict.cs` (MỚI) — toạ độ `double` thuần, không import AutoCAD.
+- `ReportRegionConflict()` gọi ở **3 nhánh**: chia miền planar-graph, guillotine, và nhánh "có nhiều
+  Detail nhưng không tìm được vạch ngăn nào" (cả khung = 1 miền).
+- Chỉ GHI NHẬN + log, **không ném exception** — đây là lỗi dữ liệu bản vẽ, việc quét vẫn phải ra kết
+  quả để user thấy cái sai mà sửa.
+- `ExportBomView.WarnAboutRegionConflicts()` — status bar + MessageBox liệt kê từng miền, và
+  **highlight VÀNG** (ACI 2) mọi miền xung đột cùng lúc, phân biệt với khung zoom ĐỎ (ACI 1).
+- `_highlightPoly` (1 cái) → `_highlights` (danh sách): cảnh báo cần chỉ ra NHIỀU miền cùng lúc.
+
+Build: **0 error / 0 warning**. DLL: `MCG_FittingManagement_20260814_110539.dll`.
+**CHƯA test trong AutoCAD.**
+
+### ⚠️ Hệ quả cần biết trên `Test Count Fittings In Detal In Hull.dxf`
+Chạy lại harness sau khi đổi luật: 9 nhãn `DETAIL EIL 1..9` và 2 block `DETAIL TITLE` (`EIL 2.1`)
+**đều bị loại** (đúng — chúng là tên view). Vì thế:
+- Miền [0] giờ chỉ còn **1** Detail (`Det.52`) thay vì 4 ⇒ **cảnh báo xung đột KHÔNG kích hoạt** trên
+  bản vẽ này nữa. Bản vẽ này KHÔNG còn là case mẫu để thử tính năng cảnh báo (đính chính lại nhận
+  định ở session E).
+- 25 fitting trong các vùng EIL không có nhãn Detail nào ⇒ rơi về `FrameDetailName` của khung
+  (= `Det.1`). Muốn đúng thì **bản vẽ phải ghi nhãn `DET.n` cho các vùng đó** — user đã xác nhận file
+  CAD global có đủ dữ liệu.
+
+### Bước tiếp theo (chưa làm)
+1. **Test trong AutoCAD** — thứ tự: Detail Manager `Get Detail` (pick block) → Export BOM `Scan Fittings`.
+   Đọc `plugin.log` dòng `Lọc nhãn theo N Detail đã khai báo` để xác nhận bộ lọc có ăn không.
+2. Đổ `FittingCount` từ kết quả scan Export BOM về grid Detail Manager (cột đang luôn hiện 0).
+3. Đo lại tốc độ scan Hull (ƯU TIÊN 2 cũ) — nghi can `LogUncountedCatalogBlocks` vẫn chưa xử lý.
+4. Toàn bộ phần Database JSON (session B/C) vẫn chưa bắt đầu.
+
+---
+
+## Session 2026-08-14F — Tìm ra NGUỒN KHAI BÁO DETAIL: block "V. Working Details"
+
+> User chốt: *"vấn đề này có thể sẽ phải xử lý ở tab detail manager, nghĩa là ở detail manager sẽ có
+> khai báo về tên detail từ đó làm danh sách để kiểm tra. trong tab detail manager sẽ quét dữ liệu
+> trong block có string 'working details'"* — kèm file `Test Working Detail.dxf` (16 MB).
+
+### Đọc được gì từ `Test Working Detail.dxf`
+
+Block **`V. Working Details`** — chèn **1 lần** trong Model Space tại `(-133.78, 1023.49)`.
+Bên trong: **83 entity `TEXT`, tất cả trên layer `Mechanical-AM_1`**, nội dung dạng `%%UDET.1`,
+`%%UDET.3M`, `%%UDET.43`… (`%%U` = mã gạch chân của AutoCAD — repo đã có `StripFormattingCodes`
+với regex `%%[a-zA-Z]`, dùng lại được ngay).
+
+**57 tên Detail phân biệt / 83 lần xuất hiện:**
+```
+DET.1 …………… 12 lần      DET.2 ……… 5     DET.3 ……… 2     DET.3M …… 1
+DET.4 ………………  1          DET.4M …… 1     DET.5 ……… 3     DET.6 ……… 5
+DET.6M ……………  1          DET.7 ……… 1     DET.8 ……… 2     DET.9 ……… 1
+DET.10 … DET.18 … mỗi tên 1 lần            DET.19 …… 4
+DET.20 … DET.53 … mỗi tên 1 lần            DET.51M …… 1
+```
+Block còn chứa các block con `V.Det.7 - Working`, `V.Det.34/35/38/42/49/53 - Working`.
+
+### 🔑 Giải quyết 2 câu hỏi treo từ session trước
+
+**1. `QTY of Det.` KHÔNG cần user nhập tay — ĐẾM ĐƯỢC TỰ ĐỘNG.**
+Session C chốt "lấy từ tab Detail Manager, user quản lý ở đó". Nay rõ hơn: **số lần một nhãn xuất
+hiện trong block `V. Working Details` CHÍNH LÀ `QTY of Det.`** (DET.1 = 12, DET.2 = 5, DET.19 = 4…).
+Đúng khái niệm hàng đầu của form Hull. ⇒ Detail Manager **quét ra sẵn**, user chỉ sửa khi cần.
+
+**2. `EIL 1..9` KHÔNG phải tên Detail.**
+Câu hỏi cuối session E đã tự trả lời: danh sách khai báo **chỉ có `DET.n`**, không có `EIL`. Vậy
+`DETAIL EIL 1..9` trong `Test Count Fittings In Detal In Hull.dxf` là **tên view/section**, không phải
+Detail. ⇒ **KHÔNG mở rộng regex** để nuốt token chữ (hướng 1 và 2 của session E — LOẠI).
+Cách đúng chính là cách user vừa chỉ: **đối chiếu với DANH SÁCH khai báo**, tên nào không có trong
+danh sách thì không phải Detail.
+
+### ✅ Xác nhận bug hậu tố bằng số đo trên bản vẽ thật
+```
+tên phân biệt theo luật MỚI (giữ hậu tố) : 57
+tên phân biệt theo luật CŨ  (int, mất hậu tố): 53
+→ bị gộp nhầm: DET.3M, DET.4M, DET.6M, DET.51M
+```
+**4 Detail biến mất** khi dùng regex hiện tại. Khớp đúng file mẫu `fittings-in-hull-exported-data.md`
+(có `Det.3` VÀ `Det.3m` là 2 cột riêng, `QTY of Det.` khác nhau). Luật mới đề xuất
+`det(?:ail)?\.?(\d+)([a-z]*)` sau khi chuẩn hoá (lowercase + bỏ space) **khớp đủ cả 57 tên**.
+
+### Kiến trúc chốt lại cho việc nhận diện Detail
+
+```
+Detail Manager  ──quét block chứa "working details"──▶  DANH SÁCH KHAI BÁO
+                                                        (57 tên + QTY of Det.)
+                                                                │
+Export BOM ──scan khung A1──▶ nhãn đọc được ──ĐỐI CHIẾU──────────┘
+                                                │
+                              khớp danh sách  → nhận là Detail
+                              không khớp      → BỎ QUA (vd "EIL 4")
+```
+Đảo hẳn cách làm cũ: trước đây regex **đoán** cái gì là Detail (nên nuốt nhầm/bỏ sót); nay có
+**danh sách đóng** để kiểm tra. Đây cũng là chỗ để cảnh báo "Detail có trong bản vẽ nhưng chưa khai
+báo" và ngược lại.
+
+### Việc phải làm ở tab Detail Manager (gộp với session C mục "Việc phát sinh")
+1. Nút quét: tìm block có tên chứa `"working details"` (chuẩn hoá: lowercase + bỏ space) trong Model
+   Space → đọc mọi `TEXT`/`MTEXT` bên trong → `StripFormattingCodes` → áp luật tên mới.
+2. Grid: `Detail | QTY of Det. | Fittings` — `QTY of Det.` = số lần xuất hiện, cho sửa tay (ghi đè).
+3. Ô nhập **Project name** + **Item name** (T/Z) — đã chốt ở session C.
+4. Danh sách này là **nguồn** cho `containers[].name` + `containers[].multiplier` của
+   `db_<project>_<drawing>.json`, và là bộ lọc cho bước scan bên Export BOM.
+
+### ⚠️ Chưa rõ
+- Bản vẽ Hull test (`Test Count Fittings In Detal In Hull.dxf`) **KHÔNG có** block `V. Working
+  Details` → không có danh sách khai báo. Khi thiếu thì xử lý sao: cảnh báo và bỏ qua bước đối chiếu,
+  hay bắt buộc phải có? (Cần user chốt.)
+- Tên block đúng là `V. Working Details` — quy tắc so khớp `chứa "working details"` là do user chốt,
+  nên tiền tố `V. ` không quan trọng. Giữ nguyên cách so khớp lỏng này.
+
+---
+
+## Session 2026-08-14E — Test OFFLINE trên file DXF: chia miền ĐÚNG, lỗi nằm ở LUẬT ĐỌC TÊN DETAIL
+
+### Cách test
+File `Test Count Fittings In Detal In Hull.dxf` (12 MB, ASCII) — parse trực tiếp bằng awk, rồi chạy
+**chính `FittingFrameRegions.Build` của repo** trong một console app net8.0 (link thẳng file
+`Utilities/FittingManagement/FittingFrameRegions.cs` — file này thuần toán, KHÔNG phụ thuộc AutoCAD,
+đúng như thiết kế đã ghi ở đầu file đó). Harness nằm ở scratchpad:
+`…/scratchpad/regiontest/` (`Program.cs` = chia miền + luật tên, `Count.cs` = đếm đệ quy).
+
+### Dữ liệu đọc được từ bản vẽ
+- **1 khung A1**, chèn tại `(-980.79, 4388.46)` scale **25**. Biên `AM_BOR` trong block = `x 16..816,
+  y 8..576` ⇒ WCS: **x −580.79 .. 19419.21, y 4588.46 .. 18788.46**.
+- **6 vạch ngăn** layer `Mechanical-AM_7`: 3 dọc (x = 5104.31 / 10233.10 / 14826.15),
+  3 ngang (y = 8236.54 / 11382.06 / 15189.35).
+- **66 block top-level** trong Model Space; **17 định nghĩa block `CAS-…`**; tổng **71 fitting**
+  (đếm đệ quy toàn cây, sâu ≤ 8).
+- Nhãn Detail: 2 MTEXT layer `Mechanical-AM_9` (`V.Det.1 - Working`, `V.Det.52 - Working`),
+  tên block `V.Det.1-1.1` / `V.Det.1 - Common`, **9 MTEXT layer `Mechanical-AM_1` dạng
+  `DETAIL EIL 1` … `DETAIL EIL 9`**, 2 block `DETAIL TITLE` (`EIL 2.1 - EIL 2.1`, `EIL 1.1 - EIL 1.1`).
+
+### ✅ Kết quả 1 — Thuật toán chia miền CHẠY ĐÚNG, không phải "chưa triển khai"
+```
+6 vạch (snap 6 đầu mút) → 24 cạnh → 8 mặt kín → 7 miền hợp lệ
+[0] [5104,4588]..[19419,18788]  area=120.8M  tâm=(10785,10000)   ⇦ miền lớn hình chữ U
+[1] [-581,4588]..[5104,18788]   area= 80.7M  tâm=( 2262,11688)
+[2] [10233,11382]..[14826,15189] area=17.5M  [3] [14826,11382]..[19419,15189] area=17.5M
+[4] [10233,15189]..[14826,18788] area=16.5M  [5] [14826,15189]..[19419,18788] area=16.5M
+[6] [10233, 8237]..[14826,11382] area=14.4M
+```
+Và **mỗi block chưa gán được Detail rơi ĐÚNG vào miền mang nhãn của nó**:
+| block | vị trí | miền | nhãn trong miền |
+|---|---|---|---|
+| `*U728` | (12680, 9782) | [6] | DETAIL EIL 4 |
+| `V.EIL 5_tv` | (12185,13660) | [2] | DETAIL EIL 5 |
+| `V.EIL 6_tv` | (12076,16941) | [4] | DETAIL EIL 6 |
+| `*U741` | (16930,13646) | [3] | DETAIL EIL 8 |
+| `*U723` | (17154,16707) | [5] | DETAIL EIL 9 |
+⇒ **Hình học đúng 100%.** Vấn đề nằm hoàn toàn ở bước đọc TÊN.
+
+### 🔴 Kết quả 2 — NGUYÊN NHÂN THẬT của "nhiều Det trong khung A1 chưa nhận diện được"
+Nhãn trong bản vẽ này là **`DETAIL EIL 4`** — giữa `DETAIL` và số có chữ **`EIL`**.
+- Regex hiện tại `(?i)\bdet(?:ail)?s?[\s\.\-_:]*(\d+)` — lớp phân cách `[\s\.\-_:]*` **không nuốt được
+  `EIL`** ⇒ KHÔNG khớp.
+- Spec user chốt ở session D ("số **ngay đằng sau** chuỗi det/detail") — **cũng KHÔNG khớp**.
+
+Hệ quả đo được: **25 / 71 fitting (35 %) không suy được Detail** → bị dồn về số Detail mặc định của
+khung ⇒ **đếm sai**. Cụ thể: `*U728` 2 · `V.EIL 5_tv` 2 · `V.EIL 6_tv` 2 · `*U723` 14 · `*U741` 5.
+
+> Lưu ý: bug `Det.3` / `Det.3m` (session D mục 4) **vẫn là bug thật**, nhưng KHÔNG phải nguyên nhân ở
+> bản vẽ này — ở đây cổng chia miền vẫn MỞ (2 số phân biệt: 1 và 52).
+
+### 🟠 Kết quả 3 — Vạch ngăn KHÔNG chạm biên khung ⇒ 4 Detail bị gộp vào 1 miền
+Hai vạch dọc `x=10233.10` và `x=14826.15` dừng ở **y = 5099.56**, trong khi đáy khung ở
+**y = 4588.46** — **hụt 511 mm**. `SNAP_TOL` chỉ 1.0 mm nên không snap được (và cũng KHÔNG nên snap).
+Vì thế miền [0] vòng qua hai đầu vạch lơ lửng thành một miền chữ U duy nhất, chứa **4 nhãn**:
+`V.Det.52`, `DETAIL EIL 2`, `DETAIL EIL 3`, `DETAIL EIL 7`.
+⇒ Đây CHÍNH LÀ tình huống user mô tả: *"nhiều det nằm cùng miền mà không có đường Mechanical-AM_7
+phân tách"* → phải cảnh báo + highlight. Bản vẽ test này là **case mẫu sẵn có** để làm tính năng đó.
+
+### 📊 Kết quả 4 — BOM đếm được (46/71 fitting gán được Detail)
+```
+Vault name      Det.1   Det.52   Total          block top-level → Detail
+CAS-0011125       4       -        4            V.Det.1-1.1      → 1  (tên block)  16
+CAS-0011716       4       -        4            V.Det.1 - Common → 1  (tên block)  10
+CAS-0011785       8       -        8            *U680            → 1  (miền [1])   14
+CAS-0011939       2       -        2            *U727            → 52 (miền [0])    2
+CAS-0011941       2       -        2            *U726            → 52 (miền [0])    2
+CAS-0012450       4       -        4            V.EIL 7_tv       → 52 (miền [0])    2
+CAS-0034664       6       -        6
+CAS-0047312       6       -        6
+CAS-0074508       4       6       10
+TỔNG             40       6       46
+```
+
+### ❓ Câu hỏi cho user (chặn việc sửa luật tên)
+**`EIL 1` … `EIL 9` có phải là tên Detail không?** Nếu có thì luật đọc tên phải mở rộng — số KHÔNG
+đứng ngay sau `detail`, mà sau một mã chữ (`EIL`). Ba hướng:
+1. Cho phép token chữ xen giữa: `detail\s*([a-z]*)\s*(\d+)([a-z]*)` → tên Detail = `EIL 4`.
+2. Coi `EIL n` là hệ tên riêng, nhận diện độc lập với `Det n`.
+3. `EIL n` KHÔNG phải Detail → 25 fitting kia thực sự không thuộc Detail nào (cần user xác nhận).
+
+Đáng chú ý: miền [1] chứa **cả** `V.Det.1` **và** `DETAIL EIL 1`; miền [0] chứa `V.Det.52` và
+`DETAIL EIL 2` ⇒ nhiều khả năng đây là **hai hệ tên cho cùng một Detail**, cần user xác nhận cách gọi
+nào là chuẩn để lên cột BOM.
+
+---
+
+## Session 2026-08-14D — Test thật trong AutoCAD: sửa 2 lỗi Zoom/Pickfirst, tìm ra bug định danh Detail
+
+### Đã làm
+- `Views/FittingManagement/ExportBomView.xaml.cs`
+  - **Sửa "Zoom failed — InvalidInput"**: bỏ hẳn Polyline ghi vào Model Space + `ed.GetPoint()` chờ ESC,
+    thay bằng **transient graphics** (`ShowHighlight` / `ClearHighlight`). Xoá `DrawBoundary`,
+    `ZOOM_HIGHLIGHT_LAYER`, using `Autodesk.AutoCAD.Colors`.
+  - **Sửa Scan ăn theo PICKFIRST**: thêm `ed.SetImpliedSelection(new ObjectId[0])` trong
+    `PickScanSelection` trước `ed.GetSelection` → luôn bắt user chọn lại.
+  - `ClearHighlight()` gọi thêm ở đầu `BtnScanFittings_Click`.
+- Build: **0 error / 0 warning**. **CHƯA test trong AutoCAD.**
+
+### Trạng thái 4 mục user báo (test 2026-08-14)
+
+**1. ✅ ĐÃ SỬA — Zoom lần 2 chưa ESC thì "AutoCAD refused this operation (InvalidInput)"**
+Nguyên nhân: bản cũ vẽ Polyline THẬT vào Model Space rồi gọi `ed.GetPoint()` để **chờ user bấm ESC**
+mới xoá. Palette là modeless ⇒ user bấm zoom dòng khác trong lúc prompt còn treo ⇒ lệnh mới chồng lên
+lệnh đang chạy ⇒ `eInvalidInput`. Khớp đúng triệu chứng "ESC xong rồi bấm lại thì không lỗi".
+Cách sửa: transient graphics — vẽ lên màn hình, KHÔNG ghi database ⇒ không cần prompt chờ ESC, không
+tạo layer rác, không bẩn bản vẽ nếu AutoCAD tắt giữa chừng. Khung cũ xoá ở đầu lần zoom sau.
+> ⚠️ Bản vẽ đã test bằng bản CŨ có thể còn sót layer `MCG_ZoomHighlight_Temp` + vài polyline đỏ —
+> xoá tay một lần, bản mới không tạo nữa.
+
+**2. ✅ ĐÃ SỬA (phần pickfirst) — "chọn block trước rồi ấn Scan thì scan luôn block đó"**
+`ed.GetSelection` mặc định **ăn PICKFIRST**. Đã xoá vùng chọn ngầm trước khi hỏi.
+
+**2b. ❌ CHƯA SỬA — Hull scan chậm + zoom ra cả khung A1**
+**Chưa đủ dữ kiện.** Log user gửi là **DebugView (`Debug.WriteLine`)**, nhưng toàn bộ log chẩn đoán của
+scan Hull ghi bằng **`FileLogger`** → nằm ở `%APPDATA%\MCG_FittingManagement\plugin.log`, KHÔNG hiện
+trên DebugView. Đó là lý do log user gửi nhảy thẳng từ "Đọc 121 items" sang "Scanned 5 row(s)" mà
+không thấy dòng nào ở giữa.
+**Cần lấy `plugin.log`**, tìm 3 dòng: `SCAN HULL xong trong N ms`, `A1 FRAME[i] ... nhãn chia miền:`,
+`A1 FRAME[i] CHIA MIỀN: ...`.
+Nghi can tốc độ đã khoanh sẵn từ session AT: `LogUncountedCatalogBlocks` — duyệt model space **lần
+thứ hai** + đệ quy hết cây con, thuần chẩn đoán, có thể bỏ.
+Zoom ra cả khung A1 = rơi vào **nhánh lùi thứ 3** của `BtnZoomToRow_Click` (không thấy floating, đệ quy
+cũng không thấy) — phải có log mới biết `InstanceHandles` rỗng hay handle không khớp.
+
+**3. ❌ CHƯA SỬA — nhiều Det trong khung A1 chưa nhận diện**
+**Code chia miền ĐÃ CÓ và ĐÃ được gọi** (`FittingFrameRegions.Build` ← `TryBuildZonesByRegion` ←
+`BuildDetailZones` ← `EnsureZones`) — không phải "chưa triển khai". Nhưng nó nằm sau **cổng chặn**:
+`BuildDetailZones` return sớm nếu `distinctNumbers.Count < 2` (dòng ~704), tức khung phải nhặt được
+**≥2 số Det phân biệt** thì mới chia. Cổng này chính là bài học số 1 đã ghi ở đầu file.
+⇒ Phải đọc `plugin.log` dòng `nhãn chia miền: N nhãn (...) → k số phân biệt` để biết cổng có mở không.
+Cũng có khả năng cổng KHÔNG mở vì đúng lỗi ở mục 4 dưới đây.
+
+**4. ❌ CHƯA SỬA — BUG THẬT, đã chứng minh được: `Det.3` và `Det.3m` bị coi là CÙNG một Detail**
+`ExtractDetailNumberFromText` (dòng ~928) trả về **`int?`** với regex
+`(?i)\bdet(?:ail)?s?[\s\.\-_:]*(\d+)` ⇒ **nuốt mất hậu tố chữ**: `"Det.3"` → 3, `"Det.3m"` → 3.
+**Bằng chứng**: `fittings-in-hull-exported-data.md` của chính user có **Det.3 VÀ Det.3m là 2 cột riêng**
+(kèm `QTY of Det.` khác nhau: 1 và 4). Tương tự Det.1..Det.9 còn có Type 1m/2m/3m… ⇒ hiện tại chúng bị
+gộp làm một, **số lượng ra sai**. Đây rất có thể cũng là lý do mục 3 không chia miền: 2 nhãn `Det.3` và
+`Det.3m` cùng ra số 3 ⇒ `distinctNumbers.Count == 1` ⇒ **cổng chia miền không bao giờ mở**.
+
+### Spec user chốt cho mục 4 (nguyên văn)
+> "cách nhận diện tên det đó là quét các block, nếu block có chứa string "det" (khi so sánh sẽ chuyển
+> capital letter về dạng normal, bỏ dấu space để kiểm tra) còn tên det là số ngay đằng sau chuỗi "det",
+> "detail", "det.", "detail." ví dụ "Det.52", hoặc số đi kèm với hậu tố là text ví dụ "Det.52m". khi
+> quét được tên det thì sẽ định nghĩa vùng được chọn thuộc về det nào, nếu trong cùng 1 vùng chọn lại
+> có nhiều det thì sẽ hiển thị thông báo có det khác nhau nhưng lại nằm cùng miền mà không có đường
+> Mechanical-AM_7 phân tách và **highlight det đó lên** để user fix sau đó quét lại"
+
+### Bước tiếp theo — refactor định danh Detail từ `int` sang `string`
+Đây là thay đổi lan rộng, phải làm MỘT LẦT cùng mục 3:
+- `ExtractDetailNumberFromText` → trả `string` (số + hậu tố chữ), chuẩn hoá: lowercase + bỏ space.
+- `DetailTitleHit.Number` · `DetailZone.Number` · `FrameDetailMap.FrameNumber` ·
+  `ResolveDetailForBlock` · `MostFrequent` · `VoteDetailNumber` · đánh số tự động · `BuildDetailName`
+  → đổi `int` sang `string` theo.
+- Thêm cảnh báo **"nhiều Det trong cùng 1 miền mà không có vạch `Mechanical-AM_7`"** + highlight
+  (dùng lại `ShowHighlight` vừa viết — transient, đúng nhu cầu "highlight lên để user fix").
+- Sort cột theo số rồi tới hậu tố (`ExtractLeadingNumber` hiện có đã sort theo số, cần thêm tie-break
+  hậu tố để `Det.3` đứng trước `Det.3m`).
+
+---
+
+## Session 2026-08-14C — USER TRẢ LỜI TOÀN BỘ 12 CÂU HỎI → spec đã đủ để code
+
+> **Vẫn CHƯA CODE.** Session này chốt nốt phần còn treo của A/B. Sau session này chỉ còn **1 điểm**
+> chưa rõ (xem cuối bài). Đọc session này TRƯỚC, A/B chỉ còn giá trị tham chiếu chi tiết.
+
+### ✅ Quyết định đã chốt
+
+| # | Câu hỏi | Quyết định của user |
+|---|---|---|
+| 1 | Công thức `Total fitting` | **`Σ(qty × QTY of Det.)` — cách hiểu ban đầu ĐÚNG.** Số lệch chỉ vì ảnh chụp thiếu cột. |
+| 2 | `QTY of Det.` lấy đâu | Từ **tab Detail Manager** — user quản lý Detail ở đó |
+| 3 | `(T)` / `(Z)` | Là **tên Item**. Thêm trường `item` vào database; chỗ nhập tên Item + tên Project đặt ở **Detail Manager** |
+| 4 | Merge trùng container | Các user làm bản vẽ KHÁC nhau nên hiếm khi trùng. Trùng ⇒ **cảnh báo + cửa sổ so sánh 2 bên kèm timestamp**, leader tự quyết. KHÔNG tự cộng dồn, KHÔNG tự lấy bản mới |
+| 5 | Ghi đè hay versioning | **Upsert**: đã có ⇒ sửa, chưa có ⇒ tạo mới. Bắt buộc có `createdDate` + `modifiedDate`. KHÔNG giữ lịch sử phiên bản |
+| 6 | Lưu số nào | **Số đang hiện trên palette** (đã sửa tay + đã renumber). Bấm Save ⇒ **hỏi xác nhận**, đồng ý thì **ghi đè** dữ liệu DB cũ. Trách nhiệm thuộc user: "cảm thấy ok thì lưu và chấp nhận kết quả đó" |
+| 7 | Nguồn dữ liệu gốc | **JSON là gốc.** Palette = UI · JSON = database · bản vẽ = client |
+| 8 | Tập dòng form Equipment | **Từng panel**: fitting bắt buộc thuộc dự án, lấy từ Fitting Manager (DB = json của bản vẽ đó). **Tổng hợp nhiều panel**: lấy từ các json rồi merge |
+| 9 | Tên file | **`db_<projectname>_<drawingname>.json`** — theo BẢN VẼ, không theo panel (1 bản vẽ có nhiều panel) |
+| 10 | Cột `Ref.` | **Bỏ qua / để trống** |
+| 11 | `BomPreviewWindow` | (giải thích lại — xem dưới, chưa quyết) |
+| 12 | Save To DB thủ công/tự động | **Bấm nút mới ghi.** Trước đó user làm việc trên palette và lưu vào **NOD của bản vẽ như hiện tại** |
+
+### 🔑 Mô hình 3 tầng SAU KHI CHỐT (câu 7 + 12 ghép lại)
+
+Đây là điểm quan trọng nhất, giải luôn nút thắt "Đang treo — mục 1" tồn từ session AE:
+
+```
+Bản vẽ (client)  ──scan──▶  Palette (UI)  ──[Save To DB]──▶  db_<project>_<drawing>.json  (DATABASE — gốc)
+                                 │                                        │
+                            NOD/Xrecord                              Tab Database
+                       (nháp, per-drawing,                      đọc / merge nhiều json
+                        lưu liên tục như hiện tại)              → tổng hợp cả dự án → Excel pivot
+```
+
+- **NOD = bản nháp đang làm dở** của một bản vẽ, ghi liên tục, KHÔNG phải nguồn tổng hợp.
+- **JSON = bản đã chốt**, chỉ ghi khi user bấm `Save To DB` và xác nhận. Đây mới là nguồn sự thật.
+- `FittingCatalog.json` (thư viện item theo Project Folder) **vẫn giữ vai trò cũ** — thư viện item,
+  không phải nơi chứa kết quả quét.
+
+### Schema JSON — CẬP NHẬT so với session B
+
+```jsonc
+{
+  "schemaVersion": 1,
+  "project":  { "name": "...", "code": "..." },
+  "item":     { "name": "T" },                    // ⇦ MỚI (câu 3) — "T"/"Z"; nhập ở Detail Manager
+  "drawing":  { "fileName": "6D-03.dwg", "author": "...",
+                "createdDate": "...", "modifiedDate": "..." },   // ⇦ câu 5
+
+  "items": [ /* như session B */ ],
+
+  "containers": [
+    { "kind": "Panel",  "name": "6D-16P", "multiplier": 1,
+      "createdDate": "...", "modifiedDate": "...",              // ⇦ câu 5, theo TỪNG container
+      "lines": [ { "partId": "400259248", "qty": 2, "pos": "002", "manualQty": true } ] },
+    { "kind": "Detail", "name": "Det.1",  "multiplier": 9,      // ⇦ multiplier lấy từ Detail Manager
+      "createdDate": "...", "modifiedDate": "...",
+      "lines": [ { "partId": "400258820", "qty": 4, "pos": "046" } ] }
+  ]
+}
+```
+Tên file: `db_<projectname>_<drawingname>.json`, đặt cạnh file .dwg.
+`Total fitting` (form Hull) = `Σ(line.qty × container.multiplier)` trên mọi Detail — **không lưu vào
+JSON**, tính lúc export.
+
+### Việc phát sinh ở tab Detail Manager (câu 2 + 3)
+
+Tab hiện có (`Views/FittingManagement/DetailManagerView.xaml`): nút `Get Detail`, grid
+`No | Detail | Fittings`, pane Properties. **Phải bổ sung:**
+- Ô nhập **Project name** + **Item name** (`T` / `Z`) — ghi vào `project` / `item` của JSON.
+- Cột **`QTY of Det.`** sửa được trên `GridDetails` → ghi vào `containers[].multiplier`.
+  Mặc định 1. Đây chính là hàng đầu của form Hull khi export.
+
+### Câu 11 — giải thích lại (user hỏi)
+
+`BomPreviewWindow` là **cửa sổ rời** (Window), không phải tab. Nó chỉ được mở từ 2 nút
+`BtnOpenEquipmentBom` / `BtnOpenHullBom` nằm trong `FittingHandleView` — mà `FittingHandleView`
+**không còn được `AddVisual` vào palette** (xem `Commands/PaletteManager.cs:165-169`: chỉ còn
+Detail Manager · Fitting Manager · Export BOM · Properties · Block Utilities).
+
+⇒ File vẫn build, code vẫn chạy được, nhưng **không có nút nào trong app mở được nó nữa** — code chết.
+
+**✅ USER ĐÃ GẬT (2026-08-14):** sau khi port xong chức năng sang tab Export BOM thì **XOÁ cả
+`BomPreviewWindow.xaml(.cs)` lẫn `FittingHandleView.xaml(.cs)`**. Port trước, xoá sau — không xoá
+trước rồi mất chỗ đối chiếu.
+
+### ✅ Câu cuối — merge khác Item: GỘP CHUNG (user chốt)
+
+> "Do trong json có trường item, nên **cứ gộp thôi**. Các json sẽ có trường thông tin giống nhau, cơ
+> bản sẽ có: projectname, item, panel, detail, fitting metadata…"
+
+⇒ **Merge = nối phẳng thành MỘT tập dữ liệu duy nhất**, không tách theo Item. `item` chỉ là **một
+chiều (dimension) của pivot**, cùng hạng với project / panel / detail — tách sheet `(T)` / `(Z)` là
+việc của **bước export**, do user chọn lúc xuất, KHÔNG phải việc của bước merge.
+
+Điều này đơn giản hoá hẳn thiết kế: mô hình dữ liệu sau merge chính là một **fact table**
+
+```
+projectName | item | containerKind (Panel/Detail) | containerName | multiplier | partId | qty | pos
+```
+
+Mọi form export đều là pivot trên bảng này:
+- **Form Hull**   → lọc `kind=Detail`, hàng = fitting, cột = `containerName`, thêm hàng `QTY of Det.`
+  (= `multiplier`) và cột `Total fitting` (= `Σ qty × multiplier`)
+- **Form Equipment** → lọc `kind=Panel`, hàng = fitting, mỗi panel = cặp cột `Qty` + `Pos`
+- **Tách `(T)`/`(Z)`** → chỉ là lọc theo `item` rồi xuất thành 2 sheet
+
+⇒ Nên viết **MỘT** hàm pivot dùng chung cho cả 2 form + `WriteXlsx` đã có, thay vì 2 nhánh dựng bảng
+riêng như `RebuildHullTable` / `RebuildBomTable` hiện nay.
+
+### 🟢 SPEC ĐÃ ĐỦ ĐỂ CODE — không còn câu hỏi treo
+
+---
+
+## Session 2026-08-14B — CHỐT KIẾN TRÚC DATABASE: JSON cạnh file CAD + tab Database (merge) + export pivot
+
+> **Vẫn CHƯA CODE.** Session này trả lời câu hỏi số 1 của Session 2026-08-14A ("database là cái gì?")
+> và bổ sung 2 yêu cầu mới (tab Database, export pivot). Ghi để làm sau.
+
+### Yêu cầu nguyên văn của user
+> "sẽ có file json được lưu cùng vị trí với file cad làm việc với tên có định dạng **"db+tên file cad
+> .json"** coi như database đủ tính năng CRUID và được **đồng bộ với Palette - Drawing**. khi kết thúc
+> phiên làm việc, lúc mở cad mới sẽ **load json lên và so sánh với drawing**, palette sẽ là hiển thị
+> UI làm việc của user kết nối drawing và database json. bổ sung **tab Database** dùng để đọc json
+> hoặc để **gộp các file json** lại, ví dụ nhiều users làm cùng dự án, mỗi người phụ trách một phần,
+> sau đó leader sẽ cần merge dữ liệu lại để tổng hợp. về cơ bản json chỉ cần lưu thông tin **dự án
+> nào, item nào, fitting manager, panel nào có fittings gì, các detail nào có fittings nào, số lượng
+> fitting đó là bao nhiêu**. do các trường dữ liệu là tương đồng nên khi merge lại cũng sẽ ra được cho
+> cả dự án, có thể **export sang excel dạng pivot table** để show theo form fitting in panel, fittings
+> in hull."
+
+### ✅ ĐÃ CHỐT — trả lời câu hỏi 1 của session A
+
+**Database = file JSON đặt CẠNH file .dwg**, tên `db<tên file cad>.json`.
+→ Đây là tầng lưu trữ **THỨ BA**, khác 2 tầng đang có:
+
+| Tầng | Phạm vi | Nội dung |
+|---|---|---|
+| NOD/Xrecord (`FittingCatalogStore`) | 1 bản vẽ | Catalog fitting của bản vẽ đó (Fitting Manager) |
+| `FittingCatalog.json` (`ActiveProjectContext`) | 1 Project Folder | Thư viện item + `ProjectPosNum` |
+| **`db<dwg>.json` (MỚI)** | 1 bản vẽ, **merge được lên cả dự án** | **Kết quả QUÉT**: panel/detail nào có fitting gì, số lượng bao nhiêu |
+
+Điểm mấu chốt: `BomScanCache` hiện là **RAM, mất khi thoát AutoCAD**. File JSON này chính là bản
+**bền hoá** của cache đó — nút `Save To DB` (màu orange, góc trên phải tab Export BOM) ghi ra file này.
+
+### Cấu trúc JSON đề xuất (bám đúng 6 thứ user liệt kê)
+
+```jsonc
+{
+  "schemaVersion": 1,
+  "project":  { "name": "...", "code": "...", "folder": "..." },
+  "drawing":  { "fileName": "6D-03.dwg", "savedAt": "2026-08-14T10:00:00Z", "author": "..." },
+
+  // "item nào" — snapshot thuộc tính để merge xong vẫn đọc được mà không cần mở lại dwg gốc
+  "items": [
+    { "vaultName": "CAS-0006974", "partId": "400259248", "xClass": "Sliding unit assy.",
+      "description": "4 sheave wire D16", "uom": "pcs", "projectPosNum": "002",
+      "isAccessory": false, "parentPartId": null, "sortOrder": 1 }
+  ],
+
+  // "panel nào có fittings gì" + "detail nào có fittings nào" — CÙNG một cấu trúc, chỉ khác kind
+  "containers": [
+    { "kind": "Panel",  "name": "6D-16P", "multiplier": 1,
+      "lines": [ { "partId": "400259248", "qty": 2, "pos": "002", "manualQty": false } ] },
+    { "kind": "Detail", "name": "Det.1",  "multiplier": 9,   // ⇦ hàng "QTY of Det." của form Hull
+      "lines": [ { "partId": "400258820", "qty": 4, "pos": "046", "manualQty": false } ] }
+  ]
+}
+```
+
+Vì sao tách `items` / `containers`: **merge nhiều file = union `items` (khử trùng theo Part ID) +
+nối `containers`**. Tên container là duy nhất trong dự án (`6D-16P`, `Det.3m`), nên gộp không đụng
+nhau; trùng tên ⇒ báo xung đột cho leader chọn (xem "Còn phải chốt" bên dưới).
+
+`multiplier` là **bắt buộc**: form Hull có hàng `QTY of Det.` (Det.1 = 9, Det.2 = 7, Det.3m = 4…),
+tức 1 Detail lặp lại N lần trên tàu. Dữ liệu này **hiện KHÔNG có ở đâu trong code base** — phải thêm
+đường nhập (mặc định 1, user sửa được).
+
+### Hai form export phải sinh ra được (file mẫu đã có trong repo)
+
+**A. `fittings-in-hull-exported-data.md`** — sheet `FittingInHull`:
+```
+hàng đầu:  | QTY of Det. | 9 | 7 | 1 | 4 | 1 | ...        ⇦ multiplier từng Detail
+cột:       POS. | Vault name | Part ID | X.Class | Description | Total fitting | Ref. | Det.1 | Det.2 | ...
+ô rỗng:    ghi "-" (không để trắng)
+```
+So với `RebuildHullTable` hiện tại: **thiếu 3 thứ** — hàng `QTY of Det.`, cột `Total fitting`, cột `Ref.`.
+
+**B. `fittings-in-equipment-exported-data.md`** — sheet `FittingInPanel`:
+```
+cột: Vault Name | Part ID | XClass | Description | No. | <panel> | Pos | <panel> | Pos | ...
+```
+So với `RebuildBomTable` (Equipment) hiện tại: **thiếu cột `No.`** (số thứ tự dòng), và header cột Qty
+là **tên panel trần** (`6D-16P`) chứ không phải `"6D-16P Qty"`.
+⚠️ Quan trọng: file mẫu có **những dòng qty rỗng hoàn toàn** (vd `CAS-0048379`, `CAS-0050881`) ⇒ tập
+dòng lấy từ **danh sách item của dự án**, KHÔNG phải chỉ từ dữ liệu quét được. Code hiện tại chỉ dựng
+dòng từ `data` đã scan nên sẽ thiếu các dòng này.
+⚠️ Ảnh chụp Excel cho thấy các sheet `FittingInPanel (T)` / `FittingInPanel (Z)` / `Part BOM (T)` /
+`Part BOM (Z)` — có **biến thể (T) và (Z)**, chưa rõ là gì.
+
+### Việc phải làm (bổ sung vào danh sách 7 bước của session A)
+
+8. **`Models/FittingManagement/FittingBomDatabase.cs`** — POCO đúng schema trên (KHÔNG import AutoCAD).
+9. **`Services/FittingManagement/Database/FittingBomDatabaseService.cs` + `IFittingBomDatabaseService`**
+   — CRUD: `Load(dwgPath)` / `Save` / `Upsert(container)` / `Delete(container)` / `Merge(files)`.
+   Đường dẫn: `Path.Combine(Path.GetDirectoryName(dwgPath), "db" + Path.GetFileNameWithoutExtension(dwgPath) + ".json")`.
+   Dùng `Newtonsoft.Json` (đã có sẵn trong project, xem `MasterLibrary.cs`).
+10. **Nút `Save To DB`** (orange, góc trên phải tab Export BOM) → `Upsert` các container vừa quét.
+11. **Load + so sánh khi mở bản vẽ** — hook `DocumentManager`, đọc JSON, đối chiếu với kết quả quét.
+    **Tái dùng pattern drift đã có**: `Models/FittingManagement/FittingDrift.cs` +
+    `Views/FittingManagement/TableDriftDialog.xaml` (đang dùng cho Fitting Table vs Drawing) — cùng
+    bài toán "dữ liệu lưu vs bản vẽ thật lệch nhau", không viết lại từ đầu.
+12. **Tab `Database` mới** trên palette — `Views/FittingManagement/DatabaseView.xaml`, thêm vào
+    `Commands/PaletteManager.cs` (hiện là dòng 165–169).
+    ⚠️ **CLAUDE.md §9: "Thứ tự tab KHÔNG đổi sau deploy"** — AutoCAD nhớ index theo GUID ⇒ tab mới
+    phải `AddVisual` **CUỐI CÙNG**, sau `Block Utilities`. Chức năng: mở/đọc 1 file json · chọn nhiều
+    file json → Merge → xem bảng tổng hợp cả dự án · Export Excel 2 form A/B.
+13. **Export pivot** — tái dùng `WriteXlsx` (OpenXML tự ghi zip, không cần Excel/COM) đã có trong
+    `BomPreviewWindow.xaml.cs:927`. Chỉ cần dựng đúng ma trận 2 form ở trên.
+
+### ❓ Còn phải chốt trước khi code
+
+1. **Tên file chính xác**: `db6D-03.json` hay `db_6D-03.json`? (user viết `"db+tên file cad .json"`)
+2. **`Total fitting` tính thế nào?** Thử ngược từ file mẫu **KHÔNG khớp** với công thức
+   `Σ(qty × multiplier)`: dòng POS.46 → tính ra 92 nhưng file ghi **184**; POS.51 chỉ có Det.5 = 4
+   (×1) nhưng ghi **12**. ⇒ file mẫu đang **cắt bớt cột Detail** (còn Detail khác không hiện), hoặc
+   có hệ số khác. **Phải hỏi user công thức thật.**
+3. **Cột `Ref.`** (vd `73-45513`) — nhập tay hay lấy từ đâu?
+4. **`QTY of Det.` nhập ở đâu?** Chưa có chỗ nào trong app; đề xuất cho sửa ngay trên hàng đầu bảng
+   Hull, lưu vào `containers[].multiplier`.
+5. **Biến thể `(T)` / `(Z)`** trong các sheet Excel là gì? Cần thêm trường phân loại trong JSON không?
+6. **Merge trùng tên container** (2 user cùng scan `6D-16P`): lấy file mới nhất · cộng dồn · hay hỏi?
+7. Các câu 2/3/4 của Session 2026-08-14A vẫn **chưa trả lời** (khóa bản ghi & ghi đè/versioning · lưu
+   số quét hay số sửa tay · đối chiếu NOD hay `FittingCatalog.json`).
+
+---
+
+## Session 2026-08-14A — GHI NHẬN YÊU CẦU (chưa code): đưa BomPreviewWindow lên palette + nút "Save To DB"
+
+> **Trạng thái: CHỈ ĐỌC HIỂU & GHI SPEC.** User nói rõ *"hãy đọc hiểu và ghi nhớ, lưu vào session để
+> giải quyết sau"*. Chưa sửa 1 dòng code nào trong session này.
+
+### Yêu cầu nguyên văn của user
+> "đây là cấu trúc scan fittings in equipment và scan fittings in hull dạng winform, position sẽ được
+> renumber. đọc lại code base phần này và áp dụng sang để hiển thị trên palette thay vì winform.
+> ở palette Export BOM thiết kế 1 nút **Save To DB** ở góc trên cùng bên phải màu **orange**, để mỗi
+> khi làm việc quét fittings cho panels, cho frame để xác định fittings trong detail thì sẽ save lên
+> database để phục vụ tổng hợp fitting BOM sau này (xem export BOM ở code base đã có)."
+
+Kèm 2 ảnh chụp cửa sổ **Hull BOM Export** và **Equipment BOM Export** — chính là
+`Views/FittingManagement/BOM/BomPreviewWindow.xaml(.cs)` đang có sẵn trong repo (không phải repo
+ngoài). Ảnh khớp đúng: Hull có cột `POS. | Vault name | Part ID | X.Class | Description | Det. N`;
+Equipment có cột `Vault name | Part ID | X.Class | Description | <panel> Qty | <panel> Pos` với ô Pos
+nền vàng, đáy có `Auto-Assign Positions` / `Sync Pos to CAD` / `Export to Excel`.
+
+### Bản đồ code liên quan (đã đọc trong session này)
+
+| Vai trò | File | Ghi chú |
+|---|---|---|
+| Cửa sổ "winform" cần port | `Views/FittingManagement/BOM/BomPreviewWindow.xaml(.cs)` (1054 dòng) | Window rời, mở từ `FittingHandleView` (tab **đã gỡ khỏi palette** ở Phase 3 ⇒ hiện gần như không còn lối vào) |
+| Tab đích trên palette | `Views/FittingManagement/ExportBomView.xaml(.cs)` (706 dòng) | Đăng ký ở `Commands/PaletteManager.cs:167` — tab thứ 3 |
+| Cache scan cộng dồn | `Services/FittingManagement/BOM/BomScanCache.cs` | RAM-only, key `"<tên bản vẽ>\|<mode>"`, `MergeScan` / `GetMerged` / `ClearAll` / manual-qty |
+| Logic quét | `Services/.../BOM/FittingManagementService.BomInterface.cs` (Hull) · `BomStructure.cs` (Equipment/Panel) | Mỗi hàm có 2 overload: tự prompt, và nhận sẵn `PromptSelectionResult` (bản `ExportBomView` đang dùng) |
+| Nhập số tay | `Views/FittingManagement/BOM/QtyInputWindow.cs` | double-click ô Qty → ô chuyển **vàng** |
+| Chia miền Detail trong khung A1 | `Utilities/FittingManagement/FittingFrameRegions.cs` | file mới, chưa commit |
+
+### Khác biệt then chốt giữa 2 màn hình (phải xử lý khi gộp — ĐÂY LÀ PHẦN KHÓ)
+
+|  | `BomPreviewWindow` (cần port) | `ExportBomView` (tab hiện tại) |
+|---|---|---|
+| Kiểu bảng | **Ma trận** `DataTable` cột động (mỗi Detail/Panel = 1 cột Qty, Equipment thêm cột Pos) | **Danh sách phẳng** `List<BomScanRow>`, cột cố định |
+| Chế độ | Hai cửa sổ riêng theo `BomMode.Hull` / `.Equipment`, chọn trước khi mở | **Tự đoán** theo selection (có block tên `A1` ⇒ Hull) — `PickScanSelection` |
+| Cộng dồn nhiều lần scan | Có (`BomScanCache.MergeScan`) | **KHÔNG** — mỗi lần Scan ghi đè `_lastScan` |
+| Lọc dữ liệu | `FilterByProjectCatalog` (JSON theo Project Folder) — **loại trong im lặng** | Đã BỎ lọc (session AS): giữ hết, **tô đỏ** dòng không có trong NOD (`IsUnknown`) |
+| Nguồn Position | Hull: `OverlayHullPositions` từ `FittingCatalog.json` (khớp theo CAS) · Equipment: `BtnAutoBalloon_Click` renumber `001,002,…` theo `BuildCatalogOrderMap()` | Chỉ hiển thị `ProjectPosNum ?? Position`, **không renumber** |
+| Ghi ngược CAD | `BtnSyncPosToCad_Click` → ghi attribute `POS_NUM` theo `InstanceHandles` (chỉ Equipment) | Không có |
+| Xuất | `.xlsx` 2 sheet, OpenXML tự ghi zip (không cần Excel/COM) | `.csv` cạnh file dwg |
+| Sửa Qty tay | double-click → `QtyInputWindow`, ô vàng, nhớ trong `BomScanCache` | Không có |
+
+⚠️ **Xung đột nguồn dữ liệu chưa chốt:** `BomPreviewWindow` bám `FittingCatalog.json` theo Project
+Folder (`ActiveProjectContext`), còn `ExportBomView` đã chuyển sang **NOD trong bản vẽ**
+(`FittingCatalogStore`). Đây đúng là việc "Đang treo — mục 1" ở đầu file. Port sang palette **phải
+quyết dứt điểm dùng nguồn nào**, nếu không sẽ lặp lại lỗi "lọc sạch dữ liệu, BOM ra trắng".
+
+### Việc phải làm (khi bắt tay code)
+
+1. **Port bảng ma trận lên tab Export BOM** — thay `GridBom` (danh sách phẳng) bằng `DataGrid`
+   `AutoGenerateColumns` + `DataTable` cột động; giữ `AutoGeneratingColumn` với binding kiểu indexer
+   `[tên cột]` (bắt buộc: cột `X.Class` / `POS.` / `Det. 1` có dấu chấm, bind thường sẽ ra ô RỖNG).
+2. **Giữ nguyên 2 form** Hull / Equipment; mode vẫn tự đoán theo selection như `PickScanSelection`.
+3. **Cộng dồn nhiều lần scan** — nối `ExportBomView` vào `BomScanCache.MergeScan/GetMerged`, kèm nút
+   `Clear All`.
+4. **Renumber Position** — mang `BtnAutoBalloon_Click` (Equipment) + `OverlayHullPositions` (Hull)
+   sang; giữ `Sync Pos to CAD` chỉ hiện ở Equipment.
+5. **Sửa Qty tay** (`QtyInputWindow` + ô vàng) và **Export to Excel** (`WriteXlsx`) — bê nguyên.
+6. **Nút `Save To DB`** — mới hoàn toàn:
+   - Vị trí: **góc trên cùng bên phải** của tab Export BOM · màu **orange** (đề xuất `#FFE07B00`
+     nền / chữ trắng, thêm style `ToolbarAccentButtonStyle` vào `FittingStyles.xaml`).
+   - Hành vi: mỗi lần quét xong 1 panel / 1 khung Detail thì **ghi kết quả lên database** để sau này
+     tổng hợp BOM toàn dự án (không phải chỉ 1 bản vẽ như `BomScanCache` — cache đó là RAM, mất khi
+     thoát AutoCAD).
+7. **Dọn `BomPreviewWindow`** sau khi port xong — nó chỉ còn được gọi từ `FittingHandleView` (tab đã
+   gỡ). Giữ hay xoá: chờ user chốt.
+
+### Câu hỏi PHẢI hỏi user trước khi code
+1. **"Database" là gì?** Repo hiện KHÔNG có tầng DB thật — chỉ có `FittingCatalog.json` (per Project
+   Folder) và NOD/Xrecord (per bản vẽ). Cần chốt: file JSON/SQLite dùng chung ở Project Folder, hay
+   SQL Server, hay window "Database" đã có?
+2. **Khóa định danh 1 bản ghi** khi save: `(Project, Drawing, Detail/Panel, Part ID, Vault Name)`?
+   Save lại cùng 1 Detail thì **ghi đè** hay **thêm phiên bản mới**?
+3. **Save To DB lưu số nào** — số quét được, hay số đã sửa tay (ô vàng) + Position đã renumber?
+4. Nguồn catalog dùng để đối chiếu: **NOD (bản vẽ)** hay **FittingCatalog.json (project)**? (xem
+   xung đột ở trên)
+
+### Ghi chú API (đã xác nhận lại trong session này)
+- `DataGrid` bind cột `DataTable` có dấu chấm ⇒ PHẢI dùng indexer `[X.Class]`, và gán lại
+  `SortMemberPath` bằng tên cột thật, nếu không sort hỏng.
+- Không commit ô qua cơ chế edit của `DataGrid` với cột bind indexer — `BindingGroup` ném
+  `NullReferenceException` và **tắt cả AutoCAD** (đã gặp thật). Ghi thẳng vào `DataRow`.
+- Không set `cell.Background` trực tiếp: local value dính lại khi `DataGrid` tái dùng container lúc
+  cuộn → dòng khác vàng oan. Dùng binding + converter rồi `UpdateTarget()`.
+
+---
+
 ## Session 2026-08-13AP — Phát hiện: Virtual Item ĐÃ có đường vào NOD, không cần code thêm
 
 User chốt nguyên tắc: *"nguyên tắc Fitting Manager là để quản lý các fittings cho dù là loại block
@@ -235,6 +1388,279 @@ xuất hiện trong Fitting Manager ngay khi Add đúng qua nút "Add ▾ → Ad
 sửa gì thêm. Item cũ cần thấy trong Fitting Manager thì Add lại thủ công qua đúng nút này.
 
 **Không có file nào bị sửa ở mục này** — chỉ là phát hiện qua đọc code, không phải bug cần vá.
+
+---
+
+## Session 2026-08-13AT — Scan BOM rất chậm: rà logic, thêm cache cho một lần quét
+
+User báo quét fitting trong block Panel / khung A1 **rất chậm**. Rà từng vòng lặp, đếm số lần gọi các
+phép đắt tiền — tìm ra 4 nguồn, trong đó **1 nguồn do chính session AR gây ra**.
+
+### Nguồn chậm
+
+**1. `Entity.Bounds` bị tính lại hàng chục nghìn lần (nặng nhất).**
+`Bounds` trên `BlockReference` KHÔNG phải đọc trường có sẵn — AutoCAD phải duyệt cả cây định nghĩa
+block để tính bao hình. Block Panel/Detail ở đây lồng nhiều tầng nên mỗi lần gọi là một lần duyệt sâu.
+Mà CÙNG một block bị hỏi Bounds 4–5 lần cho MỖI khung:
+
+| Chỗ gọi | Số lần |
+|---|---|
+| `ResolveDetailMaps` → lọc `blocksInFrame` | khung × block |
+| `CollectDetailLabels` (session AR) | khung × block-trong-khung |
+| Vòng chính `foreach (innerBlk in allSpaceBlocks)` → `GetEntityCenter` | khung × block |
+| `ExtractFittingsFromBlock` → `blkRef.Bounds` (2 lần: tâm + điểm chèn) | khung × block |
+
+8 khung × 800 block ⇒ ~30.000 lần duyệt cây cho dữ liệu **không hề đổi** (quét là thao tác chỉ-đọc).
+
+**2. `FindCatalogItemByBlockName` quét tuyến tính + `Split(';')` mỗi lần.**
+Gọi 3–4 lần cho mỗi block (`ResolveEffectiveBomType`, log `SKIP-BOMTYPE`, log `OUT-OF-FRAME`, tra
+`mainCatItem`). Catalog 500 item × vài nghìn block ⇒ hàng triệu mảng rác từ `Split`.
+
+**3. `GetEffectiveName`** — với dynamic block phải mở thêm `DynamicBlockTableRecord`; cũng gọi lặp
+nhiều lần cho cùng một block.
+
+**4. 🔴 Regression của session AR:** `TryBuildZonesByRegion` duyệt **toàn bộ model space** để nhặt vạch
+ngăn top-level — nhưng đặt TRONG vòng lặp khung, nên lặp lại nguyên vẹn cho **từng khung**.
+
+### Đã sửa — cache sống đúng một lần Harvest
+
+`BeginHarvestCache(catalog)` / `EndHarvestCache()` (trong `finally`) bao quanh cả 2 hàm Harvest:
+- `_boundsCache` — `Dictionary<ObjectId, Extents3d?>`, nhớ cả kết quả "không có bounds" để khỏi thử
+  lại entity hỏng. `GetEntityCenter` dùng chung qua `CachedBounds`.
+- `_nameCache` — `CachedName(tr, br)` thay `FittingBlockUtility.GetEffectiveName` ở **9 chỗ nóng**.
+- `_catalogIndex` — `Dictionary<string, CatalogItem>` dựng MỘT lần (đã tách sẵn `';'`), tra O(1).
+  `FindCatalogItemByBlockName` giữ nguyên đường tuyến tính khi cache chưa mở nên các caller khác
+  không đổi hành vi.
+- `_topLevelSeparators` — vạch ngăn top-level quét một lần, mọi khung dùng lại (vá regression AR).
+
+An toàn vì quét là chỉ-đọc, không có gì bị sửa giữa chừng.
+
+### Đo được bao nhiêu — thêm số liệu vào log
+
+Thêm `Stopwatch` cho cả 2 hàm, ghi cuối mỗi lần quét:
+`SCAN HULL xong trong N ms — M record thô.` / `SCAN PANEL xong trong N ms — M record thô.`
+⇒ lần sau không phải đoán "chậm", có con số so sánh trước/sau.
+
+### Còn tồn (CHƯA sửa — chờ đo thực tế rồi mới quyết)
+
+`LogUncountedCatalogBlocks` (thuần chẩn đoán, chạy cuối `HarvestInterfaceBom`) duyệt **toàn bộ model
+space LẦN THỨ HAI**, mỗi block top-level lại đệ quy hết cây con qua `CollectBlockNamesInSubtree`.
+Hiện nó thoát sớm khi catalog rỗng (`wanted.Count == 0`) nên với catalog trống thì vô hại; catalog đầy
+thì đây gần như là **nhân đôi thời gian quét**. Chưa đụng vì nó là công cụ chẩn đoán đang có giá trị
+thật — chờ số liệu Stopwatch xem nó chiếm bao nhiêu rồi mới quyết bỏ hay chuyển sang tuỳ chọn.
+
+### Trạng thái
+- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_195209.dll`
+- Test: **45/45 pass**
+- **CHƯA đo trong AutoCAD** — đọc dòng `SCAN HULL/PANEL xong trong N ms` trong log để so sánh.
+
+---
+
+## Session 2026-08-13AS — Scan ra rỗng: bỏ lọc-im-lặng, đổi sang HIỆN + CẢNH BÁO
+
+User báo 3 việc: (1) Scan Panel lẫn Scan A1 đều **không ra fitting nào** trên grid Export BOM;
+(2) miền cùng số Detail có được gộp chưa; (3) block fitting chưa có trong Fitting Manager có cảnh báo
+không — "công cụ cũng góp phần hỗ trợ người dùng kiểm tra".
+
+### (2) Miền trùng Detail — ĐÃ tự gộp sẵn, không cần làm gì
+
+Kiểm chứng bằng code: mỗi miền sinh tên qua `BuildDetailName(number, frameIndex)` → `"Det. 5#F0"`.
+Hai miền cùng số Detail trong CÙNG khung ra chuỗi **giống hệt nhau**, rồi `ConsolidateRawResults`
+gom theo `PanelName` và **cộng `Quantity`** ⇒ đã gộp. Gộp ở tầng ĐẶT TÊN + consolidation, không cần
+hợp nhất đa giác (vốn phức tạp mà không thêm giá trị gì). Khác khung thì `MergeFramesWithSameDetail`
+lo tiếp. Kết luận: thiết kế cũ đã tính tới, giữ nguyên.
+
+### (1)+(3) Cùng một gốc: công cụ đang LỌC BỎ TRONG IM LẶNG
+
+`ExportBomView` (từ session AJ) gọi `FilterByProjectCatalog` — chỉ giữ record khớp catalog **JSON của
+Project Folder**. Nhưng Fitting Manager đã chuyển sang **NOD trong bản vẽ** (session AP), và nút
+"Load Folder" cũng đã bị bỏ khỏi window Database (session AE). ⇒ JSON rỗng/cũ trong khi NOD đầy dữ
+liệu ⇒ **lọc sạch mọi dòng**, BOM ra trắng, user chỉ thấy con số "(N excluded)" mà không biết mất gì.
+
+Đây vừa là nguyên nhân khả dĩ nhất của (1), vừa chính là điều (3) phàn nàn: công cụ giấu thông tin
+thay vì giúp phát hiện lỗi.
+
+**Sửa — đổi hẳn nguyên tắc từ "lọc bỏ" sang "hiện ra + tô đỏ":**
+- Xoá `FilterByProjectCatalog` khỏi `ExportBomView` (không lọc bỏ dòng nào nữa).
+- `BomScanRow` thêm `IsUnknown` + `Status`. Đối chiếu với **NOD** (`FittingCatalogStore.ReadAll`, đúng
+  nguồn mà Fitting Manager dùng) trong `BuildRows`: không tra ra ⇒ `IsUnknown = true`.
+- `BomRowStyle` (XAML) tô **ĐỎ đậm** dòng đó + tooltip giải thích; Properties pane thêm dòng
+  **Status** (đỏ khi có vấn đề, "OK" khi bình thường).
+- Thanh trạng thái: `⚠ N row(s) NOT in Fitting Manager (in red) — add them so the data is complete.`
+
+⇒ Danh sách đỏ chính là **danh sách việc cần sửa**: fitting đã vẽ nhưng quên Add vào Fitting Manager.
+
+**Thêm chẩn đoán cho trường hợp BOM ra RỖNG** — triệu chứng mơ hồ nhất, trước đây không có manh mối
+nào. Nay hiện hộp thoại nói thẳng 2 nguyên nhân hay gặp nhất, kèm **đường dẫn file log**:
+1. Block thiếu attribute `BOM_TYPE`, hoặc không khớp chế độ quét (`ExtractFittingsFromBlock` chỉ đếm
+   khi `bomType == "DETAIL" || "HULL"`; Panel cần `EQUIPMENT`/`PANEL`) — Add qua tab Fitting Manager
+   sẽ tự ghi attribute này (`FittingRecordWriter.SyncAttributes`).
+2. Không pick trúng gì bên trong khung/panel đã chọn.
+
+Log đã có sẵn dòng `SKIP-BOMTYPE ...` và `OUT-OF-FRAME ...` cho từng block bị loại và lý do.
+
+### Trạng thái
+- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_195209.dll`
+- Test: **45/45 pass**
+- **CHƯA test trong AutoCAD.** Nếu Scan vẫn ra rỗng sau bản này ⇒ nguyên nhân KHÔNG phải bộ lọc, mà là
+  `BOM_TYPE` — đọc `SKIP-BOMTYPE` trong log để xác nhận.
+
+---
+
+## Session 2026-08-13AR — CHIA MIỀN THẬT trong khung A1 (planar graph) thay guillotine
+
+User gửi 4 ảnh bản vẽ thật + yêu cầu: trong khung A1 có nhiều vạch ngăn trên `Mechanical-AM_7` tạo
+các miền chứa Detail khác nhau; fitting có thể **lồng trong block detail** hoặc **thả tự do**; cần
+nhận diện miền → biết fitting thuộc Detail nào → tổng hợp đúng cho khung A1 được chọn. Kèm repo tham
+khảo `MCG_FittingClosedBoundary` (nguyenvananhtts-art) để bổ sung.
+
+### Vì sao guillotine cũ SAI — bằng chứng ngay trong ảnh user gửi
+
+`BuildDetailZones` cũ dùng guillotine: mỗi vạch cắt xuyên suốt cả khung theo X hoặc Y → lưới chữ nhật
+đều. Ảnh 1: cột trái chia ngang 2 phần (DETAIL EL.1 / EL.2), còn vùng phải là lưới 2 cột × 3 hàng ở
+cao độ KHÁC HẲN ⇒ guillotine đem vạch ngang vùng phải áp luôn cho cột trái, băm cột trái thành các
+dải không chứa nhãn Detail nào → fitting trong dải đó rơi về `frameNumber` mặc định → **đếm sai**.
+
+### Đã làm
+
+**1. `Utilities/FittingManagement/FittingFrameRegions.cs` (MỚI)** — chia miền bằng planar graph:
+4 tường từ biên khung + vạch ngăn → snap đầu mút ≤1mm vào biên → băm tại giao điểm → đồ thị phẳng →
+duyệt right-hand (cấm quay đầu) → bỏ mặt ngoài cùng. Kèm `FrameRegion.Contains` (ray casting).
+
+**Bốn điểm sửa so với repo gốc** (ghi rõ trong doc-comment của file):
+| Bản gốc | Ở đây |
+|---|---|
+| Tạo hàng nghìn `Line` DBObject không dispose, gọi `IntersectWith` qua COM | **Toán 2D thuần** (`FrameSeg`), giao đoạn bằng tích có hướng + chặn bbox trước |
+| Tra node bằng `FirstOrDefault` tuyến tính ⇒ O(n²) | **Lưới băm** O(1) |
+| Vòng duyệt đi vào cạnh đã thăm → thoát IM LẶNG, mất miền không dấu vết | Đếm `abandoned` và ghi vào log |
+| Khử trùng lặp chỉ theo diện tích ⇒ lưới ô đều nhau bị nuốt mất miền | Theo **centroid + diện tích** |
+
+**2. Thích ứng quan trọng với bản vẽ thật:** repo gốc chỉ quét vạch ngăn ở **model space**. Nhưng
+`CollectSeparatorCuts` hiện có đã ghi rõ *"khảo sát trước đó cho thấy top-level không có vạch nào,
+nên chắc chắn phải vào trong block"* ⇒ port nguyên si sẽ tìm ra **0 vạch**. Thêm
+`CollectSeparatorSegments` — đệ quy vào định nghĩa block, nhân dồn `BlockTransform`, tách Polyline
+thành từng cạnh, giữ **đoạn thẳng thật** (khác `CollectSeparatorsInBlock` cũ chỉ lấy bbox — bbox
+không diễn tả được vạch chỉ vắt nửa khung).
+
+**3. Biên khung** — `ResolveFrameBounds`: ưu tiên layer `AM_BOR` trong định nghĩa block (đúng mép
+khung vẽ), lùi về `GeometricExtents` nếu không có (user chốt phương án này).
+
+**4. Gán fitting vào miền** — user chốt: **theo vị trí block CHA** (giữ nguyên hành vi hiện tại),
+không tính vị trí thật từng fitting con. Thứ tự ưu tiên cũ giữ nguyên: tên block có số Det thì dùng
+luôn, không có mới xét hình học. `DetailZone` thêm field `Region` + method `Contains` tự chọn
+đa-giác/bbox nên nơi gọi không phải biết vùng đến từ đường nào. Fitting không rơi vào miền nào (nằm
+đúng trên vạch) giờ lấy miền có **tâm gần nhất** thay vì `zones[0]` tuỳ ý như trước.
+
+**5. `ExtractGeometricItems`** (linear item) cũng đổi sang lọc theo `DetailZone.Contains` — trước chỉ
+nhận `Extents3d`, để nguyên thì Virtual Item vẫn bị gán theo bbox trong khi block đã theo đa giác.
+
+**6. Guillotine GIỮ NGUYÊN làm đường lùi** — không xoá code đang chạy được. Chia miền thất bại
+(<2 miền, hoặc tổng diện tích phủ <50% khung ⇒ topology hở, tin vào đó là gán sai hàng loạt) thì
+`TryBuildZonesByRegion` trả `null` và rơi xuống guillotine như cũ. Lỗi bất kỳ cũng bắt và lùi, không
+làm chết cả lần quét.
+
+### Kiểm thử — điểm đáng giá nhất của thiết kế này
+
+`FittingFrameRegions` **không phụ thuộc AutoCAD API** (chỉ `System.*`) nên chạy được trong
+`PositionTest`. Đây là lần đầu phần lõi của một tính năng BOM được kiểm chứng **mà không cần mở
+AutoCAD** — đúng chỗ rủi ro nhất (thuật toán port từ repo 1-commit, chưa từng kiểm chứng thực chiến).
+
+Thêm 6 nhóm test (14 assertion), **tổng 45/45 pass**:
+- **Test 18 là bài quyết định** — tái hiện đúng ảnh 1: vạch dọc chia đôi + vạch ngang CHỈ ở nửa trái
+  → phải ra **3 miền** (trái-trên, trái-dưới, phải-nguyên). Guillotine ra 4 và cắt nhầm nửa phải.
+- Test 20: lưới 2×3 → 6 miền, tổng diện tích khớp khung.
+- Test 21: vạch vẽ hở 0.4mm không chạm biên → snap vẫn khép được thành 2 miền.
+- Test 19: điểm-trong-đa-giác rơi đúng miền, điểm ngoài khung không thuộc miền nào.
+
+### 🔴 Lỗ hổng phát hiện NGAY SAU khi làm xong — và đã vá (cùng session)
+
+User hỏi "kiểm tra thuật toán nhận diện detail thế nào" → soi lại chuỗi thì thấy **toàn bộ phần chia
+miền vừa viết có thể KHÔNG BAO GIỜ CHẠY**:
+
+```csharp
+var distinctNumbers = titles.Select(t => t.Number).Distinct()...;
+if (distinctNumbers.Count < 2) return wholeFrame;   // ← CỔNG
+var byRegion = TryBuildZonesByRegion(...);          // ← code chia miền nằm SAU cổng
+```
+
+`titles` chỉ đến từ `ReadDetailTitleBlocks` — đòi block **vừa có attribute vừa có tên chứa
+"DETAIL TITLE"**. Trong khi chuỗi xác định số Detail của CẢ KHUNG có tới 3 đường dự phòng (tên block,
+text), thì cổng này **không có đường nào**. Bản vẽ ghi nhãn bằng text/tên block ⇒ `MultiDetail=false`
+⇒ trả cả-khung-1-miền ngay ⇒ mọi fitting dồn về 1 số Detail — đúng cái bug cần sửa.
+
+Đáng chú ý: **đúng kiểu lỗi** mà SESSION_LOG của repo tham khảo từng ghi — *"điều kiện fallback
+`Count == 0` sai, khiến Case2/Case3 gần như không bao giờ chạy"*. Thuật toán đúng nhưng bị chặn ở cổng.
+
+**Đã vá** (user chốt phương án gom cả 3 nguồn): thêm `CollectDetailLabels` — gom nhãn Detail (số +
+toạ độ) từ **block DETAIL TITLE + tên block + text/MText**, dùng cho CẢ cổng `MultiDetail` LẪN việc
+bỏ phiếu số Detail cho từng miền. Chuỗi ưu tiên xác định số Detail của cả khung **giữ nguyên 3 bước**
+như cũ, không đụng. `DetailTitleHit` thêm field `Source` để log truy được nhãn đến từ đâu.
+
+### Cách kiểm tra trên bản vẽ thật (log `%APPDATA%\MCG_FittingManagement\plugin.log`)
+
+Sau `Scan Fittings` chọn khung A1, đọc theo thứ tự:
+1. `A1 FRAME[i] ... → số Det khung = X (nguồn: ...) | nhãn chia miền: N nhãn (a DETAIL TITLE, b tên
+   block, c text) → k số phân biệt [...] ⇒ ĐA-DETAIL, sẽ chia miền` — cho biết nhãn đọc được từ đâu
+   và cổng có mở không.
+2. `A1 FRAME[i] CHIA MIỀN: biên lấy từ ... | N vạch → M cạnh → K mặt kín → R miền | phủ X%` — biên lấy
+   từ `AM_BOR` hay bbox, có nhặt được vạch ngăn không.
+3. `A1 FRAME[i] MIỀN [...] area=... | n nhãn: Det.5×2 [text], ... → Det. 5` — từng miền nhận số nào và
+   **do nhãn nào bầu**.
+
+### Trạng thái
+- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_195209.dll`
+- Test: **45/45 pass** (trước là 31)
+- **CHƯA test trong AutoCAD** — 3 dòng log trên là công cụ kiểm chứng chính.
+
+---
+
+## Session 2026-08-13AQ — Polyline boundary cho Zoom & Highlight (thay vì zoom-tới-cả-container)
+
+User: "đọc session và triển khai tiếp" — lấy đúng ý tưởng đã ghi ở mục "💡 Ý TƯỞNG CHƯA LÀM" (nay đã
+xoá khỏi đầu file, nội dung chuyển vào đây) và triển khai, tự quyết 3 điểm còn để ngỏ.
+
+### Giải quyết 3 điểm "cần làm rõ" đã ghi lại trước đó
+
+1. **Toạ độ THẬT của entity lồng — tính được, dùng đúng công thức đã kiểm chứng trong chính
+   codebase.** `FittingExtents.cs` (dùng cho ô Views của Fitting Table) đã giải bài toán y hệt: đệ
+   quy vào block lồng, nhân dồn `nested.BlockTransform * toParent` TỪ TRONG RA, transform CẢ 4 GÓC
+   của `GeometricExtents` (không chỉ min/max — xoay hình chữ nhật thì 2 điểm đó không còn là góc
+   thật). Áp dụng lại chính công thức đó nhưng đổi mục đích: thay vì CỘNG DỒN mọi entity để đo bao
+   hình, đệ quy đi TÌM entity mang đúng handle trong `row.InstanceHandles` (dò từ (các) block Panel/
+   A1 user đã pick lúc Scan — `_lastScanContainers`), transform CHỈ 4 góc của entity đó → có toạ độ
+   world THẬT, dù bản thân `GeometricExtents` của nó chỉ là cục bộ theo hệ khối cha.
+2. **Cơ chế bắt ESC — không cần API đặc biệt, dùng lại pattern đã có sẵn trong chính codebase này.**
+   `InteractivePlaceBalloon()`/`MassAutoBalloon()` (đã dùng ở nút Place Balloon cùng tab) VÀ
+   `PickFeaturesFromCad()`/Scan Fittings (session AM) đều gọi `ed.GetSelection`/`ed.GetEntity` TRỰC
+   TIẾP từ WPF click handler — không qua `SendStringToExecute` như `InsertFittingTable` từng cần —
+   và đã CHẠY ỔN ĐỊNH. Suy ra: `ed.GetPoint` cũng gọi trực tiếp được. Dùng
+   `PromptPointOptions.AllowNone = true` rồi `ed.GetPoint(ppo)` — bất kỳ kết quả nào (Cancel=ESC,
+   OK=click, None=Enter) đều coi là "dismiss", chặn đồng bộ tới khi user làm gì đó rồi xoá polyline.
+3. **Layer riêng** — `MCG_ZoomHighlight_Temp`, tạo qua `FittingBlockUtility.CheckAndCreateLayer` có
+   sẵn (như mọi layer khác trong app), màu đỏ (ACI 1) cho nổi bật.
+
+### Luồng mới trong `BtnZoomToRow_Click`
+
+1. Thử floating trước (như AN/AO, không đổi) — có thì zoom + `SetImpliedSelection` thẳng lên CHÍNH
+   entity, không cần polyline (đây là kết quả đúng nhất, không có gì phải né).
+2. Không có floating ⇒ đệ quy `FindNestedCorners` từ mọi `_lastScanContainers` xuống tìm
+   `targetHandles`, nhân dồn `BlockTransform`. Tìm thấy ⇒ `DrawBoundary` (Polyline chữ nhật, đệm 5%
+   quanh bao hình world) ⇒ zoom + highlight CHÍNH polyline đó.
+3. Không tìm thấy corner nào (vd Harvest đã gộp `InstanceHandles` từ nhiều khung khác nhau qua
+   `MergeFramesWithSameDetail`, tr đang mở không còn khớp cấu trúc cây đã quét) ⇒ lùi tiếp về zoom
+   tới CẢ (các) container — hành vi cũ của AN/AO, giữ làm phương án cuối cùng.
+4. Có polyline tạm ⇒ chặn chờ `ed.GetPoint` (ESC/click/Enter đều được) ⇒ xoá polyline trong transaction
+   mới, clear implied selection.
+
+File: `Views/FittingManagement/ExportBomView.xaml.cs` (thêm `FindNestedCorners`,
+`AddTransformedCorners`, `CornersToExtents`, `SumExtents`, `DrawBoundary`; viết lại
+`BtnZoomToRow_Click`). Thêm `using Autodesk.AutoCAD.Colors;`.
+
+### Trạng thái
+- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_195209.dll`
+- Test: **31/31 pass**
+- **CHƯA test trong AutoCAD** — cần dữ liệu Panel BOM thật (nhiều tầng lồng) để xác nhận transform
+  chain tính đúng, và xác nhận `ed.GetPoint` chặn/nhả đúng khi bấm ESC từ WPF click handler.
 
 ---
 
@@ -278,7 +1704,7 @@ không tìm được instance floating nào. Không trỏ đúng TỪNG fitting 
 File: `Views/FittingManagement/ExportBomView.xaml.cs`.
 
 ### Trạng thái
-- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_170340.dll`
+- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_195209.dll`
 - Test: **31/31 pass**
 - **CHƯA test trong AutoCAD**.
 
@@ -340,7 +1766,7 @@ mà không cảnh báo. Công thức zoom (khung vuông có đệm, `PADDING=1.4
 File: `Views/FittingManagement/ExportBomView.xaml`/`.xaml.cs`.
 
 ### Trạng thái
-- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_170340.dll`
+- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_195209.dll`
 - Test: **31/31 pass**
 - **CHƯA test trong AutoCAD** — đặc biệt mục 3 (zoom floating vs cảnh báo nested) cần dữ liệu thật
   để xác nhận phân loại đúng.
@@ -374,7 +1800,7 @@ khiến nó tự hỏi lại TỪ ĐẦU. Tự gây ra bug, không phải hạn 
   không tên "A1" (dòng gán `a1Frames`), nên lỡ chọn lẫn block khác không làm sai kết quả.
 
 ### Trạng thái
-- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_170340.dll`
+- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_195209.dll`
 - Test: **31/31 pass**
 - **CHƯA test trong AutoCAD** — cần xác nhận chỉ còn đúng 1 prompt chọn khi Scan.
 
@@ -396,7 +1822,7 @@ vai trò "File Name" bên Fitting Manager — cột duy nhất giãn theo bề r
 File: `Views/FittingManagement/ExportBomView.xaml` (chỉ đổi XAML, không đụng code-behind).
 
 ### Trạng thái
-- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_170340.dll`
+- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_195209.dll`
 - Test: **31/31 pass**
 - **CHƯA test trong AutoCAD**.
 
@@ -426,7 +1852,7 @@ Luồng làm việc dự kiến sau fix: Scan (pick A1/Panel) → xem BOM trong 
 Properties hiện chi tiết fitting đó → Place Balloon.
 
 ### Trạng thái
-- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_170340.dll`
+- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_195209.dll`
 - Test: **31/31 pass**
 - **CHƯA test trong AutoCAD**.
 
@@ -456,7 +1882,7 @@ Folder; ở đây Scan vẫn phải chạy được cho user không dùng Projec
 File: `Views/FittingManagement/ExportBomView.xaml.cs`.
 
 ### Trạng thái
-- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_170340.dll`
+- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_195209.dll`
 - Test: **31/31 pass**
 - **CHƯA test trong AutoCAD** — cần bản vẽ có Project Folder active + Fitting Table catalog để xác
   nhận lọc đúng.
@@ -483,7 +1909,7 @@ MỌI instance của block, buộc phải regen để thấy đúng), không thu
 File: `Commands/FittingManagement/FittingInsertTableCommand.cs`.
 
 ### Trạng thái
-- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_170340.dll`
+- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_195209.dll`
 - Test: **31/31 pass**
 - **CHƯA đo lại tốc độ thật trên bản vẽ nặng** — cần user xác nhận Insert/re-Insert có nhanh hẳn lên
   không sau fix này.
@@ -539,7 +1965,7 @@ catalog theo Part ID vì `BomHarvestRecord` không có Weight/Originator/Created
   yêu cầu "y như code base đã có".
 
 ### Trạng thái
-- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_170340.dll`
+- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_195209.dll`
 - Test: **31/31 pass**
 - **CHƯA test trong AutoCAD** — đặc biệt luồng Scan 2-lần-pick (chọn phân loại → Harvest tự hỏi lại)
   cần xác nhận không gây khó chịu/nhầm lẫn cho user thật.
@@ -602,7 +2028,7 @@ liệu, và đảm bảo tab Export BOM luôn khớp tab Fitting Manager vì cù
     `InteractivePlaceBalloon()` (Manual) — 2 hàm y hệt 2 nút balloon của tab "Fitting Handle" cũ.
 
 ### Trạng thái
-- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_170340.dll`
+- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_195209.dll`
 - Test: **31/31 pass** (không đụng logic Position/ParseBlockName)
 - **CHƯA test trong AutoCAD** — cả 3 mục cần xác nhận bằng tay, đặc biệt tab Export BOM (Scan có
   đúng dữ liệu, Export CSV ra đúng chỗ, cả 2 chế độ Balloon còn chạy được khi gọi từ tab MỚI này).
@@ -674,7 +2100,7 @@ khoảng trống dưới hàng cuối để click ra ngoài; Ctrl+Click từng d
 `PreviewKeyDown`) + `.xaml.cs`.
 
 ### Trạng thái
-- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_170340.dll`
+- Build: **0 error / 0 warning** — `MCG_FittingManagement_20260813_195209.dll`
 - Test: **31/31 pass** (`scratchpad/PositionTest` — không đụng logic Position/ParseBlockName nên
   không kỳ vọng phát hiện gì mới, chạy lại chỉ để xác nhận không có hiệu ứng phụ ngoài ý muốn)
 - **CHƯA test trong AutoCAD** — cả 5 mục đều cần xác nhận bằng tay trên bản vẽ thật, đặc biệt mục

@@ -443,7 +443,14 @@ namespace MCG_FittingManagement.Utilities.FittingManagement
         /// instance, ta tự tạo mới AttributeReference từ AttributeDefinition gốc thay vì chỉ update cái đã có.
         /// Trả về số AttributeReference đã cập nhật + tạo mới.
         /// </summary>
-        public static int SyncAttributeReferences(Database db, Transaction tr, string blockName, CatalogItem item)
+        /// <param name="index">
+        /// Bảng tra instance dựng sẵn (xem <see cref="FittingBlockRefIndex"/>). Truyền vào khi gọi
+        /// LẶP nhiều lần trong cùng một transaction — vd đánh lại Position hàng loạt — để khỏi duyệt
+        /// lại toàn bộ BlockTable cho từng lần gọi (user báo renumber rất chậm, 2026-08-14J).
+        /// Null ⇒ giữ nguyên hành vi cũ: tự duyệt.
+        /// </param>
+        public static int SyncAttributeReferences(Database db, Transaction tr, string blockName, CatalogItem item,
+                                                  FittingBlockRefIndex index = null)
         {
             var props = BuildCatalogPropDict(item);
             int count = 0;
@@ -461,14 +468,9 @@ namespace MCG_FittingManagement.Utilities.FittingManagement
                     attDefs[ad.Tag] = ad;
             }
 
-            foreach (ObjectId btrId in bt)
+            foreach (BlockReference br in EnumerateInstances(db, tr, blockName, index))
             {
-                BlockTableRecord btr = (BlockTableRecord)tr.GetObject(btrId, OpenMode.ForRead);
-                foreach (ObjectId entId in btr)
                 {
-                    if (!(tr.GetObject(entId, OpenMode.ForRead) is BlockReference br)) continue;
-                    if (!GetEffectiveName(tr, br).Equals(blockName, StringComparison.OrdinalIgnoreCase)) continue;
-
                     // 1. Cập nhật AttributeReference đã tồn tại trên instance
                     var existingTags = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                     foreach (ObjectId attId in br.AttributeCollection)
@@ -499,11 +501,56 @@ namespace MCG_FittingManagement.Utilities.FittingManagement
             return count;
         }
 
+        /// <summary>
+        /// Mọi instance của <paramref name="blockName"/>. Có <paramref name="index"/> thì tra O(1);
+        /// không thì lùi về cách cũ — duyệt toàn bộ BlockTable.
+        /// </summary>
+        private static IEnumerable<BlockReference> EnumerateInstances(Database db, Transaction tr,
+                                                                      string blockName, FittingBlockRefIndex index)
+        {
+            if (index != null)
+            {
+                foreach (ObjectId id in index.Get(blockName))
+                {
+                    var br = tr.GetObject(id, OpenMode.ForRead) as BlockReference;
+                    if (br != null) yield return br;
+                }
+                yield break;
+            }
+
+            var bt = (BlockTable)tr.GetObject(db.BlockTableId, OpenMode.ForRead);
+            foreach (ObjectId btrId in bt)
+            {
+                var btr = (BlockTableRecord)tr.GetObject(btrId, OpenMode.ForRead);
+                foreach (ObjectId entId in btr)
+                {
+                    var br = tr.GetObject(entId, OpenMode.ForRead) as BlockReference;
+                    if (br == null) continue;
+                    if (!GetEffectiveName(tr, br).Equals(blockName, StringComparison.OrdinalIgnoreCase)) continue;
+                    yield return br;
+                }
+            }
+        }
+
         // Props chuẩn nhúng vào block: khớp CHÍNH XÁC tên tag Inventor import dùng
         // (PART_NUMBER/DESCRIPTION/TITLE...) — trước đây dùng tag khác (PART_ID/XCLS/DESCR) gây
         // mismatch: Sync to Drawing tạo attribute trùng thay vì update tag đã có trên block Inventor.
         // POS_NUM nằm trong dict này vì Item Library workflow là Auto-Assign Pos (ghi ProjectPosNum
         // xuống project catalog) rồi Sync — Sync phải đẩy được giá trị Pos Num mới xuống drawing.
+        /// <summary>
+        /// Bộ attribute ghi xuống block. **KHÔNG còn `POS_NUM`** (user chốt 2026-08-14M).
+        ///
+        /// Lý do là bản chất dữ liệu, không phải tiện lợi:
+        ///   • Block fitting được **dùng lại qua nhiều dự án**, còn Position thì **khác nhau ở mỗi dự
+        ///     án** ⇒ nhét Position vào block là gắn dữ liệu của dự án này lên một vật dùng chung.
+        ///   • Trong nhóm Panel, cùng MỘT fitting mang **Position khác nhau ở mỗi panel** (đo từ file
+        ///     mẫu của user: `CAS-0057355` = 007 / 008 / 006 ở ba panel). Một block chỉ có một giá
+        ///     trị attribute nên về cấu trúc là không biểu diễn nổi — dấu vết của việc đâm vào tường
+        ///     này còn nằm ở code cũ: nối nhiều Position bằng dấu phẩy thành "006,007,008".
+        ///
+        /// Nguồn sự thật DUY NHẤT của Position là database (NOD trong phiên, JSON khi đã chốt).
+        /// Balloon tra database theo (fitting, panel/hull) chứ không đọc attribute nữa.
+        /// </summary>
         private static Dictionary<string, string> BuildCatalogPropDict(CatalogItem item)
         {
             return new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
@@ -517,7 +564,6 @@ namespace MCG_FittingManagement.Utilities.FittingManagement
                 ["TITLE"]       = item.Title       ?? "",
                 ["BOM_TYPE"]    = item.BomType     ?? "",
                 ["UOM"]         = item.UoM         ?? "pcs",
-                ["POS_NUM"]     = item.ProjectPosNum ?? "",
             };
         }
 

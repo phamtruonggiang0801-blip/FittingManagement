@@ -168,6 +168,15 @@ namespace MCG_FittingManagement.Commands
             _paletteSet.AddVisual("Properties", new PropertiesView());
             _paletteSet.AddVisual("Block Utilities", new BlockUtilitiesView());
 
+            // Tab "Database" (2026-08-14I) — đọc/gộp các file db_*.json để tổng hợp BOM cả dự án.
+            // PHẢI thêm CUỐI CÙNG: AutoCAD nhớ index tab theo GUID của PaletteSet, chèn vào giữa sẽ
+            // xáo thứ tự của mọi user đang dùng bản cũ (CLAUDE.md §9 — "thứ tự tab KHÔNG đổi sau deploy").
+            _paletteSet.AddVisual("Database", new DatabaseView());
+
+            // Tab "Issues" (2026-08-14M) — kết quả nút Audit Project. Thêm SAU Database, vẫn giữ
+            // nguyên tắc "tab mới luôn nối vào cuối" để không xáo index tab của user bản cũ.
+            _paletteSet.AddVisual("Issues", new IssuesView());
+
             // 3. Thiết lập thuộc tính — SAU AddVisual
             // Style được set trong Show() sau Visible=true, không set ở đây.
             _paletteSet.DockEnabled = DockSides.Left | DockSides.Right;

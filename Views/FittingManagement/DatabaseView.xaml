@@ -1,0 +1,75 @@
+<UserControl x:Class="MCG_FittingManagement.Views.FittingManagement.DatabaseView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Background="#FFF2F2F2"
+             FontSize="11">
+
+    <UserControl.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="FittingStyles.xaml"/>
+            </ResourceDictionary.MergedDictionaries>
+
+            <!-- Dòng ĐỎ = container trùng tên giữa 2 file, leader phải tự quyết giữ bản nào. -->
+            <Style x:Key="DbRowStyle" TargetType="DataGridRow">
+                <Style.Triggers>
+                    <DataTrigger Binding="{Binding HasConflict}" Value="True">
+                        <Setter Property="Foreground" Value="#FFC00000"/>
+                        <Setter Property="FontWeight" Value="SemiBold"/>
+                        <Setter Property="ToolTip" Value="{Binding ConflictNote}"/>
+                    </DataTrigger>
+                </Style.Triggers>
+            </Style>
+        </ResourceDictionary>
+    </UserControl.Resources>
+
+    <Grid Margin="4">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*" MinHeight="80"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- ===== Row 0: Thanh công cụ =====
+             Tab này KHÔNG đọc bản vẽ — nó làm việc với các file db_*.json trên đĩa. Đây là chỗ leader
+             gộp phần việc của nhiều người trong cùng dự án (user chốt 2026-08-14B). -->
+        <WrapPanel Grid.Row="0" Margin="1,0,1,4">
+            <Button x:Name="BtnOpenFiles" Content="Open JSON…" Style="{StaticResource ToolbarPrimaryButtonStyle}"
+                    Click="BtnOpenFiles_Click"
+                    ToolTip="Pick one or more db_*.json files to read"/>
+            <Button x:Name="BtnAddFolder" Content="Add Folder…" Style="{StaticResource ToolbarButtonStyle}"
+                    Click="BtnAddFolder_Click"
+                    ToolTip="Add every db_*.json found in a folder"/>
+            <Button x:Name="BtnClear" Content="Clear" Style="{StaticResource ToolbarButtonStyle}"
+                    Click="BtnClear_Click"/>
+            <Button x:Name="BtnExportExcel" Content="Export Excel" Style="{StaticResource ToolbarPrimaryButtonStyle}"
+                    Click="BtnExportExcel_Click" Margin="12,0,0,0"
+                    ToolTip="Export the merged data as Fittings In Panel / Fittings In Hull matrices"/>
+        </WrapPanel>
+
+        <!-- ===== Row 1: File đang gộp ===== -->
+        <Expander Grid.Row="1" Header="SOURCE FILES" Style="{StaticResource PaneExpanderStyle}" IsExpanded="False">
+            <ListBox x:Name="LstFiles" Height="70" BorderThickness="0" FontSize="10"/>
+        </Expander>
+
+        <!-- ===== Row 2: Dữ liệu đã gộp, gom theo container ===== -->
+        <DataGrid x:Name="GridContainers" Grid.Row="2" Style="{StaticResource FittingDataGridStyle}"
+                  RowStyle="{StaticResource DbRowStyle}"
+                  IsReadOnly="True" AutoGenerateColumns="False" RowHeaderWidth="0">
+            <DataGrid.Columns>
+                <DataGridTextColumn Header="Item" Binding="{Binding Item}" Width="45"/>
+                <DataGridTextColumn Header="Kind" Binding="{Binding Kind}" Width="52"/>
+                <DataGridTextColumn Header="Name" Binding="{Binding Name}" Width="*"/>
+                <DataGridTextColumn Header="QTY" Binding="{Binding Multiplier}" Width="40"/>
+                <DataGridTextColumn Header="Fittings" Binding="{Binding LineCount}" Width="55"/>
+                <DataGridTextColumn Header="Total" Binding="{Binding TotalQty}" Width="50"/>
+                <DataGridTextColumn Header="Source" Binding="{Binding SourceFile}" Width="*"/>
+            </DataGrid.Columns>
+        </DataGrid>
+
+        <!-- ===== Row 3: Trạng thái ===== -->
+        <TextBlock Grid.Row="3" x:Name="TxtStatus" Style="{StaticResource StatusTextStyle}"
+                   Text="No database loaded yet." TextWrapping="Wrap"/>
+    </Grid>
+</UserControl>

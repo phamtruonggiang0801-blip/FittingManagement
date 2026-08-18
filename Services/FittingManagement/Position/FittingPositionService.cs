@@ -254,6 +254,13 @@ namespace MCG_FittingManagement.Services.FittingManagement.Position
                 {
                     var bt = (BlockTable)tr.GetObject(db.BlockTableId, OpenMode.ForRead);
 
+                    // Dựng bảng tra instance MỘT LẦN cho cả thao tác. Thiếu nó thì
+                    // FittingAttributeSync.Push → SyncAttributeReferences duyệt lại TOÀN BỘ BlockTable
+                    // cho TỪNG view của TỪNG fitting — chi phí O(đổi × view × toàn bộ entity), đây
+                    // chính là nguyên nhân "renumber rất lâu mới xong" (user báo 2026-08-14J).
+                    // An toàn: vòng lặp dưới chỉ sửa attribute, KHÔNG thêm/xoá BlockReference nào.
+                    var refIndex = FittingBlockRefIndex.Build(tr, db);
+
                     foreach (PositionChange change in plan.Changes)
                     {
                         FittingGroup g = change.Group;
@@ -274,7 +281,7 @@ namespace MCG_FittingManagement.Services.FittingManagement.Position
                             // Đẩy luôn xuống attribute POS_NUM trên bản vẽ. THIẾU dòng này thì NOD
                             // mang số mới còn bản vẽ vẫn hiện số cũ — và bước dò lệch sẽ báo gần
                             // như MỌI fitting đều lệch, che mất các trường hợp lệch thật.
-                            FittingAttributeSync.Push(tr, db, btr, view);
+                            FittingAttributeSync.Push(tr, db, btr, view, refIndex);
                         }
 
                         // Cập nhật bản hiển thị + màu để grid phản ánh ngay, không phải chờ scan lại.

@@ -11,6 +11,7 @@
     <Grid Margin="4">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
             <RowDefinition Height="3*" MinHeight="80"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="2*" MinHeight="60"/>
@@ -20,23 +21,54 @@
         <!-- ===== Row 0: Thanh công cụ ===== -->
         <WrapPanel Grid.Row="0" Margin="1,0,1,2">
             <Button x:Name="BtnGetDetail" Content="Get Detail" Style="{StaticResource ToolbarPrimaryButtonStyle}"
-                    Click="BtnGetDetail_Click" ToolTip="Get the list of Details from the drawing"/>
+                    Click="BtnGetDetail_Click"
+                    ToolTip="Pick the block holding the Detail list (e.g. &quot;Working Details&quot;), then read its labels"/>
         </WrapPanel>
 
-        <!-- ===== Row 1: Bảng Detail ===== -->
-        <DataGrid x:Name="GridDetails" Grid.Row="1" Style="{StaticResource FittingDataGridStyle}"
+        <!-- ===== Row 1: Project / Item =====
+             Hai trường này đi vào db_<project>_<drawing>.json (xem SESSION_LOG session 2026-08-14C):
+             `project.name` và `item.name`. Item là mã "T"/"Z" — một chiều của pivot lúc export, nên
+             phải nhập được ở đây chứ không suy ra từ bản vẽ. -->
+        <Grid Grid.Row="1" Margin="1,0,1,4">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="60"/>
+            </Grid.ColumnDefinitions>
+
+            <TextBlock Grid.Column="0" Text="Project" Style="{StaticResource PropertyLabelStyle}"
+                       VerticalAlignment="Center" MinWidth="50"/>
+            <TextBox Grid.Column="1" x:Name="TxtProjectName" Height="20" VerticalContentAlignment="Center"
+                     Margin="0,0,8,0" ToolTip="Project name — stored in the JSON database"/>
+
+            <TextBlock Grid.Column="2" Text="Item" Style="{StaticResource PropertyLabelStyle}"
+                       VerticalAlignment="Center" MinWidth="32"/>
+            <TextBox Grid.Column="3" x:Name="TxtItemName" Height="20" VerticalContentAlignment="Center"
+                     ToolTip="Item code, e.g. T or Z — stored in the JSON database"/>
+        </Grid>
+
+        <!-- ===== Row 2: Bảng Detail =====
+             "QTY of Det." = số lần Detail lặp lại trên tàu, chính là hàng đầu của form Hull khi export.
+             Mặc định = số lần nhãn xuất hiện trong block "Working Details" (đếm tự động); cột này
+             SỬA ĐƯỢC vì bản vẽ có thể khai báo thiếu/thừa — sửa tay xong thì lần Get Detail sau không
+             ghi đè nữa (xem DetailDeclaration.IsQuantityOverridden). -->
+        <DataGrid x:Name="GridDetails" Grid.Row="2" Style="{StaticResource FittingDataGridStyle}"
+                  AutoGenerateColumns="False" RowHeaderWidth="0"
+                  CellEditEnding="GridDetails_CellEditEnding"
                   SelectionChanged="GridDetails_SelectionChanged">
             <DataGrid.Columns>
-                <DataGridTextColumn Header="No" Binding="{Binding No}" Width="40" IsReadOnly="True"/>
-                <DataGridTextColumn Header="Detail" Binding="{Binding DetailName}" Width="*" IsReadOnly="True"/>
-                <DataGridTextColumn Header="Fittings" Binding="{Binding FittingCount}" Width="60" IsReadOnly="True"/>
+                <DataGridTextColumn Header="No" Binding="{Binding No}" Width="34" IsReadOnly="True"/>
+                <DataGridTextColumn Header="Detail" Binding="{Binding Name}" Width="*" IsReadOnly="True"/>
+                <DataGridTextColumn Header="QTY of Det." Binding="{Binding Quantity}" Width="70"/>
+                <DataGridTextColumn Header="Fittings" Binding="{Binding FittingCount}" Width="55" IsReadOnly="True"/>
             </DataGrid.Columns>
         </DataGrid>
 
-        <GridSplitter Grid.Row="2" Style="{StaticResource PaneGridSplitterStyle}"/>
+        <GridSplitter Grid.Row="3" Style="{StaticResource PaneGridSplitterStyle}"/>
 
-        <!-- ===== Row 3: Properties pane ===== -->
-        <Expander Grid.Row="3" Header="PROPERTIES" Style="{StaticResource PaneExpanderStyle}">
+        <!-- ===== Row 4: Properties pane ===== -->
+        <Expander Grid.Row="4" Header="PROPERTIES" Style="{StaticResource PaneExpanderStyle}">
             <Grid>
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/>
@@ -63,8 +95,8 @@
             </Grid>
         </Expander>
 
-        <!-- ===== Row 4: Trạng thái ===== -->
-        <TextBlock Grid.Row="4" x:Name="TxtStatus" Style="{StaticResource StatusTextStyle}"
-                   Text="No detail loaded yet."/>
+        <!-- ===== Row 5: Trạng thái ===== -->
+        <TextBlock Grid.Row="5" x:Name="TxtStatus" Style="{StaticResource StatusTextStyle}"
+                   Text="No detail loaded yet." TextWrapping="Wrap"/>
     </Grid>
 </UserControl>

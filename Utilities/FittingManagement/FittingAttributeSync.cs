@@ -21,7 +21,12 @@ namespace MCG_FittingManagement.Utilities.FittingManagement
         private const string LOG_PREFIX = "[FittingAttributeSync]";
 
         /// <summary>Đẩy record xuống attribute. Bỏ qua im lặng nếu block không tồn tại.</summary>
-        public static void Push(Transaction tr, Database db, BlockTableRecord btr, FittingRecord rec)
+        /// <param name="index">
+        /// Bảng tra instance dựng sẵn — truyền vào khi gọi LẶP nhiều lần trong cùng transaction để
+        /// khỏi duyệt lại toàn bộ BlockTable mỗi lần (xem <see cref="FittingBlockRefIndex"/>).
+        /// </param>
+        public static void Push(Transaction tr, Database db, BlockTableRecord btr, FittingRecord rec,
+                                FittingBlockRefIndex index = null)
         {
             if (btr == null || rec == null || string.IsNullOrWhiteSpace(rec.BlockName)) return;
 
@@ -29,7 +34,7 @@ namespace MCG_FittingManagement.Utilities.FittingManagement
             {
                 CatalogItem item = ToCatalogItem(rec);
                 FittingBlockUtility.EmbedCatalogProperties(btr, tr, item);
-                FittingBlockUtility.SyncAttributeReferences(db, tr, rec.BlockName, item);
+                FittingBlockUtility.SyncAttributeReferences(db, tr, rec.BlockName, item, index);
             }
             catch (Exception ex)
             {

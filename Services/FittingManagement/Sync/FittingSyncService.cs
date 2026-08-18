@@ -406,6 +406,17 @@ namespace MCG_FittingManagement.Services.FittingManagement.Sync
                 CheckCell("Views", block ?? "");
         }
 
+        /// <summary>
+        /// Giá trị Part ID mà bảng THỰC SỰ vẽ ra cho fitting này: <c>PartCompleteId</c>, thiếu thì
+        /// lùi về <c>FileName</c> — đúng quy tắc gom hàng của bảng (xem <c>byKey</c> ở
+        /// <c>CompareTableAgainstCatalog</c> và cảnh báo trong hộp thoại Pre-flight).
+        /// </summary>
+        private static string EffectivePartId(FittingGroup g)
+        {
+            if (g == null) return "";
+            return !string.IsNullOrWhiteSpace(g.PartCompleteId) ? g.PartCompleteId : (g.FileName ?? "");
+        }
+
         /// <summary>Bỏ mọi khoảng trắng để so nội dung, không so cách trình bày.</summary>
         private static string NoSpace(string s)
         {
@@ -438,7 +449,15 @@ namespace MCG_FittingManagement.Services.FittingManagement.Sync
             // Chỉ so những field THẬT SỰ hiện trên bảng. So thêm field không vẽ ra thì báo lệch mà
             // user nhìn vào bảng chẳng thấy gì khác — vô nghĩa.
             Check("Pos", row.Position, g.Position);
-            Check("Part ID", row.PartNumber, g.PartCompleteId);
+
+            // Part ID phải so với GIÁ TRỊ THẬT SỰ ĐƯỢC VẼ, không phải với PartCompleteId thô.
+            //
+            // Bảng gom hàng theo Part ID, thiếu Part ID thì LẤY FILE NAME — chính hộp thoại Pre-flight
+            // cũng báo trước điều đó ("these will fall back to File Name"), và hàm dựng `byKey` ở trên
+            // cũng đã tra theo cả hai. Nhưng chỗ SO SÁNH này lại quên áp cùng quy tắc, nên fitting nào
+            // chưa có Part Complete ID đều bị báo "Out of date" oan: bảng ghi File Name còn catalog
+            // rỗng (user báo 2026-08-14J — 2 dòng "2000045993" và "71-54735-Pin 60-OverLift (-20)").
+            Check("Part ID", row.PartNumber, EffectivePartId(g));
             Check("X.Class", row.Title, g.Name);
             Check("Description", row.Description, g.Description);
             Check("Weight", row.Mass, g.Mass);

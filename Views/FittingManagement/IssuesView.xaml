@@ -1,0 +1,99 @@
+<UserControl x:Class="MCG_FittingManagement.Views.FittingManagement.IssuesView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Background="#FFF2F2F2"
+             FontSize="11">
+
+    <UserControl.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="FittingStyles.xaml"/>
+            </ResourceDictionary.MergedDictionaries>
+
+            <!-- Màu chữ theo mức nghiêm trọng — đọc lướt là biết cái nào phải xử lý ngay.
+                 Icon nằm ở cột riêng (SeverityIcon), đây chỉ tô màu cả dòng. -->
+            <Style x:Key="IssueRowStyle" TargetType="DataGridRow">
+                <Style.Triggers>
+                    <DataTrigger Binding="{Binding SeverityText}" Value="Error">
+                        <Setter Property="Foreground" Value="#FFC00000"/>
+                        <Setter Property="FontWeight" Value="SemiBold"/>
+                    </DataTrigger>
+                    <DataTrigger Binding="{Binding SeverityText}" Value="Info">
+                        <Setter Property="Foreground" Value="#FF777777"/>
+                    </DataTrigger>
+                </Style.Triggers>
+            </Style>
+        </ResourceDictionary>
+    </UserControl.Resources>
+
+    <Grid Margin="4">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="3*" MinHeight="80"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="2*" MinHeight="70"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- ===== Row 0: Thanh công cụ =====
+             Kiểm tra chạy THEO YÊU CẦU, không tự động (user chốt 2026-08-14M): user giữ quyền kiểm
+             soát dự án, tool chỉ hỗ trợ và cảnh báo nhanh. -->
+        <WrapPanel Grid.Row="0" Margin="1,0,1,4">
+            <Button x:Name="BtnAudit" Content="Audit Project" Style="{StaticResource ToolbarPrimaryButtonStyle}"
+                    Click="BtnAudit_Click"
+                    ToolTip="Check this drawing against the saved database and list everything that does not match"/>
+            <CheckBox x:Name="ChkHideInfo" Content="Hide info" VerticalAlignment="Center" FontWeight="Normal"
+                      Margin="8,0,0,0" Checked="ChkHideInfo_Changed" Unchecked="ChkHideInfo_Changed"
+                      ToolTip="Hide the entries that need no action"/>
+        </WrapPanel>
+
+        <!-- ===== Row 1: Danh sách vấn đề ===== -->
+        <DataGrid x:Name="GridIssues" Grid.Row="1" Style="{StaticResource FittingDataGridStyle}"
+                  RowStyle="{StaticResource IssueRowStyle}"
+                  IsReadOnly="True" AutoGenerateColumns="False" RowHeaderWidth="0"
+                  SelectionChanged="GridIssues_SelectionChanged">
+            <DataGrid.Columns>
+                <!-- Icon trạng thái: ✖ lỗi phải sửa · ⚠ nên xem · ⓘ chỉ để biết -->
+                <DataGridTextColumn Header="" Binding="{Binding SeverityIcon}" Width="24"/>
+                <DataGridTextColumn Header="Issue" Binding="{Binding Title}" Width="*"/>
+                <DataGridTextColumn Header="Fitting" Binding="{Binding VaultName}" Width="110"/>
+                <DataGridTemplateColumn Header="" Width="26">
+                    <DataGridTemplateColumn.CellTemplate>
+                        <DataTemplate>
+                            <Button Width="20" Height="18" Margin="0" Padding="0" FontSize="12"
+                                    Content="⌖" ToolTip="Zoom to the fitting on the drawing"
+                                    IsEnabled="{Binding CanLocate}"
+                                    Click="BtnZoomToIssue_Click"/>
+                        </DataTemplate>
+                    </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+            </DataGrid.Columns>
+        </DataGrid>
+
+        <GridSplitter Grid.Row="2" Style="{StaticResource PaneGridSplitterStyle}"/>
+
+        <!-- ===== Row 3: Chi tiết + cách sửa =====
+             Mỗi vấn đề phải trả lời được BA câu: cái gì sai (Issue), ở đâu (nút ⌖), sửa thế nào
+             (How to fix). Thiếu câu thứ ba thì cảnh báo là vô dụng. -->
+        <Expander Grid.Row="3" Header="DETAIL" Style="{StaticResource PaneExpanderStyle}" IsExpanded="True">
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel Margin="2">
+                    <TextBlock Text="What is wrong" Style="{StaticResource PropertyLabelStyle}"/>
+                    <TextBlock x:Name="TxtDetail" Style="{StaticResource PropertyValueStyle}"
+                               TextWrapping="Wrap" Margin="0,0,0,8"/>
+
+                    <TextBlock Text="How to fix" Style="{StaticResource PropertyLabelStyle}"/>
+                    <TextBlock x:Name="TxtHowToFix" Style="{StaticResource PropertyValueStyle}"
+                               TextWrapping="Wrap" Foreground="#FF005E9E" Margin="0,0,0,8"/>
+
+                    <TextBlock x:Name="TxtCode" Style="{StaticResource HelperTextStyle}"/>
+                </StackPanel>
+            </ScrollViewer>
+        </Expander>
+
+        <!-- ===== Row 4: Trạng thái ===== -->
+        <TextBlock Grid.Row="4" x:Name="TxtStatus" Style="{StaticResource StatusTextStyle}"
+                   Text="Press Audit Project to check the drawing against the database."
+                   TextWrapping="Wrap"/>
+    </Grid>
+</UserControl>

@@ -5,6 +5,7 @@ using Autodesk.AutoCAD.Colors;
 using Autodesk.AutoCAD.DatabaseServices;
 using Autodesk.AutoCAD.Geometry;
 using Autodesk.AutoCAD.Runtime;
+using MCG_FittingManagement.Utilities.FittingManagement;
 
 namespace MCG_FittingManagement.Services.FittingManagement
 {
@@ -66,7 +67,12 @@ namespace MCG_FittingManagement.Services.FittingManagement
             return false;
         }
 
-        private void DrawMagneticMLeader(Transaction tr, BlockTableRecord btrSpace, Database db, Point3d arrowPt, Point3d balloonPt, string rawPosNum, double scale)
+        /// <param name="tag">
+        /// Metadata gắn lên balloon để sau này truy ngược về fitting. Null ⇒ không gắn (đường gọi cũ
+        /// chưa chuyển sang tra database). Xem <see cref="FittingBalloonXrecord"/> — thiếu nó thì
+        /// <c>Audit Project</c> không phát hiện được balloon bị xoá tay.
+        /// </param>
+        private void DrawMagneticMLeader(Transaction tr, BlockTableRecord btrSpace, Database db, Point3d arrowPt, Point3d balloonPt, string rawPosNum, double scale, BalloonTag tag = null)
         {
             string[] posNumbers = rawPosNum.Split(new char[] { ',', ' ', ';' }, StringSplitOptions.RemoveEmptyEntries);
             if (posNumbers.Length == 0) return;
@@ -112,6 +118,10 @@ namespace MCG_FittingManagement.Services.FittingManagement
                 tr.AddNewlyCreatedDBObject(mleader, true);
 
                 SetBlockAttributeInternal(tr, tagCircleId, mleader, posNumbers[0]);
+
+                // Gắn metadata NGAY sau khi entity đã vào database (cần ObjectId hợp lệ để tạo
+                // extension dictionary).
+                if (tag != null) FittingBalloonXrecord.Write(tr, mleader, tag);
             }
 
             if (posNumbers.Length > 1)

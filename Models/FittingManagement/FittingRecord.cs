@@ -72,6 +72,20 @@ namespace MCG_FittingManagement.Models.FittingManagement
         /// </summary>
         public string Position { get; set; }
 
+        /// <summary>
+        /// Fitting này ĐÃ được gắn balloon chưa (user chốt 2026-08-14N).
+        ///
+        /// Tính theo FITTING chứ không theo view block: một fitting có nhiều view (fv/tv/sv) nhưng
+        /// **chỉ cần MỘT view được gắn** là coi như xong — các lần quét sau bỏ qua fitting này, không
+        /// gắn thêm balloon nữa.
+        ///
+        /// Đây chỉ là CỜ, không phải bằng chứng: user có thể xoá đối tượng balloon trên bản vẽ mà cờ
+        /// vẫn bằng true. Vì vậy bản thân balloon cũng mang metadata trỏ ngược về fitting, và
+        /// <c>Audit Project</c> đối chiếu hai bên để phát hiện "đã đánh dấu nhưng balloon biến mất"
+        /// (mã <c>BALLOON-MISSING</c>).
+        /// </summary>
+        public bool IsLabeled { get; set; }
+
         /// <summary>Nguồn gốc: "Inventor" | "CAD-Block" | "CAD-Linear".</summary>
         public string Source { get; set; }
 

@@ -6,6 +6,7 @@ using Autodesk.AutoCAD.ApplicationServices;
 using Autodesk.AutoCAD.DatabaseServices;
 using Autodesk.AutoCAD.EditorInput;
 using MCG_FittingManagement.Models.FittingManagement;
+using MCG_FittingManagement.Utilities;
 using MCG_FittingManagement.Utilities.FittingManagement;
 
 namespace MCG_FittingManagement.Services.FittingManagement
@@ -47,10 +48,13 @@ namespace MCG_FittingManagement.Services.FittingManagement
 
                 List<CatalogItem> masterCatalog = GetMasterCatalogItems();
 
+                if (psr.Status != PromptStatus.OK) return rawRecords;
+
+                BeginHarvestCache(masterCatalog);
+                var swHarvest = Stopwatch.StartNew();
+
                 using (DocumentLock docLock = doc.LockDocument())
                 {
-                    if (psr.Status != PromptStatus.OK) return rawRecords;
-
                     using (var tr = db.TransactionManager.StartTransaction())
                     {
                         foreach (SelectedObject selObj in psr.Value)
@@ -58,7 +62,7 @@ namespace MCG_FittingManagement.Services.FittingManagement
                             BlockReference panelRef = tr.GetObject(selObj.ObjectId, OpenMode.ForRead) as BlockReference;
                             if (panelRef == null) continue;
 
-                            string panelName = FittingBlockUtility.GetEffectiveName(tr, panelRef);
+                            string panelName = CachedName(tr, panelRef);
                             panelName = CleanPanelName(panelName);
                             ed.WriteMessage($"\n>>> PROCESSING PANEL: {panelName}");
 
@@ -70,6 +74,10 @@ namespace MCG_FittingManagement.Services.FittingManagement
                     }
                 }
 
+                swHarvest.Stop();
+                FileLogger.Log(LOG_PREFIX,
+                    $"SCAN PANEL xong trong {swHarvest.ElapsedMilliseconds} ms — {rawRecords.Count} record thô.");
+
                 var consolidated = ConsolidateRawResults(rawRecords);
                 Debug.WriteLine($"{LOG_PREFIX} HarvestStructureBom THÀNH CÔNG. Tìm thấy {consolidated.Count} nhóm.");
                 return consolidated;
@@ -78,6 +86,10 @@ namespace MCG_FittingManagement.Services.FittingManagement
             {
                 Debug.WriteLine($"{LOG_PREFIX} LỖI HarvestStructureBom: {ex.Message}");
                 throw;
+            }
+            finally
+            {
+                EndHarvestCache();
             }
         }
 
@@ -95,7 +107,7 @@ namespace MCG_FittingManagement.Services.FittingManagement
                 {
                     if (blkRef.Layer == "Mechanical-AM_7") continue; 
 
-                    string blkName = FittingBlockUtility.GetEffectiveName(tr, blkRef);
+                    string blkName = CachedName(tr, blkRef);
 
                     // Opt-in: chỉ đếm khi BOM_TYPE khớp ĐÚNG EQUIPMENT/PANEL — không còn dựa vào
                     // tên block chứa "CAS-" (naming convention dễ vỡ). Loại hẳn rủi ro double-count

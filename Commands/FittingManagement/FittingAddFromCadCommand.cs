@@ -64,7 +64,14 @@ namespace MCG_FittingManagement.Commands.FittingManagement
                 //
                 // CHỈ hỏi khi thật sự cần: block mang sẵn dữ liệu (CarriedItems) đã có nhóm đi
                 // theo Xrecord rồi, bắt user chọn lại vừa thừa vừa dễ đổi nhầm nhóm của nó.
-                if (scope.HasNew || scope.HasExisting)
+                // Block mang sẵn nhóm BOM (Xrecord/attribute) thì KHÔNG hỏi và KHÔNG ghi đè nhóm của
+                // nó — chỉ những block chưa có nhóm mới cần user chốt.
+                var needBomType = scope.NewItems
+                    .Concat(scope.ExistingItems)
+                    .Concat(scope.CarriedItems.Where(i => string.IsNullOrWhiteSpace(i.BomType)))
+                    .ToList();
+
+                if (needBomType.Count > 0)
                 {
                     string bomTarget = ResolveBomTarget();
                     if (string.IsNullOrEmpty(bomTarget))
@@ -73,8 +80,7 @@ namespace MCG_FittingManagement.Commands.FittingManagement
                         return;
                     }
 
-                    foreach (CatalogItem item in scope.NewItems) item.BomType = bomTarget;
-                    foreach (CatalogItem item in scope.ExistingItems) item.BomType = bomTarget;
+                    foreach (CatalogItem item in needBomType) item.BomType = bomTarget;
                 }
 
                 // ---- Hỏi user, dựa trên phân loại ----
@@ -88,14 +94,12 @@ namespace MCG_FittingManagement.Commands.FittingManagement
                 }
 
                 // ---- Dựng danh sách thực sự sẽ ghi ----
-                var toWrite = new List<CatalogItem>(scope.NewItems);
+                // Mọi block chưa có trong Fitting Manager đều được ghi; chỉ khác ở chỗ có tra Vault
+                // trước hay không — đúng 2 nhánh Yes/No của câu hỏi vừa rồi.
+                var toWrite = new List<CatalogItem>(NotInCatalog(scope));
                 var toEnrich = new List<CatalogItem>();
 
-                if (scanVaultForNew) toEnrich.AddRange(scope.NewItems);
-
-                // Block mang sẵn Xrecord (copy từ bản vẽ khác): ghi thẳng, KHÔNG hỏi, KHÔNG quét
-                // Vault. Dữ liệu đã đi theo block nên quét lại vừa chậm vừa có nguy cơ ghi đè.
-                toWrite.AddRange(scope.CarriedItems);
+                if (scanVaultForNew) toEnrich.AddRange(NotInCatalog(scope));
 
                 if (existingChoice == ExistingChoice.ReAddAndSync)
                 {
@@ -232,40 +236,53 @@ namespace MCG_FittingManagement.Commands.FittingManagement
         }
 
         /// <summary>
-        /// Block MỚI (chưa có metadata) — hỏi có quét Vault không.
-        /// Không có block mới thì không hỏi, trả false vô hại vì danh sách rỗng.
+        /// Block CHƯA có trong Fitting Manager — hỏi có tra Vault không.
+        ///
+        /// Gộp <c>NewItems</c> (không có dữ liệu ở đâu cả) và <c>CarriedItems</c> (đã mang sẵn dữ
+        /// liệu trong Xrecord hoặc attribute) vào MỘT câu hỏi: với user thì cả hai đều là "chưa có
+        /// trong Fitting Manager", chia làm 2 hộp thoại chỉ gây rối (user chốt 2026-08-14K —
+        /// *"chỉ còn 2 trường hợp"*).
+        ///
+        /// Nói rõ bao nhiêu block ĐÃ CÓ SẴN dữ liệu để user biết bấm [No] không có nghĩa là bảng
+        /// sẽ trống — thông điệp cũ ghi "the data columns will be empty" là sai với nhóm này.
         /// </summary>
         private static bool AskScanVaultForNew(FittingWriteScope scope)
         {
-            if (!scope.HasNew) return false;
+            List<CatalogItem> pending = NotInCatalog(scope);
+            if (pending.Count == 0) return false;
+
+            int withData = scope.CarriedItems.Count;
+            string dataNote = withData > 0
+                ? $"\n{withData} of them already carry data on the block itself.\n"
+                : "";
 
             MessageBoxResult answer = MessageBox.Show(
-                $"{scope.NewItems.Count} block(s) have NO metadata in this drawing (new blocks):\n\n" +
-                Preview(scope.NewItems) + "\n\n" +
-                "Look up Vault to get Part Complete ID / Name / Description for them?\n\n" +
-                "[Yes] Look up Vault (recommended)\n" +
-                "[No]  Add them anyway without looking up — the data columns will be empty",
-                "New blocks — no metadata",
+                $"{pending.Count} block(s) are NOT in the Fitting Manager yet:\n\n" +
+                Preview(pending) + "\n" + dataNote + "\n" +
+                "Look up Vault for Part Complete ID / Name / Description?\n\n" +
+                "[Yes] Look up Vault\n" +
+                "[No]  Add them now with whatever data they already have",
+                "Not in the Fitting Manager yet",
                 MessageBoxButton.YesNo, MessageBoxImage.Question);
 
             return answer == MessageBoxResult.Yes;
         }
 
         /// <summary>
-        /// Block ĐÃ CÓ đầy đủ metadata — mặc định KHÔNG quét lại Vault, chỉ hỏi user muốn gì.
+        /// Block ĐÃ CÓ trong Fitting Manager — chỉ còn một câu: ghi đè hay không.
         /// </summary>
         private static ExistingChoice AskWhatToDoWithExisting(FittingWriteScope scope)
         {
             if (!scope.HasExisting) return ExistingChoice.Nothing;
 
             MessageBoxResult answer = MessageBox.Show(
-                $"{scope.ExistingItems.Count} block(s) are ALREADY in the catalog:\n\n" +
+                $"{scope.ExistingItems.Count} block(s) are ALREADY in the Fitting Manager:\n\n" +
                 Preview(scope.ExistingItems) + "\n\n" +
-                "What should happen to them?\n\n" +
-                "[Yes]    Re-add and refresh from Vault (OVERWRITES the existing data)\n" +
-                "[No]     Skip them, add only the new blocks\n" +
+                "Overwrite them?\n\n" +
+                "[Yes]    Overwrite — re-read from Vault and replace the existing data\n" +
+                "[No]     Leave them as they are, add only the rest\n" +
                 "[Cancel] Cancel everything, add nothing",
-                "Blocks already in the catalog",
+                "Already in the Fitting Manager",
                 MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
 
             switch (answer)
@@ -275,6 +292,10 @@ namespace MCG_FittingManagement.Commands.FittingManagement
                 default: return ExistingChoice.CancelAll;
             }
         }
+
+        /// <summary>Mọi block chưa có trong Fitting Manager — dù đã mang sẵn dữ liệu hay chưa.</summary>
+        private static List<CatalogItem> NotInCatalog(FittingWriteScope scope)
+            => scope.NewItems.Concat(scope.CarriedItems).ToList();
 
         /// <summary>
         /// Liệt kê tên block cho hộp thoại, cắt bớt khi quá dài — pick 50 block mà đổ hết ra

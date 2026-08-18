@@ -36,3 +36,9 @@ Thumbs.db
 *.nupkg
 packages/
 project.lock.json
+
+# ================================
+# Test drawings (nặng, không thuộc lịch sử code)
+# ================================
+Test Count Fittings In Detal In Hull.dxf
+Test Working Detail.dxf

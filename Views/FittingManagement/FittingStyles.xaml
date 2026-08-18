@@ -84,6 +84,29 @@
         <Setter Property="MinWidth" Value="70"/>
     </Style>
 
+    <!-- Nút CAM — dành riêng cho hành động GHI RA NGOÀI bản vẽ, hiện chỉ có "Save To DB"
+         (user chốt 2026-08-14: nút Save To DB màu orange, góc trên bên phải tab Export BOM).
+         Màu khác hẳn nút primary xanh để user không bấm nhầm: xanh = thao tác trong phiên,
+         cam = ghi đè dữ liệu đã chốt trên database. -->
+    <Style x:Key="ToolbarAccentButtonStyle" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+        <Setter Property="Background" Value="#FFE07B00"/>
+        <Setter Property="Foreground" Value="#FFFFFFFF"/>
+        <Setter Property="BorderBrush" Value="#FFB86300"/>
+        <Setter Property="FontWeight" Value="SemiBold"/>
+        <Setter Property="Margin" Value="0,0,0,4"/>
+        <Setter Property="Padding" Value="10,0,10,0"/>
+        <Setter Property="MinWidth" Value="80"/>
+        <Style.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+                <Setter Property="Background" Value="#FFC96E00"/>
+                <Setter Property="BorderBrush" Value="#FF9A5400"/>
+            </Trigger>
+            <Trigger Property="IsPressed" Value="True">
+                <Setter Property="Background" Value="#FF9A5400"/>
+            </Trigger>
+        </Style.Triggers>
+    </Style>
+
     <!-- Pane collapse/expand được (spec mục 5). Dùng Expander sẵn có của WPF thay vì tự viết
          control mới — ít code hơn và đúng idiom. Việc RESIZE chiều cao do GridSplitter ở Grid
          cha đảm nhiệm, không thuộc về Expander. -->

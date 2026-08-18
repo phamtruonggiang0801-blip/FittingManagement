@@ -43,19 +43,26 @@ namespace MCG_FittingManagement.Services.FittingManagement.Import
                     {
                         byBlockName.TryGetValue(item.BlockName, out FittingRecord prior);
 
-                        // "Đã có" = có record trong NOD VÀ record đó thật sự mang metadata. Record
-                        // rỗng Part Complete ID nghĩa là lần ghi trước không tra được Vault ⇒ vẫn
-                        // phải mời quét lại, nếu không user không bao giờ sửa được.
-                        if (HasMetadata(prior))
+                        // "Đã có" = CÓ record trong NOD, bất kể record đó đủ hay thiếu metadata.
+                        //
+                        // Trước 2026-08-14K còn đòi thêm `HasMetadata(prior)`: record thiếu Part
+                        // Complete ID thì rơi xuống nhánh dưới và bị hỏi "block mới, chưa có
+                        // metadata" — trong khi nó ĐANG NẰM trong Fitting Manager. User chốt: cứ có
+                        // trong Fitting Manager là báo "đã có, ghi đè không?"; muốn bổ sung metadata
+                        // thì chọn ghi đè, không cần một nhánh riêng.
+                        if (prior != null)
                         {
                             scope.ExistingItems.Add(item);
                             continue;
                         }
 
-                        // Chưa có trong NOD, nhưng block có thể MANG SẴN dữ liệu trong Xrecord —
-                        // block vừa copy từ bản vẽ khác sang. Không kiểm chỗ này thì tool báo
-                        // "block mới chưa có metadata" trong khi dữ liệu đang nằm ngay trên block.
-                        if (HasMetadata(ReadBlockRecord(tr, db, item.BlockName)))
+                        // Chưa có trong NOD nhưng dữ liệu đã có sẵn ở đâu đó — quét Vault là thừa.
+                        // Hai nguồn:
+                        //   1. Xrecord trên block (block copy từ bản vẽ khác — mô hình template).
+                        //   2. CHÍNH item vừa dựng từ ATTRIBUTE của block lúc pick. Thiếu vế này là
+                        //      lỗi user báo 2026-08-14K: "block đã có đủ trường dữ liệu nhưng vẫn
+                        //      báo không có metadata" — vì trước đây chỉ soi NOD và Xrecord.
+                        if (HasMetadata(ReadBlockRecord(tr, db, item.BlockName)) || HasMetadata(item))
                             scope.CarriedItems.Add(item);
                         else
                             scope.NewItems.Add(item);
@@ -196,6 +203,13 @@ namespace MCG_FittingManagement.Services.FittingManagement.Import
         /// </summary>
         private static bool HasMetadata(FittingRecord rec) =>
             rec != null && !string.IsNullOrWhiteSpace(rec.PartCompleteId);
+
+        /// <summary>
+        /// Item vừa dựng từ attribute của block đã mang sẵn dữ liệu chưa. Cùng thước đo với
+        /// <see cref="HasMetadata(FittingRecord)"/> — Part Complete ID (ở CatalogItem là PartNumber).
+        /// </summary>
+        private static bool HasMetadata(CatalogItem item) =>
+            item != null && !string.IsNullOrWhiteSpace(item.PartNumber);
 
         /// <summary>Bỏ item null / không có tên block — không có tên block thì không định danh được.</summary>
         private static List<CatalogItem> ValidItems(IEnumerable<CatalogItem> items) =>
