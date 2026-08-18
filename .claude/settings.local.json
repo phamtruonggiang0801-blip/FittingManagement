@@ -153,7 +153,9 @@
       "Bash(awk '{a[NR]=$1} END {for\\(i=1;i<=NR;i++\\) if \\(a[i] > a[int\\(NR*0.9\\)]\\) c++; print \"hàng cao hơn bách phân vị 90 \\(\" a[int\\(NR*0.9\\)] \" mm\\):\", c; print \"p75:\", a[int\\(NR*0.75\\)]; print \"p90:\", a[int\\(NR*0.9\\)]; print \"p95:\", a[int\\(NR*0.95\\)]}')",
       "Bash(perl -i -pe 's/\\(AddCellText\\\\\\(tr, ms, \\(?:rep\\\\.|\\\\\\(\\).*?, curX \\\\+ cellPad, rowTop - cellPad, colWidths\\\\[\\\\d\\\\] - cellPad \\\\* 2, textHeight, z, rowColor\\)\\\\\\)\\\\\\)/$1, rowHeights[r]\\)\\)/ if $. >= 462 && $. <= 475' Services/FittingManagement/Library/FittingManagementService.FittingTable.cs)",
       "Bash(perl -i -pe 's/, curX \\\\+ cellPad, rowTop - cellPad,/, curX + cellPad, rowTop,/ if $. >= 462 && $. <= 475' Services/FittingManagement/Library/FittingManagementService.FittingTable.cs)",
-      "Bash(perl -i -pe 's/AddCellText\\\\\\(tr, ms, rep\\\\.BlockName \\\\?\\\\? \"\"/AddCellText\\(tr, ms, ExtractCasName\\(rep.BlockName\\)/ if $. >= 462 && $. <= 475' Services/FittingManagement/Library/FittingManagementService.FittingTable.cs)"
+      "Bash(perl -i -pe 's/AddCellText\\\\\\(tr, ms, rep\\\\.BlockName \\\\?\\\\? \"\"/AddCellText\\(tr, ms, ExtractCasName\\(rep.BlockName\\)/ if $. >= 462 && $. <= 475' Services/FittingManagement/Library/FittingManagementService.FittingTable.cs)",
+      "Bash(perl -i -pe 's{^\\\\s*<Button x:Name=\"BtnAutoBalloon\".*?/>\\\\n$}{}' Views/FittingManagement/BOM/BomPreviewWindow.xaml)",
+      "Bash(perl -i -ne 'print unless /BtnAutoBalloon\\\\.Visibility/' Views/FittingManagement/BOM/BomPreviewWindow.xaml.cs)"
     ],
     "additionalDirectories": [
       "C:\\Users\\TRANTH\\AppData\\Local\\Temp\\probe4",

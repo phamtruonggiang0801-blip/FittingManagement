@@ -61,9 +61,13 @@ namespace MCG_FittingManagement.Views.FittingManagement
         }
 
         /// <summary>
-        /// Cảnh báo nếu POS này đang được fitting KHÁC dùng — vẫn cho lưu nếu user xác nhận (có trường hợp
-        /// cố tình gán trùng). Chỉ so giữa các Part ID KHÁC NHAU: các view của cùng 1 fitting dùng chung
-        /// POS là đúng thiết kế, cảnh báo ở đó chỉ gây nhiễu.
+        /// Cảnh báo nếu POS này đang được fitting KHÁC dùng — vẫn cho lưu nếu user xác nhận.
+        /// Chỉ so giữa các Part ID KHÁC NHAU: các view của cùng 1 fitting dùng chung POS là đúng thiết kế,
+        /// cảnh báo ở đó chỉ gây nhiễu.
+        ///
+        /// Với fitting Hull, xác nhận xong sẽ KHÔNG để 2 số trùng nhau: tool dời fitting này tới vị trí đó
+        /// rồi đánh lại POS cả nhóm thành dãy liên tục (xem FittingTableWindow.ApplyPosEditAsReorder) —
+        /// nên câu hỏi phải nói đúng việc sắp xảy ra, không nói "vẫn lưu số trùng".
         /// </summary>
         private bool ConfirmDuplicate(string newPos)
         {
@@ -78,16 +82,25 @@ namespace MCG_FittingManagement.Views.FittingManagement
                 .Where(c => NormalizePos(c.ProjectPosNum) == newPos)
                 .Where(c => !editedParts.Contains(c.PartNumber ?? ""))
                 .GroupBy(c => c.PartNumber ?? c.BlockName ?? "")
-                .Select(g => $"• {g.First().Title ?? g.First().BlockName} ({g.Key})")
+                .Select(g => g.First().Title ?? g.First().BlockName ?? g.Key)
                 .ToList();
 
             if (clashes.Count == 0) return true;
 
-            var answer = MessageBox.Show(
-                $"Pos {newPos} is already used by:\n\n{string.Join("\n", clashes.Take(8))}" +
-                (clashes.Count > 8 ? $"\n... and {clashes.Count - 8} more" : "") +
-                "\n\nSave anyway?",
-                "Duplicate Pos", MessageBoxButton.YesNo, MessageBoxImage.Warning);
+            bool isHull = _items.Any(i =>
+            {
+                string t = (i.BomType ?? "").Trim().ToUpperInvariant();
+                return t == "HULL" || t == "DETAIL";
+            });
+
+            string first = clashes[0];
+            string who = clashes.Count == 1 ? first : $"{first} (+{clashes.Count - 1} more)";
+
+            string message = isHull
+                ? $"Pos {newPos} belongs to {who}.\n\nMove here and renumber the rest?"
+                : $"Pos {newPos} is already used by {who}.\n\nSave anyway?";
+
+            var answer = MessageBox.Show(message, "Pos already used", MessageBoxButton.YesNo, MessageBoxImage.Warning);
 
             return answer == MessageBoxResult.Yes;
         }

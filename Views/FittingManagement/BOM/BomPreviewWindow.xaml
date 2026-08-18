@@ -139,7 +139,6 @@
             <TextBlock x:Name="TxtStatus" Grid.Column="0" Text="Ready to scan." VerticalAlignment="Center" FontStyle="Italic" Foreground="#FF666666"/>
             
             <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right">
-                <Button x:Name="BtnAutoBalloon" Content="Auto-Assign Positions" Width="170" Margin="0,0,8,0" Click="BtnAutoBalloon_Click"/>
                 <Button x:Name="BtnSyncPosToCad" Content="Sync Pos to CAD" Width="150" Margin="0,0,8,0" Style="{StaticResource PrimaryButtonStyle}" Click="BtnSyncPosToCad_Click"/>
                 <Button x:Name="BtnExportExcel" Content="Export to Excel" Width="140" Style="{StaticResource PrimaryButtonStyle}" Click="BtnExportExcel_Click"/>
             </StackPanel>
