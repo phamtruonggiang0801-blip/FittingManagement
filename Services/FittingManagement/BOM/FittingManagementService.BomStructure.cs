@@ -6,6 +6,7 @@ using Autodesk.AutoCAD.ApplicationServices;
 using Autodesk.AutoCAD.DatabaseServices;
 using Autodesk.AutoCAD.EditorInput;
 using MCG_FittingManagement.Models.FittingManagement;
+using MCG_FittingManagement.Utilities;
 using MCG_FittingManagement.Utilities.FittingManagement;
 
 namespace MCG_FittingManagement.Services.FittingManagement
@@ -56,6 +57,13 @@ namespace MCG_FittingManagement.Services.FittingManagement
                 }
 
                 var consolidated = ConsolidateRawResults(rawRecords);
+
+                // Tổng accessory sau khi gộp — user đã xác nhận phép nhân/cộng chạy đúng, giữ 1 dòng/accessory
+                // để về sau còn đối chiếu nhanh, bỏ log chi tiết từng lần gặp (quá dày).
+                foreach (var acc in consolidated.Where(r => r.IsAccessory))
+                    FileLogger.Log(LOG_PREFIX,
+                        $"EQUIP-ACC [{acc.PanelName}] accessory {acc.PartId} của {acc.ParentPartId} = {acc.Quantity}");
+
                 Debug.WriteLine($"{LOG_PREFIX} HarvestStructureBom THÀNH CÔNG. Tìm thấy {consolidated.Count} nhóm.");
                 return consolidated;
             }
@@ -105,8 +113,11 @@ namespace MCG_FittingManagement.Services.FittingManagement
                         // container/panel array bên ngoài; block thường = 1.
                         int instanceCount = GetInstanceCount(blkRef) * multiplier;
 
+                        // VaultName = CAS (tên file/block), KHÔNG phải Part ID — trước đây gán
+                        // effectivePartId nên cột "Vault name" bên Equipment BOM hiện toàn Part ID.
+                        // Hull vốn đã đúng (dùng vaultName), giờ 2 luồng thống nhất.
                         results.Add(new BomHarvestRecord {
-                            PanelName = panelName, VaultName = effectivePartId, ParentBlockName = blkName,
+                            PanelName = panelName, VaultName = vaultName, ParentBlockName = blkName,
                             Quantity = instanceCount, UoM = mainCatItem?.UoM ?? "pcs", PartId = effectivePartId,
                             Description = mainCatItem != null && !string.IsNullOrEmpty(mainCatItem.Description) ? mainCatItem.Description : "Harvested from CAD",
                             XClass = mainCatItem?.Title ?? "", ProjectPosNum = mainCatItem?.ProjectPosNum ?? "",
@@ -127,6 +138,7 @@ namespace MCG_FittingManagement.Services.FittingManagement
                                     IsAccessory = true, ParentPartId = effectivePartId,
                                     InstanceHandles = new List<long> { blkRef.ObjectId.Handle.Value }
                                 });
+
                             }
                         }
                     }

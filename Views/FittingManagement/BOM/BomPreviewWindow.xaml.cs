@@ -120,6 +120,9 @@ namespace MCG_FittingManagement.Views.FittingManagement
         private static readonly HashSet<string> HullFixedColumns = new HashSet<string>
         { "POS.", "Vault name", "Part ID", "X.Class", "Description" };
 
+        /// <summary>POS đầu tiên cấp cho fitting Equipment sau khi Scan — bắt đầu từ 002 theo yêu cầu user.</summary>
+        private const int EQUIPMENT_POS_START = 2;
+
         // Equipment: cột đầu là "Order No." — số thứ tự fitting bên Fitting Table (CategorySortOrder).
         // Equipment KHÔNG có POS chung cho cả dòng (mỗi panel 1 POS riêng, nằm ở các cột "<panel> Pos"),
         // nên thuật ngữ ở nhóm này là Order No. chứ không phải Pos.
@@ -476,6 +479,7 @@ namespace MCG_FittingManagement.Views.FittingManagement
             // Thứ tự dòng bám theo thứ tự fitting trong Fitting Table (CategorySortOrder) để việc đánh POS
             // trên grid khớp với cây bên đó. Accessory xếp NGAY SAU fitting cha (dùng rank của ParentPartId).
             var catalogRank = BuildCatalogOrderMap();
+            var posByContainer = new Dictionary<string, int>();   // POS chạy riêng cho từng panel
             var groupedFittings = data
                 .GroupBy(r => new { r.VaultName, r.ParentPartId, r.IsAccessory })
                 .OrderBy(g => RankOf(catalogRank, g.Key.IsAccessory ? g.Key.ParentPartId : g.First().PartId))
@@ -500,11 +504,20 @@ namespace MCG_FittingManagement.Views.FittingManagement
                     if (totalQty > 0)
                     {
                         newRow[$"{container} Qty"] = totalQty;
-                        string posNum = group.First().ProjectPosNum;
-                        newRow[$"{container} Pos"] = (!string.IsNullOrEmpty(posNum) && int.TryParse(posNum, out int pNum))
-                            ? pNum.ToString("D3") : (posNum ?? "");
+
+                        // POS đánh NGAY TẠI ĐÂY, theo đúng thứ tự dòng đang dựng: 001, 002, ... cho từng
+                        // panel. Trước đây chạy 1 lượt riêng rồi dò lại dòng theo chuỗi Vault name + Part ID
+                        // — dò trượt 1 dòng là cả cột bắt đầu từ 002, đúng lỗi user báo.
+                        int posCounter;
+                        // POS Equipment bắt đầu từ 002 (yêu cầu user) — 001 để dành, không cấp cho fitting.
+                        if (!posByContainer.TryGetValue(container, out posCounter)) posCounter = EQUIPMENT_POS_START - 1;
+                        posCounter++;
+                        posByContainer[container] = posCounter;
+
+                        string finalPos = posCounter.ToString("D3");
+                        newRow[$"{container} Pos"] = finalPos;
                         foreach (var r in group.Where(r => r.PanelName == container))
-                            r.Position = newRow[$"{container} Pos"].ToString();
+                            r.Position = finalPos;
                     }
                     else
                     {
@@ -515,10 +528,6 @@ namespace MCG_FittingManagement.Views.FittingManagement
             }
 
             ApplyManualOverrides();
-
-            // POS Equipment đánh TỰ ĐỘNG ngay sau khi dựng bảng (bỏ nút "Auto-Assign Positions") — bảng
-            // dựng xong là đã có số, user không phải nhớ bấm thêm.
-            AutoAssignEquipmentPositions();
 
             GridBomMatrix.ItemsSource = null;
             GridBomMatrix.ItemsSource = _bomDataTable.DefaultView;
@@ -734,55 +743,6 @@ namespace MCG_FittingManagement.Views.FittingManagement
                 Debug.WriteLine($"{LOG_PREFIX} FilterByProjectCatalog error (fallback — no filter): {ex.Message}");
                 return records;
             }
-        }
-
-        /// <summary>
-        /// Đánh POS cho fitting Equipment theo TỪNG panel — chạy TỰ ĐỘNG mỗi lần dựng lại bảng Equipment
-        /// (scan mới hoặc khôi phục từ cache), không còn nút bấm.
-        ///
-        /// Idempotent: thứ tự đánh số suy ra từ thứ tự dòng (Order No. bên Fitting Table) nên chạy lại bao
-        /// nhiêu lần cũng ra đúng bộ số đó.
-        /// </summary>
-        private void AutoAssignEquipmentPositions()
-        {
-            if (_lastScanResults == null || _lastScanResults.Count == 0) return;
-            var uniqueContainers = _lastScanResults.Select(r => r.PanelName).Distinct().ToList();
-
-            // Đánh POS theo ĐÚNG thứ tự dòng đang hiện trên grid (thứ tự Fitting Table) — nếu không, số POS
-            // chạy một đằng, dòng xếp một nẻo.
-            var catalogRank = BuildCatalogOrderMap();
-
-            foreach (var container in uniqueContainers)
-            {
-                int posCounter = 1;
-                var recordsInContainer = _lastScanResults
-                    .Where(r => r.PanelName == container)
-                    .GroupBy(r => new { r.VaultName, r.ParentPartId, r.IsAccessory })
-                    .OrderBy(g => RankOf(catalogRank, g.Key.IsAccessory ? g.Key.ParentPartId : g.First().PartId))
-                    .ThenBy(g => g.Key.IsAccessory ? 1 : 0)
-                    .ThenBy(g => g.Key.VaultName, StringComparer.OrdinalIgnoreCase)
-                    .ToList();
-
-                foreach (var group in recordsInContainer)
-                {
-                    string finalPos = posCounter.ToString("D3");
-                    foreach (var record in group) record.Position = finalPos;
-
-                    // Nhận dạng dòng bằng Vault name + Part ID (cột "Type" cũ đã bỏ để bảng Equipment
-                    // dùng đúng bộ cột như Hull) — Part ID phân biệt được cả accessory lẫn fitting chính.
-                    string partId = group.First().PartId ?? "";
-                    foreach (DataRow row in _bomDataTable.Rows)
-                    {
-                        if (row["Vault name"].ToString() == group.Key.VaultName &&
-                            row["Part ID"].ToString() == partId)
-                        {
-                            row[$"{container} Pos"] = finalPos;
-                        }
-                    }
-                    posCounter++;
-                }
-            }
-            // Không Refresh ở đây: hàm chạy ngay trước khi RebuildBomTable gán lại ItemsSource.
         }
 
         private void BtnSyncPosToCad_Click(object sender, RoutedEventArgs e)

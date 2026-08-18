@@ -1178,6 +1178,7 @@ namespace MCG_FittingManagement.Views.FittingManagement
                 {
                     ResetOrderForBucketChanged(selected, bucketBefore);
                     RenumberHullSequential(hullBaseBefore ?? 1);
+                    RenumberEquipmentOrder();   // nhóm Equipment cũng phải khép lỗ khi có fitting rời đi
                     LoadCatalog();
                 }
             }
@@ -1312,10 +1313,39 @@ namespace MCG_FittingManagement.Views.FittingManagement
                 var moved = edited.Where(i => bucketBefore.ContainsKey(i) && bucketBefore[i] != BomBucketOf(i)).ToList();
                 if (moved.Count == 0) return;
 
-                foreach (var it in moved)
+                // KHÔNG để null rồi trông chờ CatalogJsonStore cấp lại: `MergeItems` có bước copy-forward
+                // `CategorySortOrder` từ bản ghi CŨ trong file khi giá trị mới là null (thêm ở BE để item
+                // dựng lại không nhảy vị trí) — nên số cũ được khôi phục y nguyên, fitting đổi Type xong
+                // vẫn nằm đúng chỗ cũ với POS cũ. Phải TÍNH và GÁN THẲNG số cuối của nhóm đích.
+                foreach (var group in moved.GroupBy(SubFolderKeyOf, StringComparer.OrdinalIgnoreCase))
                 {
-                    it.CategorySortOrder = null;
-                    it.ProjectPosNum = "";
+                    string bucket = BomBucketOf(group.First());
+
+                    int nextOrder = 0;
+                    int nextPos = 0;
+                    foreach (var item in _fullCatalog)
+                    {
+                        if (BomBucketOf(item) != bucket) continue;
+                        if (moved.Contains(item)) continue;                 // bỏ chính đám vừa đổi
+
+                        if (item.CategorySortOrder.HasValue && item.CategorySortOrder.Value > nextOrder)
+                            nextOrder = item.CategorySortOrder.Value;
+
+                        int p;
+                        if (int.TryParse((item.ProjectPosNum ?? "").Trim(), out p) && p > nextPos) nextPos = p;
+                    }
+                    nextOrder++;
+                    nextPos++;
+
+                    foreach (var item in group)
+                    {
+                        item.CategorySortOrder = nextOrder;
+                        // POS chỉ có nghĩa "số thứ tự" ở nhóm Hull; sang Equipment thì POS là số theo panel,
+                        // để trống cho luồng Scan tự đánh.
+                        item.ProjectPosNum = bucket == "HULL" ? nextPos.ToString("D3") : "";
+                    }
+
+                    Debug.WriteLine($"{LOG_PREFIX} Đổi nhóm '{group.Key}' → {bucket}: order {nextOrder}, POS {(bucket == "HULL" ? nextPos.ToString("D3") : "(trống)")}.");
                 }
 
                 // MergeItems chèn CHÍNH các object này vào catalog rồi mới cấp số, nên giá trị mới được ghi
@@ -1392,6 +1422,46 @@ namespace MCG_FittingManagement.Views.FittingManagement
             catch (Exception ex)
             {
                 Debug.WriteLine($"{LOG_PREFIX} RenumberHullSequential lỗi (bỏ qua): {ex.Message}");
+            }
+        }
+
+        /// <summary>
+        /// Đánh lại **Order No.** (`CategorySortOrder`) của nhóm Equipment thành 1..N theo thứ tự hiện tại.
+        /// Cần khi có fitting RỜI nhóm Equipment (đổi BOM Type sang Hull): số cũ để lại lỗ, và Order No.
+        /// hiển thị trên cây lẫn cột đầu của Equipment BOM sẽ nhảy cóc.
+        /// KHÔNG đụng `ProjectPosNum` — bên Equipment đó là POS theo từng panel, không phải số thứ tự.
+        /// </summary>
+        private void RenumberEquipmentOrder()
+        {
+            try
+            {
+                if (_fullCatalog == null) return;
+
+                var groups = _fullCatalog
+                    .Where(i => BomBucketOf(i) == "EQUIPMENT")
+                    .GroupBy(SubFolderKeyOf, StringComparer.OrdinalIgnoreCase)
+                    .OrderBy(g => g.Min(i => i.CategorySortOrder ?? int.MaxValue))
+                    .ToList();
+                if (groups.Count == 0) return;
+
+                var changed = new List<CatalogItem>();
+                int order = 1;
+                foreach (var g in groups)
+                {
+                    foreach (var it in g)
+                    {
+                        if (it.CategorySortOrder != order) { it.CategorySortOrder = order; changed.Add(it); }
+                    }
+                    order++;
+                }
+
+                if (changed.Count == 0) return;
+                _masterService.MergeIntoMaster(changed);
+                Debug.WriteLine($"{LOG_PREFIX} RenumberEquipmentOrder: 1..{order - 1} ({changed.Count} item đổi).");
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"{LOG_PREFIX} RenumberEquipmentOrder lỗi (bỏ qua): {ex.Message}");
             }
         }
 

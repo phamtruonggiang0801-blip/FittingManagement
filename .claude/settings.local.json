@@ -155,7 +155,17 @@
       "Bash(perl -i -pe 's/, curX \\\\+ cellPad, rowTop - cellPad,/, curX + cellPad, rowTop,/ if $. >= 462 && $. <= 475' Services/FittingManagement/Library/FittingManagementService.FittingTable.cs)",
       "Bash(perl -i -pe 's/AddCellText\\\\\\(tr, ms, rep\\\\.BlockName \\\\?\\\\? \"\"/AddCellText\\(tr, ms, ExtractCasName\\(rep.BlockName\\)/ if $. >= 462 && $. <= 475' Services/FittingManagement/Library/FittingManagementService.FittingTable.cs)",
       "Bash(perl -i -pe 's{^\\\\s*<Button x:Name=\"BtnAutoBalloon\".*?/>\\\\n$}{}' Views/FittingManagement/BOM/BomPreviewWindow.xaml)",
-      "Bash(perl -i -ne 'print unless /BtnAutoBalloon\\\\.Visibility/' Views/FittingManagement/BOM/BomPreviewWindow.xaml.cs)"
+      "Bash(perl -i -ne 'print unless /BtnAutoBalloon\\\\.Visibility/' Views/FittingManagement/BOM/BomPreviewWindow.xaml.cs)",
+      "Bash(perl -0pi -e 's/private void DiscoverFittings\\\\\\(Transaction tr, BlockReference blk, Matrix3d currentTransform, HashSet<string> balloonedPos, List<DiscoveredFitting> foundFittings\\\\\\)/private void DiscoverFittings\\(Transaction tr, BlockReference blk, Matrix3d currentTransform, HashSet<string> balloonedPos, List<DiscoveredFitting> foundFittings, ObjectId ownerId = default\\(ObjectId\\)\\)/; s/foundFittings\\\\.Add\\\\\\(new DiscoveredFitting \\\\{ PosNum = posNum, ArrowPoint = arrowPoint \\\\}\\\\\\);/foundFittings.Add\\(new DiscoveredFitting { PosNum = posNum, ArrowPoint = arrowPoint, OwnerId = ownerId.IsNull ? blk.ObjectId : ownerId }\\);/; s/DiscoverFittings\\\\\\(tr, childBlk, nextTransform, balloonedPos, foundFittings\\\\\\);/DiscoverFittings\\(tr, childBlk, nextTransform, balloonedPos, foundFittings, ownerId.IsNull ? blk.ObjectId : ownerId\\);/' Services/FittingManagement/Balloon/FittingManagementService.BalloonHelpers.cs)",
+      "Bash(perl -i -pe 's/newBtr\\\\.Name = \"_TagCircle\";/newBtr.Name = \"_Circle\";   \\\\/\\\\/ tên block chuẩn của AutoCAD cho MLeader block content/ if $. == 328' Services/FittingManagement/Balloon/FittingManagementService.BalloonHelpers.cs)",
+      "Bash(perl -0pi -e 's{\\\\n        /// <summary>\\\\n        /// Đánh POS cho fitting Equipment theo TỪNG panel.*?\\\\n        \\\\}\\\\n}{\\\\n}s' Views/FittingManagement/BOM/BomPreviewWindow.xaml.cs)",
+      "Bash(awk 'NR>=751 && /^        }$/ {print NR; exit}' Views/FittingManagement/BOM/BomPreviewWindow.xaml.cs)",
+      "Bash(perl -i -ne 'print unless $. >= 743 && $. <= 791' Views/FittingManagement/BOM/BomPreviewWindow.xaml.cs)",
+      "Bash(perl -i -pe 's/^using MCG_FittingManagement\\\\.Utilities\\\\.FittingManagement;$/using MCG_FittingManagement.Utilities;\\\\nusing MCG_FittingManagement.Utilities.FittingManagement;/ if $. <= 12' Services/FittingManagement/BOM/FittingManagementService.BomStructure.cs)",
+      "Bash(sort -k2)",
+      "Bash(awk '{print $1}')",
+      "Bash(awk '{print $2}')",
+      "Bash(awk -F'|' '{print $1, $2}')"
     ],
     "additionalDirectories": [
       "C:\\Users\\TRANTH\\AppData\\Local\\Temp\\probe4",

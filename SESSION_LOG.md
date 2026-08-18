@@ -4,6 +4,401 @@
 
 ---
 
+## Session 2026-08-14CC — Đổi Type giữ nguyên số cũ; quy tắc balloon theo hình chiếu
+
+### 1. Đổi Equipment(order 002) → Hull mà POS vẫn 002 — TÌM RA nguyên nhân
+`ResetOrderForBucketChanged` (BL) set `CategorySortOrder = null` rồi trông chờ `CatalogJsonStore` cấp lại.
+NHƯNG `MergeItems` có bước **copy-forward** thêm ở BE:
+`if (newItem.CategorySortOrder == null) newItem.CategorySortOrder = existing.CategorySortOrder;`
+⇒ số cũ được KHÔI PHỤC ngay trong lúc merge, fitting đổi Type xong vẫn nằm nguyên vị trí cũ.
+(Hai thay đổi ở 2 session khác nhau, mỗi cái đúng theo mục tiêu riêng, gộp lại thì triệt tiêu nhau.)
+→ Giờ **TÍNH và GÁN THẲNG** số cuối của nhóm đích: `nextOrder = max(order nhóm đích)+1`;
+POS = `max(POS)+1` nếu đích là Hull, để TRỐNG nếu đích là Equipment (bên đó POS là số theo panel).
+
+### 2. Quy tắc balloon theo hình chiếu — `FilterByViewRule`
+Trước: `DiscoverFittings` loại theo `POS_NUM` ⇒ mỗi fitting CẢ BẢN VẼ chỉ 1 balloon.
+Giờ: gom MỌI instance, rồi lọc trong TỪNG KHUNG A1 theo (khung, POS_NUM):
+- giữ nhóm hình chiếu có SỐ LẦN XUẤT HIỆN NHIỀU NHẤT, bỏ các view còn lại;
+⇒ 1 fitting vẽ 3 lần cùng 1 view → 3 balloon; vẽ fv/sv/tv mỗi thứ 1 lần → 1 balloon.
+Cùng tinh thần `ResolveMultiViewQuantity` của Hull BOM (lấy MAX giữa các view, không cộng).
+Thêm `DiscoveredFitting.ViewName`. Log: `BALLOON-VIEW pos='X': N hình chiếu (fv×1, tv×3) → đánh cho 'tv' (3 cái)`.
+
+### 3. Dọn log tạm của accessory (user xác nhận chạy đúng)
+Bỏ dòng chi tiết từng lần gặp fitting cha, giữ 1 dòng tổng mỗi accessory: `EQUIP-ACC [panel] ... = N`.
+
+### Trạng thái
+- Build: **succeeded, 0 error** → `bin\Debug\MCG_FittingManagement_20260814_092824.dll`.
+
+---
+
+## Session 2026-08-14CB — POS Equipment từ 002; fitting mới xuống cuối; Equipment re-order khi đổi Type
+
+### 1. POS Equipment bắt đầu 002 (CA hiểu ngược — user muốn 002, không phải 001)
+`EQUIPMENT_POS_START = 2`, bộ đếm khởi tạo `START - 1` ⇒ fitting đầu tiên của mỗi panel nhận `002`.
+
+### 2. Fitting mới rơi vào vị trí bất kỳ — TÌM RA nguyên nhân thật
+Không phải do luật append (CA đã sửa). Thủ phạm: **Sub Folder có item LẪN null**.
+`AssignMissingSortOrder` chỉ cấp số cho nhóm mà TẤT CẢ item đều null. Thêm 1 view mới cho fitting đã tồn
+tại ⇒ nhóm đó có item cũ (có số) + item mới (null) → không rơi vào `fresh` → item mới giữ null.
+Rồi `CatalogTreeBuilder` sắp theo `g.First().CategorySortOrder ?? int.MaxValue` — `First()` là item ĐẦU
+TIÊN THEO THỨ TỰ FILE, trúng item null là cả fitting nhảy xuống cuối cây.
+**Sửa 2 lớp:**
+- `AssignMissingSortOrder`: điền nốt số cho item null trong nhóm ĐÃ có số (lấy số của nhóm).
+- `CatalogTreeBuilder`: sắp theo `g.Min(x => x.CategorySortOrder ?? MaxValue)` thay vì `g.First()` — 1 item
+  thiếu số không kéo cả fitting đi nữa.
+
+### 3. Đổi Equipment → Hull nhưng Order No. Equipment không đánh lại
+`RenumberHullSequential` (BK) chỉ lo nhóm Hull; nhóm Equipment mất 1 fitting thì để lại LỖ.
+→ Thêm **`RenumberEquipmentOrder()`**: đánh lại `CategorySortOrder` 1..N cho Equipment theo thứ tự hiện tại,
+gọi ngay sau `RenumberHullSequential` trong `BtnEditProperties_Click`.
+KHÔNG đụng `ProjectPosNum` — bên Equipment đó là POS theo từng panel, không phải số thứ tự.
+
+### Trạng thái
+- Build: **succeeded, 0 error** → `bin\Debug\MCG_FittingManagement_20260814_090629.dll`.
+- Dữ liệu kiểm chứng: catalog `New folder (4)` — Hull `CategorySortOrder` 1..56 liền mạch, Equipment cũng
+  liền mạch ⇒ dữ liệu không hỏng, lỗi nằm ở nhánh item null như trên.
+
+---
+
+## Session 2026-08-14CA — Equipment BOM: 4 vấn đề user báo
+
+### 1. Cột "Vault name" hiện Part ID thay vì CAS — SỬA
+`HarvestStructureBom` gán `VaultName = effectivePartId` (chính là Part ID). Hull vốn đã đúng
+(`VaultName = CleanVaultName(blkName)`). → Đổi Equipment về `vaultName`, 2 luồng thống nhất.
+
+### 2. POS Equipment bắt đầu từ 002 — SỬA
+`AutoAssignEquipmentPositions` chạy 1 lượt RIÊNG sau khi dựng bảng, rồi **dò lại dòng theo chuỗi**
+`Vault name` + `Part ID`. Dò trượt đúng 1 dòng là `posCounter` đã tăng nhưng không dòng nào nhận số ⇒ cột
+bắt đầu từ 002.
+→ Bỏ hẳn hàm đó. POS đánh **ngay trong vòng dựng dòng** (`posByContainer`), nơi đã cầm sẵn cả group lẫn
+DataRow — không còn khâu dò chuỗi nào để mà trượt.
+
+### 3. Fitting mới / đổi BOM Type phải xuống CUỐI, không theo alphabet — SỬA
+`AssignMissingSortOrder`: bỏ nhánh chèn-theo-alphabet của EQUIPMENT (đặt ở BC), giờ MỌI nhóm đều nối tiếp
+số lớn nhất. Chỉ còn 1 trường hợp đánh lại cả nhóm Equipment: phát hiện Order No. TRÙNG (giữ từ BN).
+
+### 4. Accessory ×5 fitting cha vẫn ra 4 — CHƯA KẾT LUẬN, đã thêm log
+Đọc code thì phép nhân ĐÚNG: mỗi lần gặp fitting cha sinh 1 bản ghi `acc.Quantity × instanceCount`, rồi
+`ConsolidateRawResults` **cộng** các bản ghi cùng nhóm (`Quantity = g.Sum(...)`) ⇒ 5 × 4 = 20.
+Chưa có log nào chứng minh nên KHÔNG kết luận vội. Đã thêm:
+- `EQUIP-ACC [panel] 'block' (Part X) × N → accessory Y: q × N = ...` — từng lần gặp;
+- `EQUIP-ACC TỔNG [panel] accessory Y của X = ...` — sau khi gộp.
+So 2 nhóm dòng này là biết ngay 5 fitting cha có sinh đủ 5 bản ghi không, hay chỉ gặp 1 lần.
+
+### Trạng thái
+- Build: **succeeded, 0 error** → `bin\Debug\MCG_FittingManagement_20260814_085753.dll`.
+
+---
+
+## Session 2026-08-14BZ — FIX balloon overlap: ĐO bề rộng thật thay vì suy từ block
+
+### Nguyên nhân
+Giãn cách tính theo `circleW` = bề rộng block trong **definition** (8), nhưng balloon vẽ ra còn bị
+`mleader.Scale` (= scale khung A1, 25) nhân vào ⇒ hiển thị ~200 trong khi `slotSpacing` chỉ 75.
+
+### Cách sửa — không đoán hệ số, ĐO
+- **`DrawMagneticMLeader` trả về bề rộng THẬT** của vòng tròn: extents của MLeader gồm cả đường leader nên
+  không dùng trực tiếp; nhưng phía SAU điểm balloon (theo hướng dogleg) chỉ có block content — leader và
+  landing đều ở phía ngược lại ⇒ `overhang × 2` chính là bề rộng vòng tròn (ConnectExtents đặt content cân
+  giữa điểm balloon). Balloon nhiều Pos Num cộng thêm `circleSpacing × (n-1)`.
+- **Circle phụ dùng tỉ lệ ĐO ĐƯỢC**: `stackedScale = measuredWidth / blockW` — trước để 1 nên nhỏ hơn
+  balloon chính đúng bằng `mleader.Scale`.
+- **`IsSlotOccupied` đổi sang so CHỒNG LẤN HÌNH CHỮ NHẬT** `(center, size)` thay vì khoảng cách tâm; khoảng
+  cách tâm chỉ đúng khi mọi balloon cùng cỡ VÀ cỡ đó biết trước — cả hai đều không đúng ở đây.
+- **`balloonSize` tự hiệu chỉnh**: ước lượng ban đầu `circleW × scale`, vẽ xong balloon đầu tiên thì lấy số
+  đo thật cho các balloon sau ⇒ đúng bất kể AutoCAD nhân scale kiểu nào. Chặn vòng lặp né ở 200 nấc.
+
+### Log mới (mỗi balloon)
+`... ĐẶT tại (x,y), cách mũi tên N theo X | bề rộng balloon ĐO ĐƯỢC = W (ước lượng ban đầu E), lùi K nấc để né.`
+⇒ so `W` với `E` là biết ngay `mleader.Scale` có nhân block content hay không.
+
+### Trạng thái
+- Build: **succeeded, 0 error** → `bin\Debug\MCG_FittingManagement_20260814_081722.dll`.
+
+---
+
+## Session 2026-08-14BY — ĐANG LÀM DỞ: balloon overlap lên nhau
+
+### Hiện tượng
+User báo các balloon đè lên nhau (sau BX).
+
+### Chẩn đoán (chưa xác minh bằng log)
+Giãn cách đang tính theo `circleW` = bề rộng block `_Circle` trong definition (8 đơn vị):
+`slotSpacing = max(circleW*1.3, 3*scale)` = max(10.4, 75) = **75**.
+Nhưng balloon vẽ ra nhiều khả năng rộng `circleW × mleader.Scale` = 8 × 25 = **200** — vì `mleader.Scale`
+nhân cả block content (bằng chứng gián tiếp: comment cũ trong code nói khi `BlockScale = 1` thì circle
+chính NHỎ hơn circle phụ đang để `ScaleFactors = scale`).
+⇒ 200 > 75 nên đè nhau.
+
+### Hướng đã chọn (chưa code)
+KHÔNG đoán hệ số scale. Cho code **tự đo balloon vừa vẽ**:
+1. `DrawMagneticMLeader` trả về `Extents3d?` = union extents của MLeader + các circle phụ vừa tạo.
+2. `MassAutoBalloon` đổi `occupiedSlots` từ `List<Point3d>` sang **`List<Extents3d>`**, kiểm tra CHỒNG LẤN
+   HÌNH CHỮ NHẬT thay vì khoảng cách tâm.
+3. Kích thước ước lượng ban đầu `circleW * scale`; đo được balloon đầu tiên thì lấy số THẬT cho các balloon
+   sau ⇒ tự đúng bất kể `mleader.Scale` có nhân block content hay không.
+4. Log kèm kích thước đo được — cũng là câu trả lời dứt điểm cho câu hỏi scale ở trên.
+
+### Việc còn lại kèm theo
+Circle phụ (nhiều Pos Num) đang `ScaleFactors = 1` trong khi balloon chính có thể ×25 → phải chỉnh cho
+khớp sau khi đo xong.
+
+---
+
+## Session 2026-08-13BX — Block `_Circle` tự vẽ theo đúng chuẩn (Attribute.txt)
+
+Nguồn: `C:\Users\truonph\Desktop\Attribute.txt` (user cung cấp — Properties của block chuẩn công ty).
+
+### Circle
+`R = 4` (Ø8) tại gốc block, Layer `0`, Color ByLayer, Linetype ByLayer, Linetype scale 1,
+Lineweight ByLayer, Transparency **ByBlock**.
+
+### AttributeDefinition
+Tag `TAGNUMBER` | Prompt `Enter tag number` | Value `TAGNUMBER` | Style STANDARD | Height **3** |
+Justify **Center** | Rotation 0 | Width factor 1 | Obliquing 0 | Annotative No |
+Layer `0` | Color **Yellow (2)** | Transparency ByBlock | Invisible/Constant/Verify/Preset/Lock = No.
+
+### Điểm phải tính, không có sẵn trong file
+Justify = Center ⇒ điểm canh là **giữa ĐƯỜNG CHÂN chữ**, không phải tâm chữ. Muốn chữ nằm cân giữa vòng
+tròn thì phải hạ điểm canh xuống `height/2 = 1.5`.
+Số đo trong file xác nhận đúng: tâm circle `Y = 83758.567` vs text alignment `Y = 83757.067` → lệch đúng 1.5.
+⇒ `AlignmentPoint = (0, -1.5, 0)` với gốc block đặt tại TÂM circle (để Attachment "Center Extents" của
+MLeader rơi đúng tâm vòng tròn).
+
+### Trạng thái
+- Build: **succeeded, 0 error** → `bin\Debug\MCG_FittingManagement_20260813_162216.dll`.
+- Ø8 khớp với block `_TagCircle` đang có sẵn trong 1 bản vẽ của user (log mass-balloon: `circle rộng 8.0`)
+  ⇒ balloon tự vẽ và balloon từ bản vẽ cũ cùng cỡ.
+
+---
+
+## Session 2026-08-13BW — Kéo block `_Circle` từ file mẫu chuẩn thay vì tự vẽ
+
+### Thứ tự tìm block nội dung balloon (`EnsureTagCircleBlock`)
+1. `_Circle` có sẵn trong bản vẽ → dùng ngay;
+2. **MỚI**: kéo `_Circle` từ file mẫu chuẩn (`TryImportCircleFromTemplate`);
+3. `_TagCircle` (bản vẽ đã đánh balloon từ bản cũ);
+4. Tự tạo (chốt chặn cuối, giữ để không chết tính năng).
+
+### File mẫu — `MCG_BalloonTemplate.dwg`, tìm theo 3 vị trí
+1. `%APPDATA%\MCG_FittingManagement\MCG_BalloonTemplate.dwg` ← đổi được KHÔNG cần build lại;
+2. `<thư mục chứa DLL>\MCG_BalloonTemplate.dwg` (deploy kèm plugin);
+3. `C:\CustomTools\Autocad\MCG_BalloonTemplate.dwg`.
+
+### Vì sao `WblockCloneObjects` chứ không `db.Insert(file)`
+`db.Insert` kéo theo TOÀN BỘ symbol table của file mẫu — đúng thứ đã gây đống
+"Duplicate definition of block ... ignored" và làm phình bản vẽ ở phần Fitting Table (session trước phải
+viết hẳn `RemoveUnreachableAcmBlocks` để dọn). Ở đây chỉ cần đúng 1 block nên clone đúng 1 ObjectId.
+
+### Log
+- `BALLOON: đã nạp block '_Circle' từ file mẫu '<path>'.`
+- `BALLOON: file mẫu '<path>' KHÔNG chứa block '_Circle'.`
+- `BALLOON: nạp '_Circle' từ file mẫu '<path>' LỖI: ...`
+- Không có file mẫu → chỉ ghi Debug, im lặng lùi xuống bước 3/4.
+
+### Trạng thái
+- Build: **succeeded, 0 error** → `bin\Debug\MCG_FittingManagement_20260813_161301.dll`.
+- **CHƯA có file mẫu thật** — cần user đặt `MCG_BalloonTemplate.dwg` (chứa block `_Circle` chuẩn công ty)
+  vào 1 trong 3 vị trí trên, hoặc cho biết đường dẫn thật để sửa hằng số.
+
+---
+
+## Session 2026-08-13BV — MLeader Style riêng "MCG_Balloon"
+
+### Đã làm — `EnsureBalloonMLeaderStyle(db, tr, blockId)`
+Tạo (hoặc cập nhật nếu đã có) style `MCG_Balloon` trong `db.MLeaderStyleDictionaryId`, đúng bảng user chốt:
+
+| Nhóm | Thuộc tính | Giá trị | API |
+|---|---|---|---|
+| Leader Format | Type | Straight | `LeaderLineType = StraightLeader` |
+| | Color / Linetype / Lineweight | ByBlock | `LeaderLineColor` / `LeaderLineTypeId` (`GetLinetypeByBlockId`) / `LeaderLineWeight` |
+| | Arrow symbol | Closed filled | `ArrowSymbolId = ObjectId.Null` (mặc định) |
+| | Arrow size | 3 | `ArrowSize` |
+| | Leader break | 0.125 | `BreakSize` |
+| Leader Structure | Max leader points | 2 | `MaxLeaderSegmentsPoints` |
+| | Auto include landing | ☑ | `EnableLanding` |
+| | Set landing distance | 0.36 | `EnableDogleg` + `DoglegLength` |
+| | Annotative / Specify scale | off / 25 | `Annotative = False`, `Scale = 25` |
+| Content | Multileader type | Block | `ContentType = BlockContent` |
+| | Source block | Circle | `BlockId` (block `_Circle`, xem BU) |
+| | Attachment | Center Extents | `BlockConnectionType = ConnectExtents` |
+| | Color | ByBlock | `BlockColor` |
+| | Scale | 1 | `BlockScale = Scale3d(1)` |
+
+- `DrawMagneticMLeader` gán `mleader.MLeaderStyle = <MCG_Balloon>` **NGAY SAU** `SetDatabaseDefaults()` —
+  đổi style sẽ nạp lại toàn bộ thuộc tính, gán sau là xoá sạch những gì vừa set.
+- **Bỏ các override trùng với style** (ContentType/BlockConnectionType/BlockScale/BlockColor giữ tối thiểu):
+  chỉ còn `ContentType`, `BlockContentId`, `BlockPosition` — 3 thứ mang tính từng balloon. Entity không còn
+  lệch style, nên reset style không làm mất vòng tròn nữa.
+- `mleader.Scale` VẪN set theo khung A1 của từng fitting (style để 25 làm mặc định) — bản vẽ có khung tỉ lệ
+  khác vẫn ra đúng cỡ.
+
+### Trạng thái
+- Build: **succeeded, 0 error** → `bin\Debug\MCG_FittingManagement_20260813_160638.dll`.
+
+---
+
+## Session 2026-08-13BU — Balloon MLeader theo đúng 5 thông số user chốt
+
+| Thông số | Trước | Sau |
+|---|---|---|
+| Multileader type | Block | Block (giữ) |
+| Source block | `_TagCircle` (tool tự tạo) | **`_Circle`** — block chuẩn AutoCAD |
+| Attachment | ConnectExtents | ConnectExtents = Center Extents (giữ) |
+| Color | ByLayer (256) | **ByBlock (0)** |
+| Scale | 1 | 1 (giữ, từ BP) |
+
+### Đã làm
+- `EnsureTagCircleBlock`: **ưu tiên `_Circle`** nếu bản vẽ đã có → trả về NGAY, KHÔNG chạy vòng normalize
+  (đó là block của AutoCAD, không được ghi đè layer/màu nét bên trong nó).
+  Không có thì dùng `_TagCircle` (bản vẽ đã đánh balloon trước đây — tránh 2 loại vòng tròn khác nhau
+  trong cùng bản vẽ). Không có nữa mới tự tạo, và tạo với tên **`_Circle`**.
+- `mleader.BlockColor` = `ColorMethod.ByBlock, 0`.
+- Circle phụ (nhiều Pos Num): `ColorIndex = 0` (ByBlock) cho khớp balloon chính; Linetype/LineWeight vẫn ByLayer.
+
+### Trạng thái
+- Build: **succeeded, 0 error** → `bin\Debug\MCG_FittingManagement_20260813_155901.dll`.
+
+### Lưu ý
+Vẫn là override ở MỨC ENTITY, chưa tạo MLeaderStyle riêng (xem phân tích ở lượt trước): MLeaderStyle của
+bản vẽ vẫn hiện Content = MText. Muốn style cũng đúng thì phải tạo style riêng và gán cho balloon.
+
+---
+
+## Session 2026-08-13BT — Balloon: mũi tên trỏ vào GIỮA HÌNH; biên né phần hình của panel
+
+### 1. Leader không chỉ đúng đối tượng
+`DiscoverFittings` lấy `Point3d.Origin.TransformBy(currentTransform)` = **ĐIỂM CHÈN** của block. Block tạo
+bằng WBLOCK giữ nguyên toạ độ nét vẽ và để điểm chèn ở tận đâu (đúng lỗi Origin đã truy ở session BE) ⇒
+leader trỏ ra chỗ trống.
+→ Mũi tên giờ là **tâm bbox definition đã lọc rác** (`TryComputeLayoutExtents`, dùng chung với Fitting
+Table), tính trong hệ definition rồi đưa về world bằng `currentTransform`. Không đọc được extents thì mới
+lùi về điểm chèn.
+
+### 2. Balloon đè lên block khác
+Biên đang lấy theo **cụm mũi tên** — mà cụm mũi tên chỉ là các ĐIỂM, không phải phần hình của panel, nên
+balloon đặt ở rìa cụm vẫn nằm đè lên hình.
+→ Thêm **`TryGetCleanExtents`**: bbox WORLD của khối cha tính từ `TryComputeLayoutExtents` (lọc entity rác)
+rồi transform 4 góc qua `BlockTransform`. Khác `GeometricExtents` ở chỗ không bị điểm lạc kéo phình
+(đo được X[-1459590, 2186038] cho panel nằm gọn trong khung rộng 42865).
+Biên = hợp của (cụm mũi tên ± margin) và (bbox khối cha ± margin); vẫn bỏ bbox nếu lọc rác rồi mà còn
+rộng hơn khung A1. Log ghi rõ biên lấy theo nguồn nào.
+
+### Trạng thái
+- Build: **succeeded, 0 error** → `bin\Debug\MCG_FittingManagement_20260813_153912.dll`.
+
+---
+
+## Session 2026-08-13BS — Mass-balloon: mốc = CỤM FITTING theo khung, khoảng cách theo tỉ lệ bản vẽ
+
+### Log BR đã chỉ đúng chỗ
+```
+owner bbox X[-1459590,2186038] (BỎ QUA - rác) | khung A1 X[342132,384997]
+→ biên trái=365954 phải=365986 | ĐẶT tại (365986,93669), cách mũi tên 16 theo X
+```
+Bbox rác bị loại ĐÚNG, nhưng nhánh dự phòng "mũi tên ± margin" cho margin = **16 đơn vị** trong bản vẽ có
+khung A1 rộng **42.865** ⇒ balloon nằm đè lên chính đối tượng.
+Gốc: `margin = circleW * 2` với `circleW = 8` — cỡ balloon KHÔNG nói lên tỉ lệ bản vẽ.
+
+### Đã sửa
+- **Khoảng cách theo tỉ lệ**: `margin = max(circleW*2, 8*scale)`, `slotSpacing = max(circleW*1.3, 3*scale)`
+  (scale = scale khung A1). Với scale 25 → margin 200, slot 75 thay vì 16 / 10.
+- **Mốc mới = CỤM MŨI TÊN trong cùng khung A1** (`clusterByFrame`), bỏ hẳn bbox khối cha:
+  - bbox khối cha dính entity rác (đã chứng minh);
+  - lấy chung cả selection thì balloon khung này bị ném sang khung khác (lỗi gốc BQ).
+  Cụm mũi tên là dữ liệu duy nhất vừa sạch vừa đúng phạm vi.
+- Biên = rìa cụm ± margin, vẫn kẹp trong khung A1. Log đổi `owner bbox` → `cụm fitting X[...]`.
+
+### Trạng thái
+- Build: **succeeded, 0 error** → `bin\Debug\MCG_FittingManagement_20260813_153239.dll`.
+
+### Còn cần xác nhận với user
+`_TagCircle` trong bản vẽ này rộng **8 đơn vị**, trong khi khung A1 rộng 42.865 (scale 25) ⇒ với Block
+Scale = 1 (session BP) balloon chỉ bằng 0,02% bề rộng khung — gần như không nhìn thấy khi in. Nhiều khả
+năng `_TagCircle` của họ là block vẽ theo cỡ GIẤY, phải nhân scale mới đúng. Cần hỏi lại user.
+
+---
+
+## Session 2026-08-13BR — Mass-balloon vẫn văng ra ngoài: log từng balloon + bỏ bbox khối cha khi là rác
+
+### Dữ liệu từ lần test (log BQ đã chạy)
+```
+MASS BALLOON: 25 balloon | circle rộng 2.0 → margin 4.0, slot 2.6 | 34 lần phải kẹp vào trong khung A1
+MASS BALLOON: 3 balloon  | circle rộng 8.0 → margin 16.0, slot 10.4 | 6 lần phải kẹp
+```
+**34 lần kẹp / 25 balloon** ⇒ hầu hết balloon có biên nằm NGOÀI khung, tức bbox khối cha bị phồng (đúng
+loại entity rác đã gặp ở Hull scan). Balloon nào KHÔNG tìm được khung A1 thì không có gì chặn → văng đi xa.
+
+### Đã làm
+- **Bỏ bbox khối cha khi không đáng tin**:
+  - rộng hơn **1.5× bề rộng khung A1** → coi là rác;
+  - hoặc KHÔNG tìm thấy khung A1 để đối chiếu.
+  Khi đó biên bám theo chính mũi tên (`ArrowPoint ± margin`) — đây là chỗ bịt lỗ "không có khung thì không
+  có gì chặn".
+- **Log TỪNG balloon** (tối đa 40 dòng): pos, toạ độ mũi tên, bbox khối cha (kèm đánh dấu BỎ QUA nếu là
+  rác), bbox khung A1 (hoặc "KHÔNG tìm thấy"), biên trái/phải tính ra, và vị trí ĐẶT thực tế + độ lệch X
+  so với mũi tên.
+- Dòng tổng kết thêm: `N balloon KHÔNG tìm thấy khung A1 | M khối cha có bbox rác (bỏ qua)`.
+
+### Trạng thái
+- Build: **succeeded, 0 error** → `bin\Debug\MCG_FittingManagement_20260813_152902.dll`.
+
+### Bước tiếp theo
+Chạy lại mass-balloon → đọc các dòng `MASS BALLOON pos=...` để biết chính xác balloon nào lệch và vì
+nguyên nhân nào (không có khung / bbox rác / biên bị kẹp).
+
+---
+
+## Session 2026-08-13BQ — Mass-balloon: balloon bám khối được chọn, kẹp trong khung A1
+
+### Nguyên nhân (đọc code `MassAutoBalloon`)
+1. `minX/maxX` lấy trên **TOÀN BỘ selection** ⇒ mọi balloon bị đẩy về 2 cột dọc ở rìa trái/phải của cả
+   vùng chọn. Chọn nhiều panel cách xa nhau là balloon của panel này văng sang tận panel kia.
+2. `margin = 20 * maxScale` = **500 đơn vị** (scale 25), `slotSpacing = 12 * maxScale` = 300 ⇒ balloon nằm
+   rất xa đối tượng.
+3. KHÔNG có bất kỳ ràng buộc nào với khung A1 ⇒ balloon ra ngoài khung là chuyện tất yếu.
+
+### Đã sửa
+- `DiscoveredFitting.OwnerId` (mới) + `DiscoverFittings(..., ownerId)`: nhớ block TOP-LEVEL user chọn.
+  Biên trái/phải tính theo bbox của CHÍNH khối đó (`TryGetEntityExtents`), không phải bbox cả selection.
+- `TryGetA1Extents` (mới): kẹp biên vào trong khung A1 chứa fitting (chừa `margin`), nên balloon không
+  ra khỏi khung.
+- `margin` / `slotSpacing` suy từ **bề rộng thật của `_TagCircle`** (`MeasureTagCircleWidth`, ×2.0 và ×1.3)
+  thay cho hằng số nhân scale — nhất quán với BP (balloon giờ vẽ ở Block Scale = 1).
+- Log `MASS BALLOON: N balloon | circle rộng ... → margin ..., slot ... | K lần phải kẹp vào trong khung A1.`
+
+### Trạng thái
+- Build: **succeeded, 0 error** → `bin\Debug\MCG_FittingManagement_20260813_152151.dll`.
+
+---
+
+## Session 2026-08-13BP — Balloon MLeader: Block Scale về 1
+
+### Hiện trạng trước khi sửa (xác nhận đúng câu hỏi user)
+`mleader.BlockScale = new Scale3d(mleader.Scale)` với `Scale = ComputeA1Scale(...) ?? 25` ⇒ Properties hiện
+**Block Scale = 25** (bằng scale khung A1). Circle phụ (nhiều Pos Num trong 1 balloon) cũng
+`ScaleFactors = new Scale3d(scale)`.
+
+### Đã làm
+- `mleader.BlockScale = new Scale3d(1.0)`.
+- Circle phụ `ScaleFactors = new Scale3d(1.0)` — không đổi cùng lúc thì circle phụ to gấp 25 lần circle chính.
+- Khoảng cách circle phụ: `14.0 * scale` → **đo bề rộng thật của block** (`MeasureTagCircleWidth`) × 1.15.
+  Hằng số cũ chỉ đúng với `_TagCircle` bán kính 1 do tool tự tạo; bản vẽ có `_TagCircle` chuẩn riêng thì
+  các circle chồng lên nhau.
+- `mleader.Scale` GIỮ NGUYÊN = scale khung A1 (điều khiển arrow/dogleg), chỉ Block Scale về 1.
+
+### CẢNH BÁO cần kiểm chứng khi test
+Block `_TagCircle` tool TỰ TẠO khi bản vẽ chưa có là **circle bán kính 1 + text cao 1** — cố ý làm unit
+block để nhân scale. Với Block Scale = 1, balloon trong bản vẽ KHÔNG có sẵn `_TagCircle` chuẩn sẽ bé như
+một chấm. Bản vẽ có `_TagCircle` theo chuẩn công ty (vẽ đúng cỡ thật) mới ra đúng ý.
+Nếu test thấy balloon quá bé → hoặc đưa `_TagCircle` chuẩn vào template, hoặc sửa `EnsureTagCircleBlock`
+tạo circle theo cỡ thật thay vì bán kính 1.
+
+### Trạng thái
+- Build: **succeeded, 0 error** → `bin\Debug\MCG_FittingManagement_20260813_151027.dll`.
+
+---
+
 ## Session 2026-08-13BO — Equipment BOM: tự đánh POS sau khi scan, bỏ nút Auto-Assign Positions
 
 ### Đã làm

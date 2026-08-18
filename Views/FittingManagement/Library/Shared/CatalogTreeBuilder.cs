@@ -87,7 +87,10 @@ namespace MCG_FittingManagement.Views.FittingManagement
                 // cây, không bị biến mất.
                 var catGroups = bg.Where(x => !string.IsNullOrWhiteSpace(x.PartNumber) || !string.IsNullOrWhiteSpace(x.BlockName))
                                   .GroupBy(x => !string.IsNullOrWhiteSpace(x.PartNumber) ? x.PartNumber : x.BlockName, StringComparer.OrdinalIgnoreCase)
-                                  .OrderBy(g => g.First().CategorySortOrder ?? int.MaxValue)
+                                  // Lấy số NHỎ NHẤT trong nhóm, không lấy g.First(): chỉ cần 1 view trong
+                                  // fitting chưa có số là First() có thể rơi trúng nó → int.MaxValue → cả
+                                  // fitting nhảy xuống cuối cây dù các view khác vẫn có số đúng.
+                                  .OrderBy(g => g.Min(x => x.CategorySortOrder ?? int.MaxValue))
                                   .ThenBy(g => g.Key, StringComparer.OrdinalIgnoreCase);
                 foreach (var cg in catGroups)
                 {

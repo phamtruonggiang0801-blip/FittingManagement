@@ -108,6 +108,16 @@ namespace MCG_FittingManagement.Utilities.FittingManagement
                     .GroupBy(GroupKeyOf, StringComparer.OrdinalIgnoreCase)
                     .ToList();
 
+                // Sub Folder đã có số nhưng LẪN item chưa có (vd thêm 1 view mới cho fitting đã tồn tại):
+                // điền nốt cho khớp cả nhóm. Bỏ sót thì CatalogTreeBuilder lấy nhầm item null → cả fitting
+                // nhảy xuống cuối cây (int.MaxValue), đúng kiểu "add vào vị trí bất kỳ" user báo.
+                foreach (var g in groups)
+                {
+                    var known = g.Select(i => i.CategorySortOrder).FirstOrDefault(o => o.HasValue);
+                    if (known == null) continue;
+                    foreach (var item in g) if (item.CategorySortOrder == null) item.CategorySortOrder = known;
+                }
+
                 var fresh = groups.Where(g => g.All(i => i.CategorySortOrder == null)).ToList();
 
                 var existing = groups.Except(fresh)
@@ -121,29 +131,23 @@ namespace MCG_FittingManagement.Utilities.FittingManagement
 
                 if (fresh.Count == 0 && !duplicateOrders) continue;
 
-                if (bucket == "EQUIPMENT")
+                if (bucket == "EQUIPMENT" && duplicateOrders && fresh.Count == 0)
                 {
-                    // Equipment: xếp theo ALPHABET tên fitting. Item mới chèn vào đúng chỗ của nó rồi đánh
-                    // số lại cả nhóm ⇒ số luôn liền mạch và khớp thứ tự nhìn thấy. (Hull thì ngược lại:
-                    // thứ tự = thứ tự thêm vào, xem dưới.)
-                    foreach (var g in fresh.OrderBy(SortNameOf, StringComparer.OrdinalIgnoreCase))
-                    {
-                        int idx = existing.FindIndex(e =>
-                            string.Compare(SortNameOf(e), SortNameOf(g), StringComparison.OrdinalIgnoreCase) > 0);
-                        if (idx < 0) existing.Add(g); else existing.Insert(idx, g);
-                    }
-
+                    // Chỉ đánh lại khi phát hiện TRÙNG số — Order No. của Equipment là số định danh nên
+                    // không được trùng. Không có item mới thì giữ nguyên thứ tự đang có.
                     int order = 1;
                     foreach (var g in existing)
                     {
                         foreach (var item in g) item.CategorySortOrder = order;
                         order++;
                     }
-                    Debug.WriteLine($"{LOG_PREFIX} EQUIPMENT: chèn {fresh.Count} fitting mới theo alphabet, đánh lại số 1..{order - 1}.");
+                    Debug.WriteLine($"{LOG_PREFIX} EQUIPMENT: phát hiện Order No. trùng — đánh lại 1..{order - 1}.");
                 }
                 else
                 {
-                    // Hull/Other: nối tiếp cuối danh sách — thứ tự = thứ tự thêm vào, item cũ không xê dịch.
+                    // MỌI nhóm (kể cả Equipment): fitting mới NỐI TIẾP CUỐI danh sách, item cũ không xê dịch.
+                    // Trước đây Equipment chèn theo alphabet — user chốt lại: thêm tới đâu nằm tới đó, không
+                    // muốn cả danh sách bị đánh số lại mỗi lần add.
                     int next = existing.Count == 0 ? 0
                         : existing.Max(g => g.Max(i => i.CategorySortOrder ?? 0));
 
