@@ -165,7 +165,22 @@
       "Bash(sort -k2)",
       "Bash(awk '{print $1}')",
       "Bash(awk '{print $2}')",
-      "Bash(awk -F'|' '{print $1, $2}')"
+      "Bash(awk -F'|' '{print $1, $2}')",
+      "Bash(perl -0pi -e 's{\\\\s*<MenuItem Header=\"Copy to\\\\.\\\\.\\\\.\" Click=\"BtnCopyTo_Click\"\\\\n\\\\s*ToolTip=\"[^\"]*\"/>\\\\n}{\\\\n}' Views/FittingManagement/Library/FittingTableWindow.xaml)",
+      "Bash(perl -0pi -e 's{\\\\s*<Button x:Name=\"BtnRefresh\"[^\\\\n]*\\\\n}{\\\\n}' Views/FittingManagement/Library/FittingTableWindow.xaml)",
+      "Bash(perl -i -ne 'print unless $. >= 174 && $. <= 175' Views/FittingManagement/Library/FittingTableWindow.xaml)",
+      "Bash(perl -i -ne 'print unless $. >= 237 && $. <= 240' Views/FittingManagement/Library/FittingTableWindow.xaml.cs)",
+      "Bash(awk 'NR>=987 && /^        }$/ {print NR; exit}' Views/FittingManagement/Library/FittingTableWindow.xaml.cs)",
+      "Bash(perl -i -ne 'print unless \\($. >= 982 && $. <= 1024\\) || $. == 1138 || \\($. == 1137 && 0\\)' Views/FittingManagement/Library/FittingTableWindow.xaml.cs)",
+      "Bash(sed -n '/private static double ComputeBlockWidth/,/^        }$/p' Services/FittingManagement/Library/FittingManagementService.MasterLibrary.cs)",
+      "Bash(sed -n '/Phase 2/,/^                }$/p' Services/FittingManagement/Library/FittingManagementService.MasterLibrary.cs)",
+      "Bash(perl -0pi -e 's/var plan = new List<\\\\\\(ObjectId btrId, double width\\\\\\)>\\\\\\(\\\\\\);/var plan = new List<\\(ObjectId btrId, double width, double offsetX\\)>\\(\\);/; s/foreach \\\\\\(var \\\\\\(btrId, width\\\\\\) in plan\\\\\\)\\\\s*\\\\n\\(\\\\s*\\)\\\\{\\\\s*\\\\n\\\\s*double blockW = width > 0 \\\\? width : defaultWidth;\\\\s*\\\\n\\\\s*Point3d pt = new Point3d\\\\\\(currentX, ppr\\\\.Value\\\\.Y, ppr\\\\.Value\\\\.Z\\\\\\);\\\\s*\\\\n\\\\s*FittingBlockUtility\\\\.InsertBlockReference\\\\\\(db, tr, btrId, pt\\\\\\);/foreach \\(var \\(btrId, width, offsetX\\) in plan\\)\\\\n$1{\\\\n$1    double blockW = width > 0 ? width : defaultWidth;\\\\n$1    \\\\/\\\\/ Trừ offsetX: đặt MÉP TRÁI hình vẽ đúng vào currentX, không phải điểm chèn của block.\\\\n$1    Point3d pt = new Point3d\\(currentX - offsetX, ppr.Value.Y, ppr.Value.Z\\);\\\\n$1    FittingBlockUtility.InsertBlockReference\\(db, tr, btrId, pt\\);/' Services/FittingManagement/Library/FittingManagementService.MasterLibrary.cs)",
+      "Bash(sed -n '/Phase 3/,+14p' Services/FittingManagement/Library/FittingManagementService.MasterLibrary.cs)",
+      "Bash(perl -i -pe 's/^using MCG_FittingManagement\\\\.Utilities;$/using System.Linq;\\\\nusing MCG_FittingManagement.Models.FittingManagement;\\\\nusing MCG_FittingManagement.Utilities;\\\\nusing MCG_FittingManagement.Utilities.FittingManagement;/ if $. < 12' Services/FittingManagement/Balloon/FittingManagementService.BalloonMass.cs)",
+      "Bash(perl -i -pe 's/^using MCG_FittingManagement\\\\.Utilities;$/using MCG_FittingManagement.Models.FittingManagement;\\\\nusing MCG_FittingManagement.Utilities;/ if $. < 12' Services/FittingManagement/Balloon/FittingManagementService.BalloonHelpers.cs)",
+      "Bash(perl -i -pe 's{^using MCG_FittingManagement\\\\.Utilities;$}{using System.Linq;\\\\nusing MCG_FittingManagement.Models.FittingManagement;\\\\nusing MCG_FittingManagement.Utilities;\\\\nusing MCG_FittingManagement.Utilities.FittingManagement;}' Services/FittingManagement/Balloon/FittingManagementService.BalloonMass.cs)",
+      "Bash(perl -i -pe 's{^using MCG_FittingManagement\\\\.Utilities;$}{using MCG_FittingManagement.Models.FittingManagement;\\\\nusing MCG_FittingManagement.Utilities;}' Services/FittingManagement/Balloon/FittingManagementService.BalloonHelpers.cs)",
+      "Bash(perl -i -pe ' *)"
     ],
     "additionalDirectories": [
       "C:\\Users\\TRANTH\\AppData\\Local\\Temp\\probe4",

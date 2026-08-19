@@ -116,7 +116,7 @@ namespace MCG_FittingManagement.Views.FittingManagement
                     }
 
                     // CategorySortOrder vẫn quyết định THỨ TỰ (nút ▲/▼), không hiện ra tên node.
-                    bomNode.Children.Add(new CategoryNode
+                    var subNode = new CategoryNode
                     {
                         CategoryName = $"{posPrefix}{displayTitle} ({groupKey})",
                         Key = groupKey,
@@ -126,7 +126,51 @@ namespace MCG_FittingManagement.Views.FittingManagement
                         Items = cg.ToList(),
                         Level = 2,
                         Parent = bomNode
-                    });
+                    };
+
+                    // Accessory hiện thành NHÁNH CON ngay dưới fitting cha: trước đây muốn biết fitting có
+                    // accessory nào phải mở cửa sổ Sub-BOM từng cái, trên cây không có dấu hiệu gì.
+                    // Level 3 nên KHÔNG dời được bằng ▲/▼ (GetMovableSelection chỉ nhận Level 2) — thứ tự
+                    // accessory không phải thứ tự cần sắp.
+                    var accessories = cg.SelectMany(x => x.Accessories ?? new List<AccessoryItem>())
+                                        .GroupBy(a => a.PartId, StringComparer.OrdinalIgnoreCase)
+                                        .Select(g => new { PartId = g.Key, Qty = g.Max(a => a.Quantity) })
+                                        .OrderBy(a => a.PartId, StringComparer.OrdinalIgnoreCase)
+                                        .ToList();
+
+                    foreach (var acc in accessories)
+                    {
+                        // Lấy tên accessory từ catalog để đọc được, không chỉ trơ mã Part ID.
+                        var accItem = catalog.FirstOrDefault(c =>
+                            string.Equals(c.PartNumber, acc.PartId, StringComparison.OrdinalIgnoreCase));
+                        string accName = accItem != null && !string.IsNullOrWhiteSpace(accItem.Title)
+                            ? accItem.Title.Trim() : "Accessory";
+
+                        subNode.Children.Add(new CategoryNode
+                        {
+                            CategoryName = $"↳ {accName} ({acc.PartId})",
+                            Key = acc.PartId,
+                            CountLabel = $"× {acc.Qty}",
+                            // Click vào nhánh này thì grid hiện chính fitting accessory đó (nếu có trong
+                            // catalog) để xem/sửa ngay, không phải đi tìm lại.
+                            Items = accItem != null
+                                ? catalog.Where(c => string.Equals(c.PartNumber, acc.PartId, StringComparison.OrdinalIgnoreCase)).ToList()
+                                : new List<CatalogItem>(),
+                            Level = 3,
+                            Parent = subNode,
+                            IsExpanded = false
+                        });
+                    }
+
+                    if (accessories.Count > 0)
+                    {
+                        // Đếm ngay trên nhãn để nhìn lướt là biết fitting nào có accessory, khỏi phải bung
+                        // từng nhánh; nhánh con mặc định ĐÓNG để cây không dài gấp đôi.
+                        subNode.CountLabel = $"({cg.Count()} view(s), {accessories.Count} acc.)";
+                        subNode.IsExpanded = false;
+                    }
+
+                    bomNode.Children.Add(subNode);
                 }
                 roots.Add(bomNode);
             }

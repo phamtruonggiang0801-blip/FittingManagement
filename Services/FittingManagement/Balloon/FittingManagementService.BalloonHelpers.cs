@@ -6,6 +6,7 @@ using Autodesk.AutoCAD.Colors;
 using Autodesk.AutoCAD.DatabaseServices;
 using Autodesk.AutoCAD.Geometry;
 using Autodesk.AutoCAD.Runtime;
+using MCG_FittingManagement.Models.FittingManagement;
 using MCG_FittingManagement.Utilities;
 using MCG_FittingManagement.Utilities.FittingManagement;
 
@@ -109,6 +110,26 @@ namespace MCG_FittingManagement.Services.FittingManagement
             dropped = 0;
             var kept = new List<DiscoveredFitting>();
 
+            // Fitting bật "Count BOM Qty from Plan View only" thì balloon cũng CHỈ đánh ở Plan View —
+            // đếm và đánh dấu phải nói cùng một chuyện, nếu không BOM ghi 1 mà bản vẽ có 3 bóng.
+            List<CatalogItem> catalog;
+            try { catalog = GetMasterCatalogItems(); }
+            catch { catalog = new List<CatalogItem>(); }
+
+            var planOnlyViews = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var planViewNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var c in catalog)
+            {
+                if (string.IsNullOrWhiteSpace(c.BlockName)) continue;
+                foreach (var n in c.BlockName.Split(';'))
+                {
+                    string name = n.Trim();
+                    if (name.Length == 0) continue;
+                    if (c.CountPlanViewOnly) planOnlyViews.Add(name);
+                    if (c.IsPlanView) planViewNames.Add(name);
+                }
+            }
+
             var byFrameAndPos = found.GroupBy(f =>
             {
                 Extents3d fe;
@@ -124,6 +145,24 @@ namespace MCG_FittingManagement.Services.FittingManagement
                                   .OrderByDescending(g => g.Count())
                                   .ThenBy(g => g.Key, StringComparer.OrdinalIgnoreCase)
                                   .ToList();
+
+                // Fitting đặt "Plan View only" → chỉ nhận view được đánh dấu Plan View, bất kể view khác
+                // xuất hiện nhiều hơn.
+                bool planOnly = group.Any(f => planOnlyViews.Contains(f.ViewName ?? ""));
+                if (planOnly)
+                {
+                    var planViews = byView.Where(g => planViewNames.Contains(g.Key)).ToList();
+                    if (planViews.Count > 0)
+                    {
+                        var planWinner = planViews[0];
+                        kept.AddRange(planWinner);
+                        dropped += group.Count() - planWinner.Count();
+                        FileLogger.Log(LOG_PREFIX,
+                            $"BALLOON-VIEW pos='{group.First().PosNum}': Plan View only → chỉ đánh '{planWinner.Key}' " +
+                            $"({planWinner.Count()} cái), bỏ {group.Count() - planWinner.Count()} view khác.");
+                        continue;
+                    }
+                }
 
                 var winner = byView[0];
                 kept.AddRange(winner);
@@ -170,6 +209,42 @@ namespace MCG_FittingManagement.Services.FittingManagement
             {
                 Debug.WriteLine($"{LOG_PREFIX} TryGetA1Extents lỗi: {ex.Message}");
             }
+            return false;
+        }
+
+        /// <summary>
+        /// Block có nằm trong 1 trong các khung A1 đã chọn không — thử 3 mốc, TRÚNG CÁI NÀO CŨNG NHẬN:
+        /// <list type="number">
+        /// <item>tâm bbox ĐÃ LỌC RÁC (<see cref="TryGetCleanExtents"/>) — đáng tin nhất;</item>
+        /// <item>tâm bbox thô;</item>
+        /// <item>điểm chèn — miễn nhiễm với geometry rác.</item>
+        /// </list>
+        /// Chỉ xét tâm bbox thô là hỏng: container trong bản vẽ thật có bbox rác rộng hàng triệu đơn vị
+        /// (đo được: tâm Y=953046 trong khi khung A1 chỉ cao 20825) nên bị loại sạch — đúng lỗi
+        /// "chọn khung A1 xong không có balloon nào".
+        /// Dùng CHUNG cho Mass Auto-Balloon và Scan Equipment để 2 luồng không lệch nhau.
+        /// </summary>
+        private bool IsBlockInsideFrames(Transaction tr, ObjectId blockRefId, BlockReference blk,
+                                         List<Extents3d> frames, out string matchedBy)
+        {
+            matchedBy = "";
+
+            Extents3d cleanExt;
+            if (TryGetCleanExtents(tr, blockRefId, out cleanExt))
+            {
+                var cleanCenter = new Point3d(
+                    (cleanExt.MinPoint.X + cleanExt.MaxPoint.X) / 2,
+                    (cleanExt.MinPoint.Y + cleanExt.MaxPoint.Y) / 2, 0);
+                if (frames.Any(fr => IsPointInsideExtents(cleanCenter, fr)))
+                { matchedBy = "tâm bbox đã lọc rác"; return true; }
+            }
+
+            if (blk.Bounds.HasValue && frames.Any(fr => IsPointInsideExtents(GetEntityCenter(blk), fr)))
+            { matchedBy = "tâm bbox thô"; return true; }
+
+            if (frames.Any(fr => IsPointInsideExtents(blk.Position, fr)))
+            { matchedBy = "điểm chèn"; return true; }
+
             return false;
         }
 

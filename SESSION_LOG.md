@@ -4,6 +4,192 @@
 
 ---
 
+## Session 2026-08-19CI — FIX Mass Balloon không ra balloon nào sau khi chọn khung A1
+
+### Bằng chứng (log 08:47, lặp 4 lần)
+```
+MASS BALLOON: chọn 1 khung A1 → quét 1 block top-level trong khung.
+```
+Chỉ **1** block lọt vào khung rồi dừng ⇒ `foundFittings.Count == 0` → thoát sớm, không vẽ gì.
+
+### Nguyên nhân
+CE (mass balloon theo khung) xét block bằng **tâm bbox thô**. Bản vẽ này có container bbox rác (đã đo ở
+BS/BT: rộng hàng triệu đơn vị, tâm Y=953046 trong khi khung cao 20825) ⇒ bị loại sạch.
+CH đã sửa đúng lỗi này cho Scan Equipment nhưng **quên áp cho Mass Balloon** — 2 luồng cùng thao tác
+"chọn khung A1" mà mỗi chỗ tự viết phép xét riêng.
+
+### Đã sửa
+- **`IsBlockInsideFrames(tr, id, blk, frames, out matchedBy)`** (mới, trong BalloonHelpers): gom 3 mốc
+  (tâm bbox đã lọc rác → tâm bbox thô → điểm chèn) thành 1 hàm DÙNG CHUNG.
+- `MassAutoBalloon` và `HarvestStructureBom` cùng gọi hàm này ⇒ không còn chỗ nào tự viết lại phép xét.
+- Log mass balloon thêm số block bị loại và số instance tìm được:
+  `chọn N khung → quét M block (K block nằm ngoài khung), tìm được P instance có POS_NUM.`
+  Trước đây chỉ có số block quét được nên không thấy được là đang loại nhầm.
+
+### Trạng thái
+- Build: **succeeded, 0 error** → `bin\Debug\MCG_FittingManagement_20260819_085051.dll`.
+
+---
+
+## Session 2026-08-19CH — Scan Equipment: nhận panel bằng 3 mốc, chống bbox rác
+
+### Xác nhận yêu cầu
+Đúng như CG đã làm: chỉ ĐỔI BƯỚC CHỌN (chọn khung A1 thay vì chọn Panel Structure), các bước sau giữ
+NGUYÊN — `ExtractStructureItemsRecursive(btr, ScaleFactors.X, panelName, catalog, records, GetInstanceCount)`
+không đụng tới, vẫn chui vào từng block con tìm fitting như cũ.
+
+### Rủi ro đã chặn trước (chưa để user gặp)
+CG chỉ xét TÂM BBOX THÔ để biết panel có nằm trong khung không. Nhưng chính bản vẽ này đã đo được container
+có **bbox rác**: `Deck 6 - Det.5 - ...` rộng hàng triệu đơn vị, tâm Y = 953046 trong khi khung A1 chỉ cao
+20825 (xem BS/BT). Với dữ liệu đó, panel sẽ bị loại sạch và bảng ra RỖNG mà không rõ vì sao — đúng lỗi đã
+mất nhiều lượt để truy bên balloon.
+
+→ Nhận panel khi TRÚNG BẤT KỲ mốc nào trong 3:
+1. tâm bbox **đã lọc rác** (`TryGetCleanExtents`, dùng lại hàm đã kiểm chứng ở balloon) — đáng tin nhất;
+2. tâm bbox thô;
+3. **điểm chèn** — miễn nhiễm với geometry rác.
+
+Log ghi rõ panel nào khớp theo mốc nào: `SCAN EQUIPMENT: nhận panel 'X' (khớp theo điểm chèn).`
+⇒ bảng thiếu cột là biết ngay panel bị loại ở đâu, không phải đoán.
+
+### Trạng thái
+- Build: **succeeded, 0 error** → `bin\Debug\MCG_FittingManagement_20260819_084611.dll`.
+
+---
+
+## Session 2026-08-19CG — Scan Equipment quét theo khung A1
+
+### Chốt (không sửa gì thêm)
+- Preview tự vẽ từ hình học block (CF) — GIỮ.
+- Accessory thành nhánh con trên cây (CF) — GIỮ.
+
+### Scan Equipment: chọn KHUNG A1 thay vì chọn từng panel
+`HarvestStructureBom` đổi filter selection sang block tên `A1`, rồi tự quét MỌI block top-level có TÂM nằm
+trong khung (bỏ chính khung) và coi mỗi block là 1 panel — giống hệt cách Scan Hull và Mass Auto-Balloon
+(CE) đang làm, 3 luồng giờ thống nhất 1 kiểu thao tác.
+
+**Không cần lọc "block nào mới là panel"**: `ExtractStructureItemsRecursive` chỉ sinh record cho fitting có
+`BOM_TYPE = EQUIPMENT/PANEL`, mà cột trên bảng dựng TỪ record ⇒ block không chứa fitting nào (title block,
+ghi chú, khung phụ…) tự nhiên không tạo cột.
+
+Chọn trượt (không có khung A1 nào) → báo rõ *"Pick the A1 frame(s), not the panels."*
+Log: `SCAN EQUIPMENT: chọn N khung A1 → quét M block top-level trong khung.`
+
+### Trạng thái
+- Build: **succeeded, 0 error** → `bin\Debug\MCG_FittingManagement_20260819_084103.dll`.
+
+---
+
+## Session 2026-08-19CF — Preview tự vẽ từ hình học + accessory thành nhánh con trên cây
+
+### 1. `Utilities/FittingManagement/DwgBlockRenderer.cs` (MỚI)
+Đọc file .dwg qua side Database → lấy BTR theo tên block (không có thì model space) → gom nét → render bitmap.
+- **Lấy mẫu theo THAM SỐ đường cong** (`StartParam`→`EndParam`, `GetPointAtParameter`): một công thức chạy
+  đúng cho Line/Arc/Circle/Ellipse/Polyline/Spline, không phải viết riêng từng kiểu. Line lấy 2 điểm,
+  còn lại 48 điểm.
+- Đệ quy vào block lồng (`MAX_DEPTH = 4`) kèm ma trận biến đổi.
+- Bỏ Text/MText/AttributeDefinition — ở 256px chữ không đọc được, chỉ làm rối.
+- **`FilterOutliers`**: bỏ nét nằm cách tâm trung vị > 50× kích thước trung vị. Không có bước này thì
+  entity rác (POINT lạc, block lồng khổng lồ — đã gặp ở Fitting Table/BOM) làm hình co lại còn 1 chấm.
+- `Draw`: canh giữa, scale vừa khung, LẬT trục Y (bản vẽ Y lên, ảnh Y xuống), nền trắng nét #222.
+- **`FittingPreviewService`**: `DwgBlockRenderer.Render(...) ?? DwgThumbnailExtractor.Extract(...)`
+  — vẽ trước, thumbnail nhúng chỉ còn là dự phòng khi không vẽ được.
+
+### 2. Accessory thành nhánh con (`CatalogTreeBuilder`)
+- Mỗi accessory của fitting → 1 node **Level 3** dưới Sub Folder: `↳ <Tên> (<Part ID>)`, CountLabel `× N`.
+  Tên lấy từ catalog cho dễ đọc, không trơ mã.
+- Gom trùng theo Part ID, lấy `Max(Quantity)` (các view của cùng fitting giờ đã đồng bộ accessory — xem CD).
+- `Items` trỏ tới chính fitting accessory ⇒ click vào là grid hiện nó luôn.
+- **Level 3 KHÔNG dời được** bằng ▲/▼ (`GetMovableSelection` chỉ nhận Level 2) — thứ tự accessory không
+  phải thứ tự cần sắp.
+- Sub Folder có accessory: nhãn thành `(3 view(s), 2 acc.)` và **mặc định ĐÓNG** — nhìn lướt vẫn biết có
+  accessory mà cây không dài gấp đôi.
+
+### Trạng thái
+- Build: **succeeded, 0 error** → `bin\Debug\MCG_FittingManagement_20260819_082700.dll`.
+- Preview: user test rồi quyết GIỮ hay BỎ hẳn khung preview (thoả thuận trước đó).
+
+---
+
+## Session 2026-08-18CE — Batch 7 mục (Ord.Num, insert view, sort POS, balloon theo khung A1 + Plan View)
+
+### 1. Fitting Table Equipment: cột "POS." → "ORD. NUM." — XONG
+`isEquipmentTable` suy từ BomType của chính đám item đang chèn. Header đổi tên VÀ giá trị đổi nguồn:
+Equipment lấy `CategorySortOrder` (D3), Hull vẫn `ProjectPosNum`.
+
+### 4. Double-click Insert: view nằm cách xa nhau — SỬA (cùng gốc với BD/BE)
+`InsertMultipleBlocksFromLibrary` dùng `ComputeBlockWidth` = `GeometricExtents` THÔ ⇒ 1 điểm lạc là width
+phình hàng trăm nghìn → view kế tiếp bị đẩy ra xa; và không trừ `Origin` nên block đặt lệch.
+→ Dùng `TryComputeLayoutExtents` (lọc rác) + lưu `offsetX = minX - Origin.X`, khi chèn đặt tại
+`currentX - offsetX` để MÉP TRÁI hình rơi đúng chỗ.
+
+### 5. BOM sắp theo POS tăng dần — XONG
+`RebuildHullTable` trước sort theo `VaultName` (alphabet CAS). Giờ sort theo POS số (`ParsePosValue`),
+accessory bám POS của fitting cha. Equipment vốn đã sort theo Order No.
+
+### 6. Mass Auto-Balloon: chọn KHUNG A1 thay vì chọn block — XONG
+Filter selection đổi sang block tên `A1`; sau đó tự quét MỌI block top-level có tâm nằm trong khung
+(bỏ chính khung). Không chọn trúng khung nào → báo rõ "Pick the A1 frame(s), not the fittings."
+Log: `chọn N khung A1 → quét M block top-level trong khung`.
+
+### 7. "Count BOM Qty from Plan View only" ⇒ balloon cũng chỉ Plan View — XONG
+`FilterByViewRule` đọc catalog, dựng 2 tập: view của fitting bật `CountPlanViewOnly`, và view có
+`IsPlanView`. Fitting bật cờ đó thì CHỈ nhận view Plan, bất kể view khác xuất hiện nhiều hơn.
+Đếm và đánh dấu phải nói cùng 1 chuyện, nếu không BOM ghi 1 mà bản vẽ có 3 bóng.
+
+### Còn lại (chưa làm trong session này)
+- **2. Preview tự vẽ từ hình học block** — user đồng ý thử; CHƯA code.
+- **3. Cây thư mục hiện accessory thành nhánh con** — user hỏi ý kiến; CHƯA code.
+
+### Trạng thái
+- Build: **succeeded, 0 error** → `bin\Debug\MCG_FittingManagement_20260818_144118.dll`.
+
+---
+
+## Session 2026-08-18CD — Batch 11 mục user báo
+
+### 1. Fitting Table không đúng thứ tự cây — SỬA
+`InsertFittingTable` sort hàng theo `ProjectPosNum`. Hull thì tình cờ trùng (POS chạy theo thứ tự cây),
+Equipment thì POS là số theo panel — có khi rỗng ⇒ thứ tự bảng chẳng liên quan cây.
+→ Sort theo `CategorySortOrder` trước, POS/PartNumber chỉ còn là tie-break.
+
+### 2. Insert bảng xong attribute fitting tự sang Hull — SỬA
+Block nạp từ `<Project Folder>\<BlockName>.dwg`; file đó giữ attribute ở THỜI ĐIỂM EXPORT (Add from CAD
+mặc định `BomType = "HULL"`). Đổi BOM Type sau đó KHÔNG cập nhật lại file ⇒ nạp vào là attribute quay về HULL.
+→ Sau khi nạp từ file, gọi `EmbedCatalogProperties(btr, tr, item)` đồng bộ định nghĩa theo catalog.
+Block ĐÃ CÓ trong bản vẽ thì không đụng (`ResolveOrLoadBlockDefinition` trả về ngay, tôn trọng bản vẽ đang mở).
+
+### 4+5. Accessory thêm/xoá xong mở lại không đúng — SỬA (cùng 1 gốc)
+1 fitting = NHIỀU CatalogItem (mỗi view 1 item, cùng Part ID), mà `MergeItems` khớp theo **BlockName** ⇒
+accessory chỉ ghi vào ĐÚNG view đang chọn. Mở lại từ view khác: thấy trống (mục 4) hoặc thấy danh sách cũ
+chưa xoá (mục 5).
+→ `AccessoryManagerWindow`: đọc gộp từ mọi view của fitting (`SiblingItems`), và khi Save thì ghi + merge
+cho TẤT CẢ view.
+
+### 6+7. Double-click trên cây — THÊM
+`TreeViewItem_MouseDoubleClick`: Level 2 (1 fitting) → Insert to CAD; Level 1 (Fitting In Hull/Equipment)
+→ Insert Fitting Table.
+
+### 8. Bỏ "Copy to..." — XONG
+Gỡ MenuItem trong XAML, MenuItem dựng động trong `BuildCategoryContextMenu`, và handler `BtnCopyTo_Click`.
+`CopyItemsToProjectFolder` trong service GIỮ LẠI (chưa xoá — còn nằm trong `IMasterLibraryService`).
+
+### 9. Bỏ nút Refresh — XONG
+Chỉ gọi `LoadCatalog()`, mà mọi thao tác ghi đều đã tự LoadCatalog. Gỡ nút + handler.
+
+### 11. Balloon lại ra ngoài khung sau quy tắc hình chiếu — SỬA
+Quy tắc mới làm số balloon tăng hẳn ⇒ cột dọc xếp tràn khỏi khung (vòng lặp né chỉ dịch Y, không có trần).
+→ Kẹp Y trong `[frameMinY+margin, frameMaxY-margin]`; kín cột thì **dời sang cột mới phía trong khung**
+(tối đa 12 cột) thay vì đẩy tiếp.
+
+### 3. Add view = Add from CAD → ĐÚNG (không cần sửa)
+### 10. Preview xấu → chưa làm, đã nêu phương án cho user chọn
+
+### Trạng thái
+- Build: **succeeded, 0 error** → `bin\Debug\MCG_FittingManagement_20260818_134342.dll`.
+
+---
+
 ## Session 2026-08-14CC — Đổi Type giữ nguyên số cũ; quy tắc balloon theo hình chiếu
 
 ### 1. Đổi Equipment(order 002) → Hull mà POS vẫn 002 — TÌM RA nguyên nhân

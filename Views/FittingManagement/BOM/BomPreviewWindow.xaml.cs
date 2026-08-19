@@ -562,6 +562,13 @@ namespace MCG_FittingManagement.Views.FittingManagement
             return map;
         }
 
+        /// <summary>POS dạng số để sắp xếp; rỗng/không phải số → xếp cuối.</summary>
+        private static int ParsePosValue(string pos)
+        {
+            int n;
+            return int.TryParse((pos ?? "").Trim(), out n) ? n : int.MaxValue;
+        }
+
         /// <summary>Thứ hạng của 1 Part ID; không có trong catalog → xếp cuối.</summary>
         private static int RankOf(Dictionary<string, int> map, string partId)
         {
@@ -591,10 +598,15 @@ namespace MCG_FittingManagement.Views.FittingManagement
             foreach (var d in details)
                 if (!_bomDataTable.Columns.Contains(d)) _bomDataTable.Columns.Add(d, typeof(int));
 
+            // Sắp theo POS TĂNG DẦN (yêu cầu user) — trước sort theo VaultName nên bảng chạy theo alphabet
+            // CAS, không liên quan số POS người dùng đang đọc. Accessory bám theo POS của fitting cha.
             var groups = data
                 .GroupBy(r => new { r.VaultName, r.ParentPartId, r.IsAccessory })
-                .OrderBy(g => g.Key.IsAccessory ? g.Key.ParentPartId : g.Key.VaultName)
-                .ThenBy(g => g.Key.IsAccessory).ThenBy(g => g.Key.VaultName);
+                .OrderBy(g => ParsePosValue(g.Key.IsAccessory
+                    ? data.FirstOrDefault(r => r.PartId == g.Key.ParentPartId && !r.IsAccessory)?.ProjectPosNum
+                    : g.First().ProjectPosNum))
+                .ThenBy(g => g.Key.IsAccessory ? 1 : 0)
+                .ThenBy(g => g.Key.VaultName, StringComparer.OrdinalIgnoreCase);
 
             foreach (var g in groups)
             {

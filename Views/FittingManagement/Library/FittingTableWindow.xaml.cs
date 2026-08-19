@@ -234,10 +234,6 @@ namespace MCG_FittingManagement.Views.FittingManagement
             accessory.Click += BtnManageAccessory_Click;
             menu.Items.Add(accessory);
 
-            var copyTo = new MenuItem { Header = "Copy to...", ToolTip = "Copy fitting(s) — block .dwg + accessories — sang 1 Project Folder khác và cập nhật FittingCatalog.json của dự án đó." };
-            copyTo.Click += BtnCopyTo_Click;
-            menu.Items.Add(copyTo);
-
             menu.Items.Add(new Separator());
 
             var remove = new MenuItem { Header = "Remove from Project", Foreground = System.Windows.Media.Brushes.Firebrick };
@@ -984,49 +980,6 @@ namespace MCG_FittingManagement.Views.FittingManagement
             MessageBox.Show(message, $"{title} Result", MessageBoxButton.OK, icon);
         }
 
-        // =========================================================
-        // Copy to... — copy fitting(s) đang chọn (block .dwg + Accessories nhúng trong CatalogItem) sang
-        // 1 Project Folder KHÁC, cập nhật FittingCatalog.json của dự án đó. Không đổi Project đang active.
-        // =========================================================
-        private void BtnCopyTo_Click(object sender, RoutedEventArgs e)
-        {
-            var selected = GridCatalog.SelectedItems.Cast<CatalogItem>().ToList();
-            if (selected.Count == 0)
-            {
-                MessageBox.Show("Select item(s) to copy.", "Notice", MessageBoxButton.OK, MessageBoxImage.Information);
-                return;
-            }
-
-            string targetFolder = PromptSelectProjectFolder();
-            if (targetFolder == null) return;
-
-            // Không cho copy vào chính Project Folder đang mở.
-            if (_projectContext.HasActiveProject &&
-                string.Equals(Path.GetFullPath(targetFolder).TrimEnd('\\'),
-                              Path.GetFullPath(_masterService.MasterLibraryFolder).TrimEnd('\\'),
-                              StringComparison.OrdinalIgnoreCase))
-            {
-                MessageBox.Show("Target folder is the same as the current Project Folder. Choose a different one.",
-                    "Notice", MessageBoxButton.OK, MessageBoxImage.Information);
-                return;
-            }
-
-            try
-            {
-                var res = _masterService.CopyItemsToProjectFolder(selected, targetFolder);
-                MessageBox.Show(
-                    $"Copied {res.Item1} item(s) to:\n{targetFolder}\n\n" +
-                    $"Block .dwg files copied: {res.Item2}\n" +
-                    "Accessories were copied together with each fitting.\n" +
-                    "The target project's FittingCatalog.json has been updated.",
-                    "Copy to", MessageBoxButton.OK, MessageBoxImage.Information);
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show(ex.Message, "Error", MessageBoxButton.OK, MessageBoxImage.Error);
-            }
-        }
-
         /// <summary>Sub-BOM / Accessories — dùng chung cho Grid row context menu VÀ Category Sub
         /// Folder/Views context menu. Khi nhiều item đang chọn (multi-view của cùng 1 fitting, hoặc
         /// union nhiều Sub Folder), dùng item ĐẦU TIÊN làm representative (mirror pattern
@@ -1057,6 +1010,42 @@ namespace MCG_FittingManagement.Views.FittingManagement
         // =========================================================
         private void BtnInsert_Click(object sender, RoutedEventArgs e) => InsertSelected();
         private void GridCatalog_MouseDoubleClick(object sender, System.Windows.Input.MouseButtonEventArgs e) => InsertSelected();
+
+        /// <summary>
+        /// Double-click trên cây Categories:
+        /// - Sub Folder (Level 2, = 1 fitting) → Insert to CAD chính fitting đó;
+        /// - "Fitting In Hull" / "Fitting In Equipment" (Level 1) → Insert Fitting Table cho cả nhóm.
+        /// </summary>
+        private void TreeViewItem_MouseDoubleClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
+        {
+            try
+            {
+                var item = sender as TreeViewItem;
+                var actual = FindAncestorTreeViewItem(e.OriginalSource as DependencyObject);
+                if (item == null || actual != item) return;          // chỉ xử lý node ngay dưới chuột
+                if (!(item.DataContext is CategoryNode node)) return;
+
+                e.Handled = true;
+
+                if (node.Level == 2)
+                {
+                    // Lọc grid về đúng fitting này rồi chọn hết view của nó — InsertSelected() đọc
+                    // GridCatalog.SelectedItems nên phải qua bước này.
+                    SetSingleCategorySelection(node);
+                    ApplyFilters();
+                    GridCatalog.SelectAll();
+                    InsertSelected();
+                }
+                else if (node.Level == 1)
+                {
+                    BtnInsertFittingTable_Click(sender, e);
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"{LOG_PREFIX} TreeViewItem_MouseDoubleClick error: {ex.Message}");
+            }
+        }
 
         private void InsertSelected()
         {
@@ -1139,7 +1128,6 @@ namespace MCG_FittingManagement.Views.FittingManagement
             catch (Exception ex) { MessageBox.Show(ex.Message, "Error", MessageBoxButton.OK, MessageBoxImage.Error); }
         }
 
-        private void BtnRefresh_Click(object sender, RoutedEventArgs e) => LoadCatalog();
 
         // =========================================================
         // Edit Properties — mở VirtualItemWindow ở chế độ edit cho item(s) đang chọn (Master fields)

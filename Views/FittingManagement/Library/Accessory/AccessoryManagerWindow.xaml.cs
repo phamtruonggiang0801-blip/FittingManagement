@@ -33,11 +33,32 @@ namespace MCG_FittingManagement.Views.FittingManagement
             _parentItem = parentItem;
 
             if (_parentItem.Accessories == null) _parentItem.Accessories = new List<AccessoryItem>();
-            _localAccessories = new ObservableCollection<AccessoryItem>(_parentItem.Accessories);
+            LoadMasterCatalog();
+
+            // 1 fitting = NHIỀU CatalogItem (mỗi hình chiếu 1 item, cùng Part ID). Trước đây accessory chỉ
+            // ghi vào ĐÚNG item được chọn trên grid, nên mở lại từ view khác là thấy trống / thấy danh sách
+            // cũ chưa xoá. Đọc gộp từ CẢ fitting: item nào có accessory thì lấy của item đó.
+            var existing = _parentItem.Accessories.Count > 0
+                ? _parentItem.Accessories
+                : (SiblingItems().FirstOrDefault(s => s.Accessories != null && s.Accessories.Count > 0)?.Accessories
+                   ?? new List<AccessoryItem>());
+
+            _localAccessories = new ObservableCollection<AccessoryItem>(existing);
             GridAccessories.ItemsSource = _localAccessories;
 
             TxtParentName.Text = $"[{_parentItem.PartNumber}] - {_parentItem.Description}";
-            LoadMasterCatalog();
+        }
+
+        /// <summary>Các CatalogItem CÙNG fitting (cùng Part ID) — tức các hình chiếu khác của nó.</summary>
+        private List<CatalogItem> SiblingItems()
+        {
+            if (_fullCatalog == null || string.IsNullOrWhiteSpace(_parentItem.PartNumber))
+                return new List<CatalogItem>();
+
+            return _fullCatalog
+                .Where(c => string.Equals(c.PartNumber, _parentItem.PartNumber, StringComparison.OrdinalIgnoreCase))
+                .Where(c => !string.Equals(c.BlockName, _parentItem.BlockName, StringComparison.OrdinalIgnoreCase))
+                .ToList();
         }
 
         private void LoadMasterCatalog()
@@ -109,10 +130,20 @@ namespace MCG_FittingManagement.Views.FittingManagement
 
         private void BtnSave_Click(object sender, RoutedEventArgs e)
         {
-            _parentItem.Accessories = _localAccessories.ToList();
+            var list = _localAccessories.ToList();
+            _parentItem.Accessories = list;
+
+            // Ghi cho MỌI hình chiếu của fitting, không riêng view đang mở — nếu không thì xoá/thêm ở view
+            // này mà view kia vẫn giữ dữ liệu cũ, và BOM đếm accessory theo view nào khớp block trước.
+            var siblings = SiblingItems();
+            foreach (var s in siblings)
+                s.Accessories = list.Select(a => new AccessoryItem { PartId = a.PartId, Quantity = a.Quantity }).ToList();
+
             try
             {
-                _masterService.MergeIntoMaster(new List<CatalogItem> { _parentItem });
+                var toSave = new List<CatalogItem> { _parentItem };
+                toSave.AddRange(siblings);
+                _masterService.MergeIntoMaster(toSave);
                 this.DialogResult = true; this.Close();
             }
             catch (Exception ex) { MessageBox.Show(ex.Message, "Error", MessageBoxButton.OK, MessageBoxImage.Error); }

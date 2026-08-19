@@ -5,7 +5,9 @@ using Autodesk.AutoCAD.ApplicationServices;
 using Autodesk.AutoCAD.DatabaseServices;
 using Autodesk.AutoCAD.EditorInput;
 using Autodesk.AutoCAD.Geometry;
+using System.Linq;
 using MCG_FittingManagement.Utilities;
+using MCG_FittingManagement.Utilities.FittingManagement;
 
 namespace MCG_FittingManagement.Services.FittingManagement
 {
@@ -25,9 +27,14 @@ namespace MCG_FittingManagement.Services.FittingManagement
 
                 using (DocumentLock docLock = doc.LockDocument())
                 {
+                    // Chọn KHUNG A1 thay vì chọn từng block: tool tự gom mọi block nằm trong khung.
                     PromptSelectionOptions pso = new PromptSelectionOptions();
-                    pso.MessageForAdding = "\nSelect Equipment or Hull blocks to mass-balloon: ";
-                    TypedValue[] filter = { new TypedValue((int)DxfCode.Start, "INSERT") };
+                    pso.MessageForAdding = "\nSelect A1 frame(s) to mass-balloon everything inside: ";
+                    TypedValue[] filter =
+                    {
+                        new TypedValue((int)DxfCode.Start, "INSERT"),
+                        new TypedValue((int)DxfCode.BlockName, "`*U*,A1")
+                    };
                     PromptSelectionResult psr = ed.GetSelection(pso, new SelectionFilter(filter));
 
                     if (psr.Status != PromptStatus.OK) return;
@@ -35,19 +42,48 @@ namespace MCG_FittingManagement.Services.FittingManagement
                     using (var tr = db.TransactionManager.StartTransaction())
                     {
                         const double FALLBACK_SCALE = 25.0;
-                        List<ObjectId> selectedIds = new List<ObjectId>(psr.Value.GetObjectIds());
 
                         List<DiscoveredFitting> foundFittings = new List<DiscoveredFitting>();
                         HashSet<string> balloonedPos = new HashSet<string>();
 
-                        foreach (ObjectId id in selectedIds)
+                        // Gom bbox của các khung được chọn, rồi quét MỌI block top-level có tâm nằm trong đó.
+                        var frames = new List<Extents3d>();
+                        foreach (ObjectId id in psr.Value.GetObjectIds())
                         {
-                            BlockReference topBlk = tr.GetObject(id, OpenMode.ForRead) as BlockReference;
-                            if (topBlk != null)
-                            {
-                                DiscoverFittings(tr, topBlk, topBlk.BlockTransform, balloonedPos, foundFittings);
-                            }
+                            var frameBlk = tr.GetObject(id, OpenMode.ForRead) as BlockReference;
+                            if (frameBlk == null) continue;
+                            if (!string.Equals(FittingBlockUtility.GetEffectiveName(tr, frameBlk), "A1", StringComparison.OrdinalIgnoreCase))
+                                continue;
+                            try { frames.Add(frameBlk.GeometricExtents); } catch { }
                         }
+
+                        if (frames.Count == 0)
+                        {
+                            ed.WriteMessage("\nNo A1 frame in selection. Pick the A1 frame(s), not the fittings.");
+                            return;
+                        }
+
+                        var space = (BlockTableRecord)tr.GetObject(db.CurrentSpaceId, OpenMode.ForRead);
+                        int scanned = 0, skipped = 0;
+                        foreach (ObjectId id in space)
+                        {
+                            var topBlk = tr.GetObject(id, OpenMode.ForRead) as BlockReference;
+                            if (topBlk == null) continue;
+
+                            string name = FittingBlockUtility.GetEffectiveName(tr, topBlk);
+                            if (string.Equals(name, "A1", StringComparison.OrdinalIgnoreCase)) continue;   // bỏ chính khung
+
+                            string matchedBy;
+                            if (!IsBlockInsideFrames(tr, id, topBlk, frames, out matchedBy)) { skipped++; continue; }
+
+                            scanned++;
+                            Debug.WriteLine($"{LOG_PREFIX} MASS BALLOON: nhận block '{name}' (khớp theo {matchedBy}).");
+                            DiscoverFittings(tr, topBlk, topBlk.BlockTransform, balloonedPos, foundFittings);
+                        }
+
+                        FileLogger.Log(LOG_PREFIX,
+                            $"MASS BALLOON: chọn {frames.Count} khung A1 → quét {scanned} block top-level trong khung " +
+                            $"({skipped} block nằm ngoài khung), tìm được {foundFittings.Count} instance có POS_NUM.");
 
                         if (foundFittings.Count == 0)
                         {
@@ -170,15 +206,32 @@ namespace MCG_FittingManagement.Services.FittingManagement
 
                             Point3d candidate = new Point3d(targetX, targetY, 0);
 
+                            // Sau khi áp quy tắc hình chiếu, số balloon tăng hẳn ⇒ cột dọc dễ xếp tràn ra
+                            // ngoài khung. Giới hạn Y trong khung, kín thì DỜI SANG CỘT MỚI phía trong khung
+                            // thay vì đẩy tiếp lên/xuống mãi.
+                            double yMin = hasFrame ? frameExt.MinPoint.Y + margin : double.MinValue;
+                            double yMax = hasFrame ? frameExt.MaxPoint.Y - margin : double.MaxValue;
+                            double inwardX = (targetX <= f.ArrowPoint.X) ? (balloonSize + gap) : -(balloonSize + gap);
+
                             double step = balloonSize + gap;
                             int attempt = 1;
-                            while (IsSlotOccupied(candidate, balloonSize, occupiedSlots, gap))
+                            int column = 0;
+                            while (IsSlotOccupied(candidate, balloonSize, occupiedSlots, gap)
+                                   || candidate.Y < yMin || candidate.Y > yMax)
                             {
                                 double offset = step * ((attempt + 1) / 2);
                                 if (attempt % 2 != 0) offset = -offset;
-                                candidate = new Point3d(targetX, targetY + offset, 0);
+                                candidate = new Point3d(targetX + inwardX * column, targetY + offset, 0);
                                 attempt++;
-                                if (attempt > 200) break;   // chặn vòng lặp vô tận nếu vùng đã kín đặc
+
+                                // Quét hết dải Y của cột này → sang cột kế tiếp, quay lại ngang mũi tên.
+                                if (attempt > 60)
+                                {
+                                    attempt = 1;
+                                    column++;
+                                    candidate = new Point3d(targetX + inwardX * column, targetY, 0);
+                                    if (column > 12) break;   // hết chỗ thật thì thôi, không treo vòng lặp
+                                }
                             }
 
                             double drawnWidth = DrawMagneticMLeader(tr, currentSpace, db, f.ArrowPoint, candidate, f.PosNum, perFittingScale[f]);

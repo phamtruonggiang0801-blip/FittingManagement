@@ -40,7 +40,10 @@ namespace MCG_FittingManagement.Services.FittingManagement
                 return hit.Preview;
             }
 
-            var bmp = DwgThumbnailExtractor.Extract(path, item.BlockName);
+            // Vẽ lại từ hình học TRƯỚC — thumbnail nhúng trong .dwg chỉ dùng khi không vẽ được (block
+            // rỗng, file hỏng). Xem DwgBlockRenderer để biết vì sao thumbnail hay xấu.
+            var bmp = DwgBlockRenderer.Render(path, item.BlockName)
+                      ?? DwgThumbnailExtractor.Extract(path, item.BlockName);
             _cache[path] = new CacheEntry { LastWriteUtc = fileWrite, Preview = bmp };
 
             Debug.WriteLine($"{LOG_PREFIX} Cached preview cho {item.BlockName}: {(bmp != null ? "OK" : "null")}");

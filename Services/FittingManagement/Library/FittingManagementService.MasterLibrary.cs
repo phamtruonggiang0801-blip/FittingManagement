@@ -451,7 +451,7 @@ namespace MCG_FittingManagement.Services.FittingManagement
             using (DocumentLock loc = doc.LockDocument())
             {
                 // Phase 1: Load tất cả definitions + tính width
-                var plan = new List<(ObjectId btrId, double width)>();
+                var plan = new List<(ObjectId btrId, double width, double offsetX)>();
 
                 using (var tr = db.TransactionManager.StartTransaction())
                 {
@@ -483,8 +483,24 @@ namespace MCG_FittingManagement.Services.FittingManagement
                             if (!hasPosNum)
                                 FittingBlockUtility.AddAttributeDef(btr, tr, "POS_NUM", "", "Position Number", true);
 
-                            double width = ComputeBlockWidth(tr, btr);
-                            plan.Add((btrId, width));
+                            // Đo bằng CÙNG bộ lọc với Fitting Table: bỏ entity suy biến + entity rác ở xa,
+                            // và lấy toạ độ TƯƠNG ĐỐI so với Origin của block. `ComputeBlockWidth` cũ dùng
+                            // GeometricExtents thô nên 1 điểm lạc là width phình lên hàng trăm nghìn →
+                            // view kế tiếp bị đẩy ra rất xa (đúng hiện tượng "3 view nằm cách xa nhau").
+                            double width, offsetX;
+                            if (TryComputeLayoutExtents(tr, btr, out double bMinX, out double bMinY,
+                                                        out double bMaxX, out double bMaxY, out _))
+                            {
+                                width = bMaxX - bMinX;
+                                offsetX = bMinX - btr.Origin.X;
+                            }
+                            else
+                            {
+                                width = ComputeBlockWidth(tr, btr);
+                                offsetX = 0;
+                            }
+
+                            plan.Add((btrId, width, offsetX));
                             Debug.WriteLine($"{LOG_PREFIX} Loaded '{item.BlockName}', width={width:F1}");
                         }
 
@@ -520,10 +536,12 @@ namespace MCG_FittingManagement.Services.FittingManagement
                 {
                     try
                     {
-                        foreach (var (btrId, width) in plan)
+                        foreach (var (btrId, width, offsetX) in plan)
                         {
                             double blockW = width > 0 ? width : defaultWidth;
-                            Point3d pt = new Point3d(currentX, ppr.Value.Y, ppr.Value.Z);
+                            // Trừ offsetX để MÉP TRÁI hình vẽ rơi đúng currentX — không phải điểm chèn của
+                            // block (block WBLOCK giữ toạ độ gốc, điểm chèn có thể nằm tận đâu).
+                            Point3d pt = new Point3d(currentX - offsetX, ppr.Value.Y, ppr.Value.Z);
                             FittingBlockUtility.InsertBlockReference(db, tr, btrId, pt);
                             currentX += blockW + gap;
                         }

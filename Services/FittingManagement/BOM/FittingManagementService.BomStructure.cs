@@ -5,6 +5,7 @@ using System.Diagnostics;
 using Autodesk.AutoCAD.ApplicationServices;
 using Autodesk.AutoCAD.DatabaseServices;
 using Autodesk.AutoCAD.EditorInput;
+using Autodesk.AutoCAD.Geometry;
 using MCG_FittingManagement.Models.FittingManagement;
 using MCG_FittingManagement.Utilities;
 using MCG_FittingManagement.Utilities.FittingManagement;
@@ -30,28 +31,68 @@ namespace MCG_FittingManagement.Services.FittingManagement
 
                 using (DocumentLock docLock = doc.LockDocument())
                 {
+                    // Chọn KHUNG A1 (giống Scan Hull và Mass Auto-Balloon) thay vì chỉ từng panel: tool tự
+                    // gom mọi block top-level nằm trong khung rồi coi mỗi block là 1 panel.
                     PromptSelectionOptions pso = new PromptSelectionOptions();
-                    pso.MessageForAdding = "\nSelect Panel Block References to analyze: ";
-                    TypedValue[] filter = { new TypedValue((int)DxfCode.Start, "INSERT") };
+                    pso.MessageForAdding = "\nSelect A1 Frames to scan Equipment: ";
+                    TypedValue[] filter =
+                    {
+                        new TypedValue((int)DxfCode.Start, "INSERT"),
+                        new TypedValue((int)DxfCode.BlockName, "`*U*,A1")
+                    };
                     PromptSelectionResult psr = ed.GetSelection(pso, new SelectionFilter(filter));
 
                     if (psr.Status != PromptStatus.OK) return rawRecords;
 
                     using (var tr = db.TransactionManager.StartTransaction())
                     {
+                        var frames = new List<Extents3d>();
                         foreach (SelectedObject selObj in psr.Value)
                         {
-                            BlockReference panelRef = tr.GetObject(selObj.ObjectId, OpenMode.ForRead) as BlockReference;
+                            var frameBlk = tr.GetObject(selObj.ObjectId, OpenMode.ForRead) as BlockReference;
+                            if (frameBlk == null) continue;
+                            if (!string.Equals(FittingBlockUtility.GetEffectiveName(tr, frameBlk), "A1", StringComparison.OrdinalIgnoreCase))
+                                continue;
+                            try { frames.Add(frameBlk.GeometricExtents); } catch { }
+                        }
+
+                        if (frames.Count == 0)
+                        {
+                            ed.WriteMessage("\nNo A1 frame in selection. Pick the A1 frame(s), not the panels.");
+                            return rawRecords;
+                        }
+
+                        var space = (BlockTableRecord)tr.GetObject(db.CurrentSpaceId, OpenMode.ForRead);
+                        int panelCount = 0;
+
+                        foreach (ObjectId id in space)
+                        {
+                            BlockReference panelRef = tr.GetObject(id, OpenMode.ForRead) as BlockReference;
                             if (panelRef == null) continue;
 
-                            string panelName = FittingBlockUtility.GetEffectiveName(tr, panelRef);
-                            panelName = CleanPanelName(panelName);
+                            string rawName = FittingBlockUtility.GetEffectiveName(tr, panelRef);
+                            if (string.Equals(rawName, "A1", StringComparison.OrdinalIgnoreCase)) continue;  // bỏ chính khung
+
+                            // Dùng CHUNG phép xét với Mass Auto-Balloon (3 mốc: tâm bbox đã lọc rác → tâm
+                            // bbox thô → điểm chèn) — xem IsBlockInsideFrames để biết vì sao không thể chỉ
+                            // xét tâm bbox thô.
+                            string matchedBy;
+                            if (!IsBlockInsideFrames(tr, id, panelRef, frames, out matchedBy)) continue;
+
+                            string panelName = CleanPanelName(rawName);
+                            panelCount++;
                             ed.WriteMessage($"\n>>> PROCESSING PANEL: {panelName}");
+                            FileLogger.Log(LOG_PREFIX, $"SCAN EQUIPMENT: nhận panel '{panelName}' (khớp theo {matchedBy}).");
 
                             BlockTableRecord btr = tr.GetObject(panelRef.BlockTableRecord, OpenMode.ForRead) as BlockTableRecord;
-                            // Panel được chọn có thể là MInsert array → nhân số lượng cho toàn bộ fitting con.
+                            // Panel có thể là MInsert array → nhân số lượng cho toàn bộ fitting con.
                             ExtractStructureItemsRecursive(tr, btr, panelRef.ScaleFactors.X, panelName, masterCatalog, rawRecords, GetInstanceCount(panelRef));
                         }
+
+                        FileLogger.Log(LOG_PREFIX,
+                            $"SCAN EQUIPMENT: chọn {frames.Count} khung A1 → quét {panelCount} block top-level trong khung. " +
+                            $"Block không chứa fitting EQUIPMENT/PANEL sẽ không sinh cột nào.");
+
                         tr.Commit();
                     }
                 }

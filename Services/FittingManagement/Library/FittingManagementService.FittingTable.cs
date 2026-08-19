@@ -75,12 +75,15 @@ namespace MCG_FittingManagement.Services.FittingManagement
             if (blockItems == null || blockItems.Count == 0)
                 throw new InvalidOperationException("Không có fitting (Block-type) nào trong Active Project để tạo Fitting Table.");
 
-            // Gom theo PartNumber -> mỗi group = 1 hàng; sort view trong group theo BlockName;
-            // sort hàng theo ProjectPosNum (số) rồi PartNumber.
+            // Gom theo PartNumber -> mỗi group = 1 hàng; sort view trong group theo BlockName.
+            // Thứ tự HÀNG bám theo CategorySortOrder = ĐÚNG thứ tự trên cây Categories. Trước đây sort theo
+            // ProjectPosNum: Hull thì tình cờ trùng (POS chạy theo thứ tự cây), nhưng Equipment POS là số
+            // theo panel — thậm chí rỗng — nên bảng ra thứ tự chẳng giống cây.
             var rows = blockItems
                 .GroupBy(i => i.PartNumber, StringComparer.OrdinalIgnoreCase)
                 .Select(g => g.OrderBy(i => i.BlockName, StringComparer.OrdinalIgnoreCase).ToList())
-                .OrderBy(g => ParsePosForSort(g[0].ProjectPosNum))
+                .OrderBy(g => g.Min(i => i.CategorySortOrder ?? int.MaxValue))
+                .ThenBy(g => ParsePosForSort(g[0].ProjectPosNum))
                 .ThenBy(g => g[0].PartNumber, StringComparer.OrdinalIgnoreCase)
                 .ToList();
 
@@ -139,7 +142,26 @@ namespace MCG_FittingManagement.Services.FittingManagement
                                         missingViews.Add(item.BlockName);
                                         continue;
                                     }
-                                    if (!alreadyInDrawing) loadedFromFile++;
+                                    if (!alreadyInDrawing)
+                                    {
+                                        loadedFromFile++;
+
+                                        // File .dwg trong Project Folder giữ attribute ở thời điểm EXPORT —
+                                        // đổi BOM Type sau đó (Hull ↔ Equipment) không cập nhật lại file.
+                                        // Nạp nguyên si vào bản vẽ là attribute quay về giá trị cũ, đúng
+                                        // hiện tượng "insert bảng xong fitting tự sang Hull".
+                                        // Đồng bộ định nghĩa theo catalog NGAY khi nạp; block đã có sẵn trong
+                                        // bản vẽ thì KHÔNG đụng (tôn trọng dữ liệu bản vẽ đang mở).
+                                        try
+                                        {
+                                            var freshBtr = (BlockTableRecord)tr.GetObject(btrId, OpenMode.ForWrite);
+                                            FittingBlockUtility.EmbedCatalogProperties(freshBtr, tr, item);
+                                        }
+                                        catch (Exception exAttr)
+                                        {
+                                            Debug.WriteLine($"{LOG_PREFIX} Không đồng bộ được attribute cho '{item.BlockName}': {exAttr.Message}");
+                                        }
+                                    }
                                     resolved.Add((item, btrId));
                                 }
                             }
@@ -338,7 +360,16 @@ namespace MCG_FittingManagement.Services.FittingManagement
                 // X.Class=Title (khớp đúng ý nghĩa "XClass" đang dùng trong BOM harvest — mainCatItem.Title).
                 // Bỏ 2 cột WEIGHT + DESIGNER theo yêu cầu user — dữ liệu vẫn còn trong catalog, chỉ không
                 // in ra bảng CAD nữa (snapshot so sánh khi Update vẫn giữ nguyên 2 field này, xem BuildRowSnapshot).
-                string[] headersUpper = { "VIEWS", "POS.", "VAULT NAME", "PART ID", "X.CLASS", "DESCRIPTION" };
+                // Equipment không có POS chung cho cả fitting (mỗi panel 1 POS riêng) — cột số của nó là
+                // Ord. Num. = CategorySortOrder, đúng thuật ngữ đã dùng ở Equipment BOM Export.
+                bool isEquipmentTable = blockItems.Count > 0 && blockItems.All(i =>
+                {
+                    string t = (i.BomType ?? "").Trim().ToUpperInvariant();
+                    return t == "EQUIPMENT" || t == "PANEL";
+                });
+                string numberHeader = isEquipmentTable ? "ORD. NUM." : "POS.";
+
+                string[] headersUpper = { "VIEWS", numberHeader, "VAULT NAME", "PART ID", "X.CLASS", "DESCRIPTION" };
                 int MaxDataLen(Func<CatalogItem, string> sel, int cap) =>
                     Math.Min(cap, rows.Select(r => (sel(r[0]) ?? "").Length).DefaultIfEmpty(0).Max());
 
@@ -473,7 +504,11 @@ namespace MCG_FittingManagement.Services.FittingManagement
                             }
                             curX += colWidths[0];
 
-                            allTableEntityIds.Add(AddCellText(tr, ms, rep.ProjectPosNum ?? "", curX + cellPad, rowTop, colWidths[1] - cellPad * 2, textHeight, z, rowColor, rowHeights[r]));
+                            // Equipment lấy Ord. Num. (CategorySortOrder), Hull lấy POS thật.
+                            string numberText = isEquipmentTable
+                                ? (rep.CategorySortOrder.HasValue ? rep.CategorySortOrder.Value.ToString("D3") : "")
+                                : (rep.ProjectPosNum ?? "");
+                            allTableEntityIds.Add(AddCellText(tr, ms, numberText, curX + cellPad, rowTop, colWidths[1] - cellPad * 2, textHeight, z, rowColor, rowHeights[r]));
                             curX += colWidths[1];
                             allTableEntityIds.Add(AddCellText(tr, ms, ExtractCasName(rep.BlockName), curX + cellPad, rowTop, colWidths[2] - cellPad * 2, textHeight, z, rowColor, rowHeights[r]));
                             curX += colWidths[2];
